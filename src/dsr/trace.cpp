@@ -299,6 +299,17 @@ void trace_log(void* chr, float dt, uint64_t site, int phase) {
     }
 }
 
+void trace_mark(const char* text) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (!g_file) {
+        return;
+    }
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    std::fprintf(g_file, "#mark,%.3f,%s\n", static_cast<double>(now.QuadPart - g_start_qpc) * g_qpc_to_ms, text);
+    std::fflush(g_file);
+}
+
 void trace_stop() {
     // Called from DllMain during process detach, by which point the other
     // threads are already gone, so the lock is not taken: flush the tail the
@@ -317,5 +328,6 @@ bool trace_start(const wchar_t*) { return false; }
 bool trace_active() { return false; }
 void trace_stop() {}
 void trace_log(void*, float, uint64_t, int) {}
+void trace_mark(const char*) {}
 
 #endif  // FPSU_DIAGNOSTICS

@@ -7,6 +7,7 @@
 #include "settings.h"
 #include "settingspage.h"
 #include "state.h"
+#include "trace.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -140,9 +141,33 @@ XInputGetStateFn g_xinput_get_state = nullptr;
 volatile LONG g_pad_buttons[4] = {};
 volatile LONG g_pad_stick[4] = {};  // lx in the low 16 bits, ly in the high 16
 volatile LONG g_blank = 0;          // the page has the controls
+// Diagnostics (the harness's `stick` and `pad` commands): pad 0 reads these instead until g_inject_until (a tick
+// count), also with no controller connected.
+volatile LONG g_inject_buttons = 0;
+volatile LONG g_inject_stick = 0;   // as g_pad_stick
+volatile LONG64 g_inject_until = 0;
+DWORD g_inject_packet = 0;
 
 DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
-    const DWORD result = g_xinput_get_state(index, state);
+    DWORD result = g_xinput_get_state(index, state);
+    // Once the harness has used it, pad 0 stays connected (neutral between its presses): the game stops reading a pad
+    // it found missing, and the injected stick did nothing in the world (2026-11-26).
+    const LONG64 inject_until = InterlockedCompareExchange64(&g_inject_until, 0, 0);
+    if (FPSU_DIAGNOSTICS && index == 0 && state && inject_until != 0 &&
+        (result != 0 || static_cast<LONG64>(GetTickCount64()) < inject_until)) {
+        const bool now = static_cast<LONG64>(GetTickCount64()) < inject_until;
+        auto* b = static_cast<uint8_t*>(state);
+        std::memset(b, 0, 16);
+        const DWORD packet = ++g_inject_packet;
+        const WORD buttons = now ? static_cast<WORD>(g_inject_buttons) : 0;
+        const LONG st = now ? g_inject_stick : 0;
+        const int16_t lx = static_cast<int16_t>(st & 0xFFFF), ly = static_cast<int16_t>((st >> 16) & 0xFFFF);
+        std::memcpy(b, &packet, 4);
+        std::memcpy(b + 4, &buttons, 2);
+        std::memcpy(b + 8, &lx, 2);
+        std::memcpy(b + 10, &ly, 2);
+        result = 0;
+    }
     if (index < 4) {
         if (result != 0 || !state) {
             InterlockedExchange(&g_pad_buttons[index], 0);
@@ -465,6 +490,195 @@ void blank(bool b) {
     proxy_set_blank(b);
 }
 
+// ---------------------------------------------------------------- diagnostics: the harness's player and controller
+// pos (logged), tp X Y Z [FACING] (the player's body), fps N (the cap), stick LX LY MS (the left stick, -1 .. 1, on pad
+// 0), pad BUTTONS MS (A+B, UP, RS ...), mark TEXT (a line in the trace CSV and the log). The player's body: WorldChrMan
+// [0x1C77E50] +0x68 the player, +0x68 its ChrCtrl, +0x28 the body (+0x10 position, +0x20 the previous one, +4 facing).
+constexpr uintptr_t kHarnessWorldRva = 0x1C77E50;
+
+bool harness_read(uintptr_t at, uintptr_t* out) {
+    __try {
+        *out = *reinterpret_cast<const uintptr_t*>(at);
+        return *out > 0x10000;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uintptr_t harness_body() {
+    const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uintptr_t world = 0, chr = 0, ctrl = 0, body = 0;
+    if (!harness_read(image + kHarnessWorldRva, &world) || !harness_read(world + 0x68, &chr) ||
+        !harness_read(chr + 0x68, &ctrl) || !harness_read(ctrl + 0x28, &body)) {
+        return 0;
+    }
+    return body;
+}
+
+bool harness_floats(uintptr_t at, float* out, int n, bool write) {
+    __try {
+        for (int i = 0; i < n; ++i) {
+            if (write) {
+                reinterpret_cast<float*>(at)[i] = out[i];
+            } else {
+                out[i] = reinterpret_cast<const float*>(at)[i];
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void harness_inject(WORD buttons, float lx, float ly, int ms) {
+    auto axis = [](float v) {
+        v = v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v);
+        return static_cast<uint16_t>(static_cast<int16_t>(v * 32767.0f));
+    };
+    InterlockedExchange(&g_inject_buttons, buttons);
+    InterlockedExchange(&g_inject_stick, static_cast<LONG>((static_cast<uint32_t>(axis(ly)) << 16) | axis(lx)));
+    InterlockedExchange64(&g_inject_until, static_cast<LONG64>(GetTickCount64() + (ms > 0 ? ms : 0)));
+}
+
+WORD harness_buttons(const char* list) {
+    static const struct {
+        const char* name;
+        WORD bit;
+    } kButtons[] = {{"UP", 0x0001}, {"DOWN", 0x0002}, {"LEFT", 0x0004}, {"RIGHT", 0x0008}, {"START", 0x0010},
+                    {"BACK", 0x0020}, {"LS", 0x0040}, {"RS", 0x0080}, {"LB", 0x0100}, {"RB", 0x0200},
+                    {"A", 0x1000}, {"B", 0x2000}, {"X", 0x4000}, {"Y", 0x8000}};
+    WORD bits = 0;
+    std::string all(list);
+    size_t at = 0;
+    while (at <= all.size()) {
+        size_t end = all.find('+', at);
+        if (end == std::string::npos) end = all.size();
+        const std::string one = all.substr(at, end - at);
+        for (const auto& b : kButtons) {
+            if (one == b.name) bits = static_cast<WORD>(bits | b.bit);
+        }
+        at = end + 1;
+    }
+    return bits;
+}
+
+// fakefocus 1: the game reads its input only while GetForegroundWindow (and GetActiveWindow) answer its own window;
+// its imports of both answer with the game's window, so the harness's input works while another window is in front.
+using WindowFn = HWND(WINAPI*)();
+WindowFn g_real_foreground = nullptr;
+WindowFn g_real_active = nullptr;
+volatile LONG g_fake_focus = 0;
+HWND g_game_window = nullptr;
+
+BOOL CALLBACK harness_find_window(HWND h, LPARAM) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(h) && !GetWindow(h, GW_OWNER)) {
+        g_game_window = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+HWND harness_game_window() {
+    if (!g_game_window || !IsWindow(g_game_window)) {
+        g_game_window = nullptr;
+        EnumWindows(&harness_find_window, 0);
+    }
+    return g_game_window;
+}
+
+HWND WINAPI hk_foreground() {
+    if (g_fake_focus) {
+        if (HWND h = harness_game_window()) return h;
+    }
+    return g_real_foreground ? g_real_foreground() : nullptr;
+}
+
+HWND WINAPI hk_active() {
+    if (g_fake_focus) {
+        if (HWND h = harness_game_window()) return h;
+    }
+    return g_real_active ? g_real_active() : nullptr;
+}
+
+bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* hook, void** original);
+
+bool harness_command(const std::string& cmd) {
+    if (!FPSU_DIAGNOSTICS) return false;
+    if (cmd == "fakefocus 1" || cmd == "fakefocus 0") {
+        if (!g_real_foreground) {
+            void* fg = nullptr;
+            void* act = nullptr;
+            const bool a = hook_import("user32", "GetForegroundWindow", 0, reinterpret_cast<void*>(&hk_foreground), &fg);
+            const bool b = hook_import("user32", "GetActiveWindow", 0, reinterpret_cast<void*>(&hk_active), &act);
+            g_real_foreground = reinterpret_cast<WindowFn>(fg);
+            g_real_active = reinterpret_cast<WindowFn>(act);
+            LOG_INFO("[cmd] fakefocus: GetForegroundWindow %s, GetActiveWindow %s", a ? "hooked" : "not imported",
+                     b ? "hooked" : "not imported");
+        }
+        InterlockedExchange(&g_fake_focus, cmd.back() == '1' ? 1 : 0);
+        LOG_INFO("[cmd] fakefocus %c (game window %p)", cmd.back(), static_cast<void*>(harness_game_window()));
+        return true;
+    }
+    float v[4] = {};
+    int ms = 0;
+    char name[64] = {};
+    if (cmd == "pos") {
+        const uintptr_t body = harness_body();
+        float p[3] = {}, prev[3] = {}, head[4] = {}, p110[3] = {};
+        if (!body || !harness_floats(body + 0x10, p, 3, false) || !harness_floats(body + 0x20, prev, 3, false) ||
+            !harness_floats(body, head, 4, false) || !harness_floats(body + 0x110, p110, 3, false)) {
+            LOG_INFO("[cmd] pos: no player");
+        } else {
+            LOG_INFO("[cmd] pos %.3f %.3f %.3f facing %.4f (body +0..+0xC %.4f %.4f %.4f %.4f; previous %.3f %.3f %.3f; "
+                     "+0x110 %.3f %.3f %.3f)",
+                     p[0], p[1], p[2], head[1], head[0], head[1], head[2], head[3], prev[0], prev[1], prev[2], p110[0],
+                     p110[1], p110[2]);
+        }
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "tp %f %f %f %f", &v[0], &v[1], &v[2], &v[3]) >= 3) {
+        const bool facing = std::sscanf(cmd.c_str(), "tp %*f %*f %*f %f", &v[3]) == 1;
+        const uintptr_t body = harness_body();
+        const bool ok = body && harness_floats(body + 0x10, v, 3, true) && harness_floats(body + 0x20, v, 3, true) &&
+                        harness_floats(body + 0x110, v, 3, true) && (!facing || harness_floats(body + 4, &v[3], 1, true));
+        LOG_INFO("[cmd] tp %.3f %.3f %.3f%s: %s", v[0], v[1], v[2], facing ? " (facing set)" : "", ok ? "done" : "no player");
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "face %f", &v[0]) == 1) {
+        const uintptr_t body = harness_body();
+        LOG_INFO("[cmd] face %.4f: %s", v[0], body && harness_floats(body + 4, v, 1, true) ? "done" : "no player");
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "fps %d", &ms) == 1) {
+        g_target_fps.store(static_cast<uint32_t>(ms < 10 ? 10 : ms), std::memory_order_relaxed);
+        LOG_INFO("[cmd] fps %u", g_target_fps.load());
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "stick %f %f %d", &v[0], &v[1], &ms) == 3) {
+        harness_inject(0, v[0], v[1], ms);
+        LOG_INFO("[cmd] stick %.2f %.2f for %d ms", v[0], v[1], ms);
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "pad %63s %d", name, &ms) == 2) {
+        harness_inject(harness_buttons(name), 0.0f, 0.0f, ms);
+        LOG_INFO("[cmd] pad %s for %d ms", name, ms);
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "padstick %63s %f %f %d", name, &v[0], &v[1], &ms) == 4) {
+        harness_inject(harness_buttons(name), v[0], v[1], ms);
+        LOG_INFO("[cmd] padstick %s %.2f %.2f for %d ms", name, v[0], v[1], ms);
+        return true;
+    }
+    if (cmd.rfind("mark ", 0) == 0) {
+        trace_mark(cmd.c_str() + 5);
+        LOG_INFO("[cmd] mark %s", cmd.c_str() + 5);
+        return true;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------- diagnostics: commands in fpsu-dsr-cmd.txt
 // One per line, read and deleted every quarter second: shot NAME (NAME.bmp in the game folder), open 0|1, rate.
 ULONGLONG g_cmd_at = 0;
@@ -506,6 +720,7 @@ void poll_commands() {
             LOG_INFO("[cmd] FootIkNpcs %d: %lld calls placed another character's feet, %lld left to the game (another "
                      "player's character)", g_foot_ik_npcs.load(), g_foot_ik_npcs_placed.load(),
                      g_foot_ik_npcs_players.load());
+        } else if (harness_command(cmd)) {
         } else if (cmd == "rate") {
             LOG_INFO("[cmd] rate %.1f presents a second (cap %u)", overlay_present_rate(), g_target_fps.load());
         } else if (!cmd.empty()) {

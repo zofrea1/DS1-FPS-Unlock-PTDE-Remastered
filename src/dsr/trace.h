@@ -9,6 +9,9 @@
 bool trace_start(const wchar_t* dll_path);
 bool trace_active();
 
+// Diagnostics: a "#mark,<ms>,<text>" line in the CSV (the harness's `mark` command), on the rows' clock.
+void trace_mark(const char* text);
+
 // Flushes and closes the CSV. Called from DllMain on process detach so the
 // tail of the capture survives an orderly game exit.
 void trace_stop();
