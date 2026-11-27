@@ -93,6 +93,31 @@ volatile long g_wall_seen_off = 0;  // the same frames while switched off (logge
 // that opens it, with their 30 FPS amounts, and the frames up to the boundary keep that velocity; on the ground
 // the downward speed is the 30 FPS frame's on every frame.
 //
+// The frame a body lands in is a whole 30 FPS frame too (3.2.0). The game decides that a body has landed after
+// the frame's move: a falling or jumping body moves the whole frame at the speed it carries, its move sliding
+// along the ground once it touches, and then stands. In smaller steps it stood from the step that touched, and
+// the steps after it moved at the ground's speed (the landing's own, about none): the body stopped short by the
+// rest of the 30 FPS frame, 0.13 m on average at the jump's 7.8 m/s and up to 0.26 m. A running jump on level
+// ground has no fall to end it: its gravity comes back 0.3 s into the animation, the frame that reaches that
+// moves on at the jump's speed and lands at its end. Measured from where the jump starts (2026-11-27): 2.56 m in
+// the unmodded game, 2.35 m at 240 FPS and 2.41 m at 120. So a body that lands before its retail frame's end
+// keeps the speed over the ground it landed with for the frames up to the boundary (the landing carry); and a
+// jump starts a retail frame, as it does at 30 FPS where it can only start on one: the frame before the one its
+// flags come on in is the frame's first (the animation starts there, a frame ahead of its events).
+//
+// A jump's held velocity is two frames old. Out of the air, a body in a jump ([+0x1CF]) takes the velocity kept at
+// [+0xC0] and adds a frame of gravity (scaled by the jump's own gravity curve, [+0x1C4]); [+0xC0] is then set to
+// the velocity the body has now, which is the one of the frame before. So the velocity of frame n is that of
+// frame n-2 plus gravity: two chains that take turns, each gaining gravity every other frame, and a jump's fall
+// builds up at half the rate one chain would (30 FPS, a jump down a slope: -0.05, -0.11, -0.22, -0.33, -0.49,
+// -0.65 m/s over the six frames of the gravity curve). With the retail clock's gravity (once per retail frame,
+// in the frame that opens it) the frames that open a retail frame are all on one chain at 60, 120 and 240 FPS:
+// that chain took all the gravity and the other none, the body moved with them in turn, and when it left the
+// ground it kept whichever was current (falling at 1.14 m/s at 120 FPS and at none at 240 where 30 FPS has
+// 0.65; it landed a frame early at 120 and three late at 240). So the chains are kept per retail frame: the
+// frames of a retail frame all move with the velocity its first frame was given, and that frame is given the
+// velocity the body had at the end of the retail frame before the last.
+//
 // The pull is the part of the snap below the body's moved position: the snap minus the lift (the lift
 // only puts back what was added before the move). The body's own movement down a slope is not a pull:
 // the reach limits only how far the ground may fall away under a frame's move. Up to 1.7.0 the whole
@@ -130,6 +155,20 @@ struct GroundState {
     bool landing = false;      // the frame being moved lands on that ground
     bool clocked = false;      // the velocity hook already advanced the clock for the frame being moved
     bool opened = true;        // the frame before closed a retail frame: this one opens the next
+    // The landing carry.
+    bool air = false;          // the frame being moved started with a carried velocity (in the air, in a jump)
+    float air_v[2] = {};       // ... this fast over the ground (x, z)
+    bool carry = false;        // landed before the retail frame's end: the frames up to the boundary keep carry_v
+    float carry_v[2] = {};
+    bool held = false;         // [body+0x1CF] at the frame before (its rise starts a retail frame)
+    bool vel_seen = false;     // the velocity hook ran for the frame being moved, and found its velocity
+    bool vel_carried = false;  // ... a carried one (the flags are the game's at that point, not after it)
+    // The held velocity's two chains, per retail frame.
+    bool frame_open = false;   // the frame being moved opens a retail frame
+    float frame_v[4] = {};     // the velocity that frame was given (the retail frame's)
+    float end_v[2][4] = {};    // the velocity at the end of the last retail frame [0] and of the one before [1]
+    unsigned ends = 0;         // retail frames ended since the slot was taken
+    bool air_open = false;     // the body was in the air ([+0x1CC]) when its retail frame opened
 };
 constexpr size_t kGroundSlots = 256;
 GroundState g_ground[kGroundSlots];
@@ -166,6 +205,12 @@ volatile long g_wrapped = 0;     // the controller's wrapper calls snap_frame_be
 volatile long g_lookaheads = 0;  // ground tests asked one retail frame ahead
 volatile long g_dooms = 0;       // of those, the ones that found no ground
 volatile long g_held = 0;        // frames held level
+volatile long g_carry = 1;        // the landing carry and the jump's retail frame (RemoteControl landcarry)
+volatile long g_carries = 0;      // landings carried to their boundary
+volatile long g_carried = 0;      // frames moved at a landing's speed
+volatile long g_jump_frames = 0;  // jumps that started a retail frame
+volatile long g_carry_ended[3] = {};  // carries ended early: in the air again, on a ladder, other
+volatile long g_air_deferred = 0;     // frames kept out of the air until their retail frame's end
 // For the radius stub: the body being moved and the reach its cast sphere is made from.
 const void* g_radius_body = nullptr;
 float g_radius_reach = 0.4f;
@@ -199,6 +244,12 @@ void clock_advance(GroundState* st, float dt) {
     }
 }
 
+// A velocity the function carries over from the frame before: in the air [+0x1CC], in a jump or a held fall
+// [+0x1CF], [+0x55] without ground under it.
+bool carried_velocity(const uint8_t* body) {
+    return body[0x1CC] == 1 || body[0x1CF] != 0 || (body[0x55] != 0 && body[0x32] == 0);
+}
+
 // Before a body's velocity is worked out (the stub in front of the call at 0xEC3B92).
 void __cdecl velocity_begin(const uint8_t* body, const uint8_t* info) {
     float dt = 0.0f;
@@ -213,16 +264,44 @@ void __cdecl velocity_begin(const uint8_t* body, const uint8_t* info) {
         fixes_velocity_step(0);
         return;
     }
+    // In the air from a retail frame's start. The character's update makes [+0x1CC] from what the last move
+    // found (no ground: [+0x32] clear), one frame after it: the 30 FPS frame that loses the ground still moves
+    // whole as it began, and the next one is the first in the air (its speed over the ground cut to 6 m/s an
+    // axis and damped). In smaller steps that came a step after the ground was lost: a jump down a slope fell
+    // to 6 m/s seven eighths of a 30 FPS frame early at 240 FPS (0.05 m of its length).
+    if (g_carry && !st->opened && body[0x1CC] == 1 && !st->air_open) {
+        const_cast<uint8_t*>(body)[0x1CC] = 0;
+        InterlockedIncrement(&g_air_deferred);
+    }
+    if (st->opened) st->air_open = body[0x1CC] == 1;
+    st->vel_seen = true;
+    st->vel_carried = carried_velocity(body);
+    // A jump starts a retail frame: its flags come on one frame after its animation started, so the frame before
+    // this one was the retail frame's first. (Only from the ground and out of a held frame: a body an edge is
+    // letting go of keeps the clock its release goes by.)
+    const bool held = body[0x1CF] != 0;
+    if (g_carry && held && !st->held && body[0x1CD] == 1 && !st->doomed && !st->carry) {
+        st->clock = dt;
+        st->opened = false;
+        st->since_tick = 0.0f;
+        st->found = false;
+        InterlockedIncrement(&g_jump_frames);
+    }
+    st->held = held;
     const bool opens = st->opened;
     clock_advance(st, dt);
     st->clocked = true;
     st->opened = st->tick;
     fixes_velocity_step(opens ? 1 : 2);
-    // A velocity the function carries over from the last frame (in the air [+0x1CC], in a jump or a held fall
-    // [+0x1CF], [+0x55] without ground under it) adds a 30 FPS frame of gravity once per retail frame. One it
-    // builds anew every frame (on the ground) gets that frame of gravity every time, as at 30 FPS.
-    const bool carried = body[0x1CC] == 1 || body[0x1CF] != 0 || (body[0x55] != 0 && body[0x32] == 0);
-    g_gravity_dt = carried ? (opens ? kFrame30 : 0.0f) : kFrame30;
+    // A carried velocity adds a 30 FPS frame of gravity once per retail frame. One the function builds anew every
+    // frame (on the ground) gets that frame of gravity every time, as at 30 FPS.
+    g_gravity_dt = st->vel_carried ? (opens ? kFrame30 : 0.0f) : kFrame30;
+    st->frame_open = opens;
+    // A held velocity out of the air (the function takes [+0xC0] as it is): the retail frame's own on its later
+    // frames, the one from the end of the retail frame before the last on its first.
+    if (g_carry && st->vel_carried && body[0x1CC] != 1 && body[0x1D0] == 0 && body[0x1CE] == 0 && st->ends >= 2) {
+        std::memcpy(const_cast<uint8_t*>(body) + 0xC0, opens ? st->end_v[1] : st->frame_v, sizeof(st->frame_v));
+    }
 }
 
 // The reach for a frame DT long that follows the recorded ones: the retail reach minus the snap's pull over the
@@ -738,9 +817,35 @@ void snap_frame_begin(const void* body, float dt, const float* pos) {
         // 30 FPS or below: every frame is a retail frame.
         st->since_tick = 0.0f;
         st->doomed = false;
+        st->carry = false;
+        st->air = false;
         st->written = st->base;
         *reach = st->written;
         return;
+    }
+    {
+        // The landing carry: the speed over the ground this frame moves with (the velocity function has set it).
+        const auto* b = static_cast<const uint8_t*>(body);
+        uint8_t* proxy = *reinterpret_cast<uint8_t* const*>(b + 0x38);
+        const bool carried = st->vel_seen ? st->vel_carried : carried_velocity(b);
+        if (st->vel_seen && st->frame_open && proxy) std::memcpy(st->frame_v, proxy + 0x40, sizeof(st->frame_v));
+        st->vel_seen = false;
+        if (st->carry) {
+            if (!g_carry || carried || b[0x1D4] != 0 || !proxy) {
+                st->carry = false;  // in the air again, or on a ladder: the game's own speed
+                InterlockedIncrement(&g_carry_ended[carried ? 0 : b[0x1D4] != 0 ? 1 : 2]);
+            } else {
+                std::memcpy(proxy + 0x40, &st->carry_v[0], sizeof(float));
+                std::memcpy(proxy + 0x48, &st->carry_v[1], sizeof(float));
+                InterlockedIncrement(&g_carried);
+                if (st->tick) st->carry = false;  // the retail frame's last
+            }
+        }
+        st->air = g_carry && carried && proxy && b[0x1D4] == 0;
+        if (st->air) {
+            std::memcpy(&st->air_v[0], proxy + 0x40, sizeof(float));
+            std::memcpy(&st->air_v[1], proxy + 0x48, sizeof(float));
+        }
     }
     float use;
     bool large = false;
@@ -798,6 +903,27 @@ void snap_frame_end(const void* body_ptr, float dt, const float* pos) {
     GroundState* st = ground_slot(body, GetTickCount64());
     if (!st) return;
     const bool grounded = body[0x1CD] == 1;
+    if (st->air) {
+        // Landed in this frame, before its retail frame's end: the frames up to the boundary keep its speed.
+        st->air = false;
+        // ([+0x32]: the ground test took the ground under it as the body's. [+0x1CC] still says "in the air"
+        // here: the character's update takes it back on the next frame.)
+        if (grounded && !st->tick && body[0x32] != 0 && body[0x1CF] == 0 && body[0x1D4] == 0) {
+            st->carry = true;
+            st->carry_v[0] = st->air_v[0];
+            st->carry_v[1] = st->air_v[1];
+            InterlockedIncrement(&g_carries);
+        }
+    }
+    if (st->tick) {
+        // The velocity the retail frame ends with (after its move), for the held velocity two frames on.
+        const uint8_t* proxy = *reinterpret_cast<const uint8_t* const*>(body + 0x38);
+        if (proxy) {
+            std::memcpy(st->end_v[1], st->end_v[0], sizeof(st->end_v[0]));
+            std::memcpy(st->end_v[0], proxy + 0x40, sizeof(st->end_v[0]));
+            if (st->ends < 2) ++st->ends;
+        }
+    }
     if (st->landing) {
         // Landed on the test's ground: the ground it stands on is the test's too (the frame's own large sphere
         // touched the lip at another angle, and the next retail frame's slope gravity goes by these).
@@ -846,6 +972,16 @@ void snap_clock_counts(long* lookaheads, long* dooms, long* held) {
     *lookaheads = g_lookaheads;
     *dooms = g_dooms;
     *held = g_held + g_landed;
+}
+
+void snap_set_carry(bool on) { g_carry = on ? 1 : 0; }
+
+void snap_carry_counts(long* landings, long* frames, long* jumps, long* ended, long* deferred) {
+    *landings = g_carries;
+    *frames = g_carried;
+    *jumps = g_jump_frames;
+    *ended = g_carry_ended[0] * 10000 + g_carry_ended[1] * 100 + g_carry_ended[2];
+    *deferred = g_air_deferred;
 }
 
 bool snap_enabled() {

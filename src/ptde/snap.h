@@ -23,6 +23,10 @@ bool snap_enabled();
 void snap_frame_begin(const void* body, float dt, const float* pos);
 void snap_frame_end(const void* body, float dt, const float* pos);
 void snap_clock_counts(long* lookaheads, long* dooms, long* held);
+// The landing carry (a body that lands before its retail frame's end keeps its speed over the ground up to the
+// boundary) and the jump's own retail frame: on with the retail clock; off for comparisons.
+void snap_set_carry(bool on);
+void snap_carry_counts(long* landings, long* frames, long* jumps, long* ended, long* deferred);
 // Comparisons (RemoteControl `stepdown N`): 0 off, 1 the retail clock (the default), 2 the rule of 2.0.0 to 3.1.0,
 // 3 the exact 1/30 s sliding window alone.
 void snap_set_mode(int mode);

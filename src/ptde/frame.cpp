@@ -213,6 +213,8 @@ std::atomic<long long> g_boundary_qpc{0};
 bool g_even_steps = true;  // EvenFrameSteps
 LONGLONG g_last_clock = 0;  // the previous frame's clock (even steps)
 uint32_t g_even = 0, g_uneven = 0;  // frames on the schedule's clock / on the boundary's (for the survey)
+bool g_on_schedule = false;       // the frame's clock is its place on the cap's schedule
+bool g_last_on_schedule = false;  // ... and so was the frame's before it
 
 // The frame's clock. Measured at this boundary, the step carries how long the game thread's update took (2-5 ms,
 // different each frame: the render thread picks the frame up when the update hands it over), so at a cap the game
@@ -225,13 +227,32 @@ uint32_t g_even = 0, g_uneven = 0;  // frames on the schedule's clock / on the b
 // thread is already waiting for the next.
 LONGLONG frame_clock(LONGLONG t) {
     LONGLONG s = 0;
+    g_on_schedule = false;
     if (!limiter_take_slot(&s) || !g_even_steps || !limiter_is_on() || limiter_point() != kLimitEarly) return t;
     if (s <= g_last_clock || s > t || t - s > g.freq.QuadPart / 4) {
         ++g_uneven;
         return t;
     }
     ++g_even;
+    g_on_schedule = true;
     return s;
+}
+
+// The step of a frame between two places on the cap's schedule is the cap's own, to the last bit: 1/cap as the
+// nearest float. Counted from the schedule's clock ticks it was a ten-millionth of a second short or long
+// (0.0333333 or 0.0333334 s at a 30 cap, against the game's 1/30 = 0.03333333507), and the game's animation
+// events sit on whole 1/30 s frames: with steps a hair short, a frame that should have reached an event's end
+// stopped just before it and the event lasted one frame more. At a 30 cap two running jumps in three went 2.82 m
+// where the unmodded game's go 2.56 m (the jump's gravity comes back at 0.3 s into it, and the body lands on the
+// frame that reaches it), and at 60 three in four went half a frame further (2026-11-27). 1/60, 1/120 and 1/240
+// are the game's own step halved, so their frames land on the same event times.
+float even_step(LONGLONG from, LONGLONG to, float measured) {
+    if (!g_on_schedule || !g_last_on_schedule) return measured;
+    const int fps = limiter_requested_fps();
+    if (fps <= 0) return measured;
+    const double period = static_cast<double>(g.freq.QuadPart) / static_cast<double>(fps);
+    const double off = static_cast<double>(to - from) - period;
+    return off > -2.0 && off < 2.0 ? 1.0f / static_cast<float>(fps) : measured;
 }
 
 // Runs on the draw thread at every frame boundary.
@@ -253,7 +274,7 @@ void frame_boundary() {
         if (dt_ms < g.dt_min) g.dt_min = dt_ms;
         if (dt_ms > g.dt_max) g.dt_max = dt_ms;
         if (g.driver) {
-            float dt = static_cast<float>(dt_ms / 1000.0);
+            float dt = even_step(g.last, t, static_cast<float>(dt_ms / 1000.0));
             if (dt < kMinStep) dt = kMinStep;
             if (dt > kMaxStep) dt = kMaxStep;
             if (g_forced_step > 0.0f) dt = g_forced_step;
@@ -298,6 +319,7 @@ void frame_boundary() {
     }
 #endif
     g.last = t;
+    g_last_on_schedule = g_on_schedule;
     g_boundary_qpc.store(t, std::memory_order_release);
     if (g_even_steps && g_even + g_uneven >= 3000) {
         LOG_INFO("EvenFrameSteps: %u of %u frames on the cap's even clock (the others at their boundary's time: late, "

@@ -2653,6 +2653,16 @@ void run(const std::string& line) {
         out("stepdown %s (mode %d); wall rise cut in %ld frames; retail clock: %ld ground tests ahead, %ld without "
             "ground, %ld frames held level",
             snap_enabled() ? "on" : "off", snap_mode(), snap_wall_rise_count(), ahead, dooms, held);
+    } else if (c == "landcarry") {
+        // landcarry 0|1: the landing carry and the jump's own retail frame (part of FixStepDown's retail clock)
+        // off / on (comparisons); alone it reports.
+        if (t.size() > 1) snap_set_carry(num(1, 1) != 0);
+        long landings = 0, frames = 0, jumps = 0, ended = 0, deferred = 0;
+        snap_carry_counts(&landings, &frames, &jumps, &ended, &deferred);
+        out("landcarry: %ld landings carried to their boundary over %ld frames (ended early: %ld in the air again, "
+            "%ld on a ladder, %ld other); %ld jumps started a retail frame; %ld frames kept out of the air until "
+            "their retail frame's end",
+            landings, frames, ended / 10000, ended / 100 % 100, ended % 100, jumps, deferred);
     } else if (c == "wallrise") {
         // wallrise [N]: the last N (default 12) wall rises put back, newest first.
         SnapWallRise ev[64];
