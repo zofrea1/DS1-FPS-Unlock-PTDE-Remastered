@@ -1703,6 +1703,19 @@ struct GroundState {
     uint8_t found_steep = 0;
     bool clocked = false;       // the velocity wrapper already advanced the clock for the frame being moved
     bool opened = true;         // the frame before closed a retail frame: this one opens the next
+    // The landing carry, the jump's retail frame and the held velocity's two chains (see velocity_call).
+    bool air = false;           // the frame being moved started with a carried velocity (in the air, in a jump)
+    float air_v[2] = {};        // ... this fast over the ground (x, z)
+    bool carry = false;         // landed before the retail frame's end: the frames up to the boundary keep carry_v
+    float carry_v[2] = {};
+    bool held = false;          // [body+0x1F3] at the frame before (its rise starts a retail frame)
+    bool vel_seen = false;      // the velocity wrapper ran for the frame being moved, and found its velocity
+    bool vel_carried = false;   // ... a carried one (the flags are the game's at that point, not after it)
+    bool frame_open = false;    // the frame being moved opens a retail frame
+    float frame_v[4] = {};      // the velocity that frame was given (the retail frame's)
+    float end_v[2][4] = {};     // the velocity at the end of the last retail frame [0] and of the one before [1]
+    unsigned ends = 0;          // retail frames ended since the slot was taken
+    bool air_open = false;      // the body was in the air ([+0x1F0]) when its retail frame opened
 };
 constexpr size_t kGroundSlots = 512;
 GroundState g_ground[kGroundSlots];
@@ -1711,6 +1724,9 @@ GroundState g_ground[kGroundSlots];
 std::atomic<int> g_step_down_mode{1};
 std::atomic<int> g_step_wrapped{0};  // the controller's wrapper calls ground_frame_begin / ground_frame_end
 std::atomic<long> g_clock_lookaheads{0}, g_clock_dooms{0}, g_clock_held{0};
+// The landing carry and its companions: on with the retail clock; off for comparisons (`landcarry 0`).
+std::atomic<int> g_land_carry{1};
+std::atomic<long> g_carry_landings{0}, g_carry_frames{0}, g_carry_jumps{0}, g_carry_air_deferred{0};
 
 GroundState* ground_slot(const void* phys, ULONGLONG now) {
     const size_t start = ((reinterpret_cast<uintptr_t>(phys) >> 4) * 2654435761u) & (kGroundSlots - 1);
@@ -2105,6 +2121,20 @@ void clock_advance(GroundState* st, float dt) {
 // gravity and slide friction act once per retail frame, in the frame that opens it, with that frame's amounts, and
 // the frames up to the boundary keep that velocity; on the ground the downward speed is the retail frame's on
 // every frame. The slope gravity, friction and damping are caves every body reads, so the call is serialized.
+//
+// Jumps and landings are retail frames too (3.2.0; measured in PTDE, whose snap.cpp has the numbers):
+//   * The landing carry. The game decides that a body has landed after the frame's move: a falling or jumping
+//     body moves the whole frame at the speed it carries, sliding along the ground once it touches, and then
+//     stands. A body that lands before its retail frame's end keeps the speed over the ground it landed with for
+//     the frames up to the boundary.
+//   * A jump starts a retail frame: the frame before the one its flag ([+0x1F3]) comes on in is the frame's
+//     first (the animation starts there, one frame ahead of its events).
+//   * A jump's held velocity is two frames old: out of the air the function takes [+0xD0] and adds gravity, and
+//     [+0xD0] is set afterwards to the velocity the body has now (the frame before's). Two chains take turns.
+//     They are kept per retail frame: a retail frame's frames all move with the velocity its first frame was
+//     given, and that frame is given the velocity from the end of the retail frame before the last.
+//   * In the air from a retail frame's start: the character's update makes [+0x1F0] from what the last move
+//     found, one frame after it, so the retail frame that loses the ground still moves whole as it began.
 constexpr uint32_t kVelocityCall = 0x2BB297;
 constexpr uint32_t kVelocityFn = 0x2BBE40;
 using VelocityFn = void (*)(uint8_t* body, float* out, void* movement, uint8_t* info);
@@ -2128,14 +2158,41 @@ void velocity_call(uint8_t* body, float* out, void* movement, uint8_t* info) {
         g_velocity_fn(body, out, movement, info);
         return;
     }
-    const bool opens = st->opened;
-    clock_advance(st, dt);
-    st->clocked = true;
-    st->opened = st->tick;
+    const bool carry_on = g_land_carry.load(std::memory_order_relaxed) != 0;
+    if (carry_on && !st->opened && body[0x1F0] == 1 && !st->air_open) {
+        body[0x1F0] = 0;  // not in the air before its retail frame's end
+        g_carry_air_deferred.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (st->opened) {
+        st->air_open = body[0x1F0] == 1;
+    }
     // A velocity the function carries over from the last frame (in the air [+0x1F0], in a jump or a held fall
     // [+0x1F3], [+0x6D] without ground under it) adds a retail frame of gravity once per retail frame. One it
     // builds anew every frame (on the ground) gets that frame of gravity every time, as at the retail rate.
     const bool carried = body[0x1F0] == 1 || body[0x1F3] != 0 || (body[0x6D] != 0 && body[0x32] == 0);
+    st->vel_seen = true;
+    st->vel_carried = carried;
+    const bool held = body[0x1F3] != 0;
+    if (carry_on && held && !st->held && body[0x1F1] == 1 && !st->doomed && !st->carry) {
+        // A jump starts a retail frame, and the frame before this one was its first. (Only from the ground and
+        // out of a held frame: a body an edge is letting go of keeps the clock its release goes by.)
+        st->clock = dt;
+        st->opened = false;
+        st->since_tick = 0.0f;
+        st->found = false;
+        g_carry_jumps.fetch_add(1, std::memory_order_relaxed);
+    }
+    st->held = held;
+    const bool opens = st->opened;
+    clock_advance(st, dt);
+    st->clocked = true;
+    st->opened = st->tick;
+    st->frame_open = opens;
+    if (carry_on && carried && body[0x1F0] != 1 && body[0x1F4] == 0 && body[0x1F2] == 0 && st->ends >= 2) {
+        // A held velocity out of the air: the retail frame's own on its later frames, the one from the end of
+        // the retail frame before the last on its first.
+        std::memcpy(body + 0xD0, opens ? st->end_v[1] : st->frame_v, sizeof(st->frame_v));
+    }
     const float gravity_time = carried ? (opens ? frame : 0.0f) : frame;
     float scale = 1.0f;
     std::memcpy(&scale, body + 0x1E4, sizeof(scale));
@@ -2245,9 +2302,40 @@ void ground_frame_begin(uint8_t* body, float dt, const float* pos) {
         // The retail rate or below: every frame is a retail frame.
         st->since_tick = 0.0f;
         st->doomed = false;
+        st->carry = false;
+        st->air = false;
         st->written = st->base;
         *reach = st->written;
         return;
+    }
+    {
+        // The landing carry: the speed over the ground this frame moves with (the velocity function has set it).
+        const bool carry_on = g_land_carry.load(std::memory_order_relaxed) != 0;
+        uint8_t* proxy = *reinterpret_cast<uint8_t* const*>(body + 0x38);
+        const bool carried = st->vel_seen
+                                 ? st->vel_carried
+                                 : body[0x1F0] == 1 || body[0x1F3] != 0 || (body[0x6D] != 0 && body[0x32] == 0);
+        if (st->vel_seen && st->frame_open && proxy) {
+            std::memcpy(st->frame_v, proxy + 0x60, sizeof(st->frame_v));
+        }
+        st->vel_seen = false;
+        if (st->carry) {
+            if (!carry_on || carried || body[0x1F8] != 0 || !proxy) {
+                st->carry = false;  // in the air again, or on a ladder: the game's own speed
+            } else {
+                std::memcpy(proxy + 0x60, &st->carry_v[0], sizeof(float));
+                std::memcpy(proxy + 0x68, &st->carry_v[1], sizeof(float));
+                g_carry_frames.fetch_add(1, std::memory_order_relaxed);
+                if (st->tick) {
+                    st->carry = false;  // the retail frame's last
+                }
+            }
+        }
+        st->air = carry_on && carried && proxy && body[0x1F8] == 0;
+        if (st->air) {
+            std::memcpy(&st->air_v[0], proxy + 0x60, sizeof(float));
+            std::memcpy(&st->air_v[1], proxy + 0x68, sizeof(float));
+        }
     }
     float use;
     bool large = false;
@@ -2324,6 +2412,29 @@ void ground_frame_end(const uint8_t* body, float dt, const float* pos) {
         return;
     }
     const bool grounded = body[0x1F1] == 1;
+    if (st->air) {
+        // Landed in this frame, before its retail frame's end: the frames up to the boundary keep its speed.
+        // ([+0x32]: the ground test took the ground under it as the body's. [+0x1F0] still says "in the air"
+        // here: the character's update takes it back on the next frame.)
+        st->air = false;
+        if (grounded && !st->tick && body[0x32] != 0 && body[0x1F3] == 0 && body[0x1F8] == 0) {
+            st->carry = true;
+            st->carry_v[0] = st->air_v[0];
+            st->carry_v[1] = st->air_v[1];
+            g_carry_landings.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    if (st->tick) {
+        // The velocity the retail frame ends with (after its move), for the held velocity two frames on.
+        const uint8_t* proxy = *reinterpret_cast<const uint8_t* const*>(body + 0x38);
+        if (proxy) {
+            std::memcpy(st->end_v[1], st->end_v[0], sizeof(st->end_v[0]));
+            std::memcpy(st->end_v[0], proxy + 0x60, sizeof(st->end_v[0]));
+            if (st->ends < 2) {
+                ++st->ends;
+            }
+        }
+    }
     if (!st->tick) {
         if (!grounded) {
             st->doomed = false;  // it left the ground on its own
@@ -6520,6 +6631,19 @@ int step_down_mode(int set, long counts[3]) {
         counts[2] = g_clock_held.load(std::memory_order_relaxed);
     }
     return g_step_down_mode.load(std::memory_order_relaxed);
+}
+
+int land_carry(int set, long counts[4]) {
+    if (set == 0 || set == 1) {
+        g_land_carry.store(set, std::memory_order_relaxed);
+    }
+    if (counts) {
+        counts[0] = g_carry_landings.load(std::memory_order_relaxed);
+        counts[1] = g_carry_frames.load(std::memory_order_relaxed);
+        counts[2] = g_carry_jumps.load(std::memory_order_relaxed);
+        counts[3] = g_carry_air_deferred.load(std::memory_order_relaxed);
+    }
+    return g_land_carry.load(std::memory_order_relaxed);
 }
 
 bool ground_snap_debug(const void* phys, float* factor, int* lifted) {

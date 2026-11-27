@@ -12,6 +12,10 @@ bool boot_flow_apply();
 // to 3.1.0, 3 the exact sliding window alone; -1 only reads. COUNTS gets the retail clock's ground tests asked one
 // frame ahead, the ones that found no ground, and the frames held level.
 int step_down_mode(int set, long counts[3]);
+// Diagnostics: the landing carry and its companions (the jump's retail frame, the held velocity's chains, in the
+// air from a retail frame's start) off (0) / on (1), any other value only reports; counts: landings carried,
+// frames moved at a landing's speed, jumps that started a retail frame, frames kept out of the air.
+int land_carry(int set, long counts[4]);
 // Diagnostics: BODY (a character's physics body) is put at POS, its physics proxy included, by its own update for
 // the next FRAMES frames.
 void harness_teleport(const void* body, const float* pos, int frames);

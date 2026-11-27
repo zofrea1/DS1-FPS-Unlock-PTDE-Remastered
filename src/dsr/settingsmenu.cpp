@@ -675,6 +675,15 @@ bool harness_command(const std::string& cmd) {
         LOG_INFO("[cmd] padstick %s %.2f %.2f for %d ms", name, v[0], v[1], ms);
         return true;
     }
+    if (cmd.rfind("landcarry", 0) == 0) {
+        // landcarry [0|1]: the landing carry and its companions off / on (comparisons); alone it reports.
+        long counts[4] = {};
+        const int on = land_carry(cmd.size() > 10 ? std::atoi(cmd.c_str() + 10) : -1, counts);
+        LOG_INFO("[cmd] landcarry %d: %ld landings carried over %ld frames, %ld jumps started a retail frame, %ld "
+                 "frames kept out of the air until their retail frame's end",
+                 on, counts[0], counts[1], counts[2], counts[3]);
+        return true;
+    }
     if (cmd.rfind("stepdown", 0) == 0) {
         // stepdown [1|2|3]: FixStepDown's rule (the retail clock / the rule of 1.8.0 to 3.1.0 / the exact window).
         long counts[3] = {0, 0, 0};
