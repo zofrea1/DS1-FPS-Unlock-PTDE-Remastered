@@ -1677,8 +1677,9 @@ float step_down_rate() {
 // snap could pull the body down faster than the retail rate.
 constexpr unsigned kDropFrames = 64;
 
-struct GroundState {
-    std::atomic<const void*> phys{nullptr};
+// A body's record, all but the slot's owner (GroundState::phys), so that a slot taken over can start from a fresh
+// record as PTDE's does (s = GroundState()): the atomic owner makes GroundState itself unassignable.
+struct GroundFields {
     float base = 0.0f;
     float written = -1.0f;
     float drop[kDropFrames] = {};     // the snap's pull per recent frame (>= 0), newest at (head - 1)
@@ -1717,6 +1718,9 @@ struct GroundState {
     unsigned ends = 0;          // retail frames ended since the slot was taken
     bool air_open = false;      // the body was in the air ([+0x1F0]) when its retail frame opened
 };
+struct GroundState : GroundFields {
+    std::atomic<const void*> phys{nullptr};
+};
 constexpr size_t kGroundSlots = 512;
 GroundState g_ground[kGroundSlots];
 // 1 the retail clock (the default), 2 the rule of 1.8.0 to 3.1.0 (whole frames, tolerance 1.2), 3 the exact sliding
@@ -1740,15 +1744,10 @@ GroundState* ground_slot(const void* phys, ULONGLONG now) {
         if (!cur || now - s.last_ms > 60000) {
             const void* expected = cur;
             if (s.phys.compare_exchange_strong(expected, phys)) {
-                s.base = 0.0f;
-                s.written = -1.0f;
-                std::memset(s.drop, 0, sizeof(s.drop));
-                std::memset(s.drop_dt, 0, sizeof(s.drop_dt));
-                s.head = 0;
+                // A fresh record: up to 3.1.1-step2 only the ledge clock was reset here, and a slot taken over from
+                // a body idle for a minute kept that body's landing carry, held flag and velocity chains.
+                static_cast<GroundFields&>(s) = GroundFields();
                 s.last_ms = now;
-                s.clock = s.since_tick = 0.0f;
-                s.tick = s.doomed = s.holding = s.radius_on = s.clocked = s.found = s.landing = false;
-                s.opened = true;
                 return &s;
             }
         }
