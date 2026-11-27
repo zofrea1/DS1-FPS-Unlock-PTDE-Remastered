@@ -1699,6 +1699,8 @@ struct GroundState {
     bool landing = false;       // the frame being moved lands at found_y
     float found_at[2] = {};
     float found_y = 0.0f;
+    float found_normal[4] = {};  // ... with this ground normal ([body+0x190]) and steep-slope flag ([body+0x33])
+    uint8_t found_steep = 0;
     bool clocked = false;       // the velocity wrapper already advanced the clock for the frame being moved
     bool opened = true;         // the frame before closed a retail frame: this one opens the next
 };
@@ -2051,7 +2053,7 @@ bool ground_copy(uint8_t* copy, const uint8_t* body, size_t size) {
 // on ground there (within the retail reach BASE). A copy that cannot be made counts as ground.
 // REACH is the reach the test allows, RADIUS_REACH the reach its cast sphere is made from (the retail one).
 bool ground_ahead(const uint8_t* body, float dt, const float* p, float reach, float radius_reach,
-                  float* ground_y = nullptr) {
+                  float* ground_y = nullptr, float* normal = nullptr, uint8_t* steep = nullptr) {
     alignas(16) uint8_t copy[0x400];
     alignas(16) float at[4] = {p[0], p[1], p[2], 1.0f};
     std::memset(copy, 0, sizeof(copy));
@@ -2067,6 +2069,12 @@ bool ground_ahead(const uint8_t* body, float dt, const float* p, float reach, fl
         float snap = 0.0f;
         std::memcpy(&snap, copy + 0xC4, sizeof(snap));
         *ground_y = p[1] + snap;
+    }
+    if (copy[0x1F1] == 1 && normal) {
+        std::memcpy(normal, copy + 0x190, sizeof(float) * 4);
+    }
+    if (copy[0x1F1] == 1 && steep) {
+        *steep = copy[0x33];
     }
     return copy[0x1F1] == 1;
 }
@@ -2301,9 +2309,17 @@ void ground_frame_end(const uint8_t* body, float dt, const float* pos) {
         return;
     }
     const bool managed = st->radius_on;
+    const bool landed = st->landing;
     st->radius_on = false;
     st->holding = false;
     st->landing = false;
+    if (landed && body[0x1F1] == 1) {
+        // Landed on the test's ground: the ground it stands on is the test's too (the frame's own large sphere
+        // touched the lip at another angle, and the next retail frame's slope gravity goes by these).
+        auto* b = const_cast<uint8_t*>(body);
+        std::memcpy(b + 0x190, st->found_normal, sizeof(st->found_normal));
+        b[0x33] = st->found_steep;
+    }
     if (!managed || g_step_down_mode.load(std::memory_order_relaxed) != 1) {
         return;
     }
@@ -2336,7 +2352,7 @@ void ground_frame_end(const uint8_t* body, float dt, const float* pos) {
     const float p[3] = {pos[0] + vx * ahead, pos[1] + step, pos[2] + vz * ahead};
     g_clock_lookaheads.fetch_add(1, std::memory_order_relaxed);
     float ground_y = 0.0f;
-    if (ground_ahead(body, dt, p, st->base, st->base, &ground_y)) {
+    if (ground_ahead(body, dt, p, st->base, st->base, &ground_y, st->found_normal, &st->found_steep)) {
         st->found = true;
         st->found_at[0] = p[0];
         st->found_at[1] = p[2];

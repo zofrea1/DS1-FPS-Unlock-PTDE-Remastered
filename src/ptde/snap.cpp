@@ -125,6 +125,9 @@ struct GroundState {
     bool found = false;        // the last ground test ahead found ground: at found_at (x, z), height found_y
     float found_at[2] = {};
     float found_y = 0.0f;
+    float found_normal[4] = {};  // ... with this ground normal ([body+0x170]) and steep-slope flag ([body+0x33])
+    uint8_t found_steep = 0;
+    bool landing = false;      // the frame being moved lands on that ground
     bool clocked = false;      // the velocity hook already advanced the clock for the frame being moved
     bool opened = true;        // the frame before closed a retail frame: this one opens the next
 };
@@ -311,7 +314,8 @@ __declspec(noinline) bool ground_test_call(uint8_t* copy, const float* p) {
 }
 
 // REACH is the reach the test allows, RADIUS_REACH the reach its cast sphere is made from (the retail one).
-bool ground_ahead(const uint8_t* body, const float* p, float reach, float radius_reach, float* ground_y = nullptr) {
+bool ground_ahead(const uint8_t* body, const float* p, float reach, float radius_reach, float* ground_y = nullptr,
+                  float* normal = nullptr, uint8_t* steep = nullptr) {
     alignas(16) static uint8_t copy[0x300];
     alignas(16) float at[4] = {p[0], p[1], p[2], 1.0f};
     std::memcpy(copy, body, 0x260);
@@ -329,6 +333,8 @@ bool ground_ahead(const uint8_t* body, const float* p, float reach, float radius
         std::memcpy(&snap, copy + 0xB4, sizeof(snap));
         *ground_y = p[1] + snap;
     }
+    if (on && normal) std::memcpy(normal, copy + 0x170, sizeof(float) * 4);
+    if (on && steep) *steep = copy[0x33];
     return on;
 }
 
@@ -771,6 +777,7 @@ void snap_frame_begin(const void* body, float dt, const float* pos) {
                 large = true;
                 g_land_body = body;
                 g_land_y = st->found_y;
+                st->landing = true;
             }
         }
     }
@@ -791,6 +798,16 @@ void snap_frame_end(const void* body_ptr, float dt, const float* pos) {
     GroundState* st = ground_slot(body, GetTickCount64());
     if (!st) return;
     const bool grounded = body[0x1CD] == 1;
+    if (st->landing) {
+        // Landed on the test's ground: the ground it stands on is the test's too (the frame's own large sphere
+        // touched the lip at another angle, and the next retail frame's slope gravity goes by these).
+        st->landing = false;
+        if (grounded) {
+            auto* b = const_cast<uint8_t*>(body);
+            std::memcpy(b + 0x170, st->found_normal, sizeof(st->found_normal));
+            b[0x33] = st->found_steep;
+        }
+    }
     if (!st->tick) {
         if (!grounded) st->doomed = false;  // it left the ground on its own
         return;
@@ -810,7 +827,7 @@ void snap_frame_end(const void* body_ptr, float dt, const float* pos) {
     const float p[3] = {pos[0] + vx * ahead, pos[1] + step, pos[2] + vz * ahead};
     InterlockedIncrement(&g_lookaheads);
     float ground_y = 0.0f;
-    if (ground_ahead(body, p, st->base, st->base, &ground_y)) {
+    if (ground_ahead(body, p, st->base, st->base, &ground_y, st->found_normal, &st->found_steep)) {
         st->found = true;
         st->found_at[0] = p[0];
         st->found_at[1] = p[2];
