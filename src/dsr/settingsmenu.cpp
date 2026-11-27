@@ -3,6 +3,7 @@
 #include "fpsu_buildcfg.h"
 #include "log.h"
 #include "overlay.h"
+#include "patches.h"
 #include "proxy.h"
 #include "settings.h"
 #include "settingspage.h"
@@ -643,6 +644,9 @@ bool harness_command(const std::string& cmd) {
         const uintptr_t body = harness_body();
         const bool ok = body && harness_floats(body + 0x10, v, 3, true) && harness_floats(body + 0x20, v, 3, true) &&
                         harness_floats(body + 0x110, v, 3, true) && (!facing || harness_floats(body + 4, &v[3], 1, true));
+        if (ok) {
+            harness_teleport(reinterpret_cast<const void*>(body), v, 20);
+        }
         LOG_INFO("[cmd] tp %.3f %.3f %.3f%s: %s", v[0], v[1], v[2], facing ? " (facing set)" : "", ok ? "done" : "no player");
         return true;
     }
@@ -671,6 +675,14 @@ bool harness_command(const std::string& cmd) {
         LOG_INFO("[cmd] padstick %s %.2f %.2f for %d ms", name, v[0], v[1], ms);
         return true;
     }
+    if (cmd.rfind("stepdown", 0) == 0) {
+        // stepdown [1|2|3]: FixStepDown's rule (the retail clock / the rule of 1.8.0 to 3.1.0 / the exact window).
+        long counts[3] = {0, 0, 0};
+        const int mode = step_down_mode(cmd.size() > 9 ? std::atoi(cmd.c_str() + 9) : -1, counts);
+        LOG_INFO("[cmd] stepdown mode %d; retail clock: %ld ground tests ahead, %ld without ground, %ld frames held "
+                 "level", mode, counts[0], counts[1], counts[2]);
+        return true;
+    }
     if (cmd.rfind("mark ", 0) == 0) {
         trace_mark(cmd.c_str() + 5);
         LOG_INFO("[cmd] mark %s", cmd.c_str() + 5);
@@ -687,13 +699,16 @@ void poll_commands() {
     if (now < g_cmd_at) return;
     g_cmd_at = now + 250;
     const std::wstring file = g_dir + L"fpsu-dsr-cmd.txt";
-    FILE* f = _wfopen(file.c_str(), L"rb");
+    // Taken by renaming it first: a line appended between a read and a delete would be lost.
+    const std::wstring taken = g_dir + L"fpsu-dsr-cmd.taken";
+    if (!MoveFileExW(file.c_str(), taken.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
+    FILE* f = _wfopen(taken.c_str(), L"rb");
     if (!f) return;
     char line[256];
     std::string all;
     while (std::fgets(line, sizeof(line), f)) all += line;
     std::fclose(f);
-    DeleteFileW(file.c_str());
+    DeleteFileW(taken.c_str());
     size_t at = 0;
     while (at < all.size()) {
         size_t end = all.find('\n', at);

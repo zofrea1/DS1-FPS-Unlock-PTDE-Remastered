@@ -256,6 +256,14 @@ void win_forget(const uint8_t* body) {
 
 void __stdcall hk_lift_move_snap(uint8_t* body, void* info, void* out) {
     const long mode = g_mode;
+    // FixStepDown (snap.cpp): the reach for this frame from its own time step, and the retail clock.
+    float snap_dt = 0.0f;
+    const uint8_t* snap_proxy = nullptr;
+    if (body && info) {
+        std::memcpy(&snap_dt, static_cast<const uint8_t*>(info) + 8, sizeof(snap_dt));
+        snap_proxy = *reinterpret_cast<const uint8_t* const*>(body + 0x38);
+        snap_frame_begin(body, snap_dt, snap_proxy ? proxy_position(snap_proxy) : nullptr);
+    }
     const uint8_t* proxy = nullptr;
     float speed = 0.0f;
     const float dt = (mode != kModeOff && body && info)
@@ -269,11 +277,12 @@ void __stdcall hk_lift_move_snap(uint8_t* body, void* info, void* out) {
         if (mode == kModeWindow && body) win_forget(body);
         reinterpret_cast<LiftMoveSnapFn>(kLiftMoveSnap)(body, info, out);
     }
+    if (body && info) snap_frame_end(body, snap_dt, snap_proxy ? proxy_position(snap_proxy) : nullptr);
 }
 
 }  // namespace
 
-bool stepup_install() {
+bool stepup_install(bool step_up) {
     auto* call = reinterpret_cast<uint8_t*>(kCallSite);
     int32_t rel = 0;
     std::memcpy(&rel, call + 1, 4);
@@ -292,8 +301,13 @@ bool stepup_install() {
     VirtualProtect(call, 5, old, &old);
     FlushInstructionCache(GetCurrentProcess(), call, 5);
     g_installed = 1;
-    LOG_INFO("FixStepUp: a character pushing against something without moving is moved as at 30 FPS (every 1/30 s "
-             "its frames are moved again as one), so lips a little above the step height are climbed as at 30 FPS");
+    if (step_up) {
+        LOG_INFO("FixStepUp: a character pushing against something without moving is moved as at 30 FPS (every 1/30 s "
+                 "its frames are moved again as one), so lips a little above the step height are climbed as at 30 FPS");
+    } else {
+        // Installed for FixStepDown alone: the wrapper only hands each frame's time step to the step-down reach.
+        InterlockedExchange(&g_mode, kModeOff);
+    }
     return true;
 }
 

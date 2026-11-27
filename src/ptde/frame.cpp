@@ -529,8 +529,8 @@ bool frame_install(const Settings& settings) {
         if (settings.fix_step_down) {
             snap_install();
         }
-        if (settings.fix_step_up) {
-            stepup_install();
+        if (settings.fix_step_up || settings.fix_step_down) {
+            stepup_install(settings.fix_step_up);
         }
         if (settings.fix_camera) {
             camera_install();

@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -44,13 +45,53 @@ SnapWallRise g_wall_events[64];
 volatile long g_wall_seen_off = 0;  // the same frames while switched off (logged only)
 
 // Ground snap reach. Each frame the body is lifted by the step height [body+0xD4] (0.3), moved,
-// then pulled down onto ground within reach of the lifted position; the probe length comes
-// from [body+0x208] (0.4), the most the body can be pulled down in one frame. At 30 FPS that is
-// also a rate limit: a surface that drops away faster than 0.4 per 1/30 s lets the body leave
-// it. At 120 FPS the surface drops 1/4 as much per frame, so the body stays glued to a sloped
-// lip and rides it down at up to 0.4 per frame (a boost of over a metre in three frames). The
-// retail rule is "the snap pulls at most 0.4 over one 1/30 s frame", so each frame the reach is set
-// to 0.4 * tolerance minus the pull over the last (frames per 1/30 s - 1) frames, capped at 0.4.
+// then a sphere is cast down from the lifted position and the body is put onto ground it finds within reach;
+// [body+0x208] (0.4) is that reach, the most the body can be pulled down below where its move left it in one
+// frame (the same value times 0.8 is the cast sphere's radius). At 30 FPS that is also a rate limit: a surface
+// that drops away by more than 0.4 in one 1/30 s frame (12 m/s) lets the body leave it. At 120 FPS the surface
+// drops 1/4 as much per frame, so the body stays glued to a sloped lip and rides it down at up to 0.4 per frame
+// (a boost of over a metre in three frames). The retail rule is "the snap pulls at most 0.4 over one 1/30 s
+// frame", so for each frame the reach is 0.4 minus what the snap pulled over the part of the last 1/30 s that
+// the frame does not cover itself.
+//
+// That window is exact: its length is 1/30 s minus the frame's own time step, and the oldest frame that falls
+// partly inside it counts by the part inside. So the limit is 12 m/s at any frame rate, also at rates that do
+// not divide 30 (2.0.0 to 3.1.0 counted whole frames, to the nearest, with a tolerance of 1.2: 14.4 m/s at 60,
+// 120 and 240 FPS, but 16 at 40 and 100, 17.3 at 72, and between 10.8 and 21.6 at 45). The time step is the
+// frame's own when the controller's wrapper (stepup.cpp) hands it over before the move (snap_prepare); the reach
+// written after a frame's snap, for a frame as long as that one, stands when it does not.
+//
+// The retail clock (the default since 3.2.0). A rate limit alone still lets a body follow the ground on every
+// frame, and that is not what 30 FPS does at an edge. The cast sphere (radius 0.32) rounds every edge into a lip
+// it can ride down, and the 30 FPS game samples that lip once per 1/30 s frame: the body is dragged down only as
+// far as its last sample on the lip, and at the next it is in the air, one whole frame's move further out, at the
+// height of that last sample. A body that checks every frame rides the lip to its very end first. Measured off
+// the Firelink nest's edge (2026-11-26): dragged down 0.17 m at a walk, 0.075 m at a run and 0.07 m in a roll at
+// 30 FPS, against 0.31, 0.17 and 0.18 m at 120 FPS with the reach rule alone, and 0.24 m lower 0.3 s later at a
+// walk. So each body keeps the 30 FPS game's frame boundaries (a clock of its own), and at each boundary the
+// game's own ground test (0xEBF940, run on a copy of the body so nothing of the body changes) is asked where
+// the next boundary's move will put it, one retail frame ahead along this frame's movement:
+//   * ground within reach there: the frames up to that boundary follow the ground with the retail reach, counted
+//     from the height at the last boundary (0.4 per retail frame, the game's own rule and the same 12 m/s);
+//   * none: the 30 FPS body would stay at this height for the whole frame and be in the air at its end. The
+//     frames up to the boundary are held level (the snap only puts the lift back) and stay on the ground: their
+//     cast sphere and reach are made large enough to keep touching the ground left behind. The boundary's frame
+//     then runs the game's own test from that height.
+// The boundary's frame itself ends a little off the point the test was asked about (the body's speed changes
+// on a lip) and casts from where the frames in between left it, lower than the 30 FPS body would be. Where that
+// makes it miss the last of a lip the test found, it lands on the test's ground: its cast is the held frames'
+// large one and the snap puts it at the height found.
+// The sphere's radius no longer follows a reduced reach (a stub at the radius's load, 0xEBF98C).
+//
+// The fall that follows is a 30 FPS one too. The velocity function (0xEC0BB0, once per body before its move)
+// works in whole frames: on the ground the body's downward speed is one frame of gravity (0.33 m/s at 30 FPS,
+// 0.08 at 120), and that is the speed a fall starts with; in the air it adds a frame of gravity and takes 5% off
+// the horizontal speed, then moves the whole frame with the result, so a 30 FPS fall is ahead of the same fall
+// in smaller steps by half a frame's gain in speed. Measured: 0.17 s after leaving the nest's edge at the same
+// point the body was 0.29 m lower at 30 FPS and 0.21 m at 120. So with the clock a body's velocity is worked out
+// as at 30 FPS: gravity, air damping, slope gravity and slide friction act once per retail frame, in the frame
+// that opens it, with their 30 FPS amounts, and the frames up to the boundary keep that velocity; on the ground
+// the downward speed is the 30 FPS frame's on every frame.
 //
 // The pull is the part of the snap below the body's moved position: the snap minus the lift (the lift
 // only puts back what was added before the move). The body's own movement down a slope is not a pull:
@@ -74,6 +115,18 @@ struct GroundState {
     float drop_dt[kDropFrames] = {};  // that frame's time
     unsigned head = 0;
     ULONGLONG last_ms = 0;
+    // The retail clock (mode 1).
+    float clock = 0.0f;        // time since the body's last 30 FPS frame boundary
+    float since_tick = 0.0f;   // the snap's pull since then
+    bool tick = false;         // the frame being moved closes a 30 FPS frame
+    bool doomed = false;       // the 30 FPS frame under way ends in the air: hold level until its boundary
+    float hold_reach = 0.0f;   // the reach (and sphere) of the held frames
+    float start[3] = {};       // the body's position before the frame's move
+    bool found = false;        // the last ground test ahead found ground: at found_at (x, z), height found_y
+    float found_at[2] = {};
+    float found_y = 0.0f;
+    bool clocked = false;      // the velocity hook already advanced the clock for the frame being moved
+    bool opened = true;        // the frame before closed a retail frame: this one opens the next
 };
 constexpr size_t kGroundSlots = 256;
 GroundState g_ground[kGroundSlots];
@@ -103,6 +156,122 @@ struct Redo {
 };
 Redo g_redo;
 
+// 1 the retail clock (the default), 2 the rule of 2.0.0 to 3.1.0 (whole frames, tolerance 1.2), 3 the exact
+// sliding window alone (2 and 3 for comparisons).
+volatile long g_reach_mode = 1;
+volatile long g_wrapped = 0;     // the controller's wrapper calls snap_frame_begin / snap_frame_end
+volatile long g_lookaheads = 0;  // ground tests asked one retail frame ahead
+volatile long g_dooms = 0;       // of those, the ones that found no ground
+volatile long g_held = 0;        // frames held level
+// For the radius stub: the body being moved and the reach its cast sphere is made from.
+const void* g_radius_body = nullptr;
+float g_radius_reach = 0.4f;
+const void* g_hold_body = nullptr;  // the body whose frame is held level
+const void* g_land_body = nullptr;  // the body whose boundary frame lands at g_land_y
+float g_land_y = 0.0f;
+volatile long g_landed = 0;
+constexpr float kFrame30 = 1.0f / 30.0f;
+constexpr uint32_t kGroundSnap = 0x00EBF940;  // the ground test: ecx = body, eax = the moved, lifted position
+constexpr uint32_t kRadiusSite = 0x00EBF98C;  // movss xmm0,[edi+0x208] (the cast sphere's radius = it * 0.8)
+constexpr uint32_t kRadiusReturn = 0x00EBF994;
+constexpr uint32_t kVelocityCall = 0x00EC3B92;   // call 0xEC0BB0 (edi = body; out, movement, step info)
+constexpr uint32_t kVelocity = 0x00EC0BB0;
+constexpr uint32_t kGravityDtSite = 0x00EC1916;  // movss xmm0,[ebx+8] (the time step gravity is multiplied by)
+constexpr uint32_t kGravityDtReturn = 0x00EC191B;
+volatile long g_velocity_hooked = 0;
+float g_gravity_dt = kFrame30;  // what the patched load reads: set per body by velocity_begin
+
+// Advances BODY's retail clock by one frame DT long: true when that frame closes a retail frame.
+void clock_advance(GroundState* st, float dt) {
+    if (!(dt < kFrame30 * 0.999f)) {
+        st->clock = 0.0f;
+        st->tick = true;
+        return;
+    }
+    st->clock += dt;
+    st->tick = st->clock >= kFrame30 - 0.5f * dt;
+    if (st->tick) {
+        st->clock -= kFrame30;
+        if (st->clock > dt || st->clock < -dt) st->clock = 0.0f;
+    }
+}
+
+// Before a body's velocity is worked out (the stub in front of the call at 0xEC3B92).
+void __cdecl velocity_begin(const uint8_t* body, const uint8_t* info) {
+    float dt = 0.0f;
+    std::memcpy(&dt, info + 8, sizeof(dt));
+    g_gravity_dt = dt;
+    if (!g_enabled || g_reach_mode != 1 || !g_wrapped || !(dt > 0.0f) || !(dt < kFrame30 * 0.999f)) {
+        fixes_velocity_step(0);
+        return;
+    }
+    GroundState* st = ground_slot(body, GetTickCount64());
+    if (!st) {
+        fixes_velocity_step(0);
+        return;
+    }
+    const bool opens = st->opened;
+    clock_advance(st, dt);
+    st->clocked = true;
+    st->opened = st->tick;
+    fixes_velocity_step(opens ? 1 : 2);
+    // A velocity the function carries over from the last frame (in the air [+0x1CC], in a jump or a held fall
+    // [+0x1CF], [+0x55] without ground under it) adds a 30 FPS frame of gravity once per retail frame. One it
+    // builds anew every frame (on the ground) gets that frame of gravity every time, as at 30 FPS.
+    const bool carried = body[0x1CC] == 1 || body[0x1CF] != 0 || (body[0x55] != 0 && body[0x32] == 0);
+    g_gravity_dt = carried ? (opens ? kFrame30 : 0.0f) : kFrame30;
+}
+
+// The reach for a frame DT long that follows the recorded ones: the retail reach minus the snap's pull over the
+// 1/30 s that ends with that frame, less the frame itself.
+float reach_allowed(const GroundState* state, float dt) {
+    float recent = 0.0f;
+    float tolerance = 1.0f;
+    if (g_reach_mode == 2) {
+        tolerance = 1.2f;
+        if (dt > 0.0f) {
+            const float span = 1.0f / 30.0f - 0.5f * dt;
+            float covered = 0.0f;
+            for (unsigned i = 0; i < kDropFrames; ++i) {
+                const unsigned at = (state->head - 1 - i) % kDropFrames;
+                covered += state->drop_dt[at];
+                if (covered > span) break;
+                recent += state->drop[at];
+            }
+        }
+    } else if (dt > 0.0f) {
+        const float window = 1.0f / 30.0f - dt;
+        float covered = 0.0f;
+        for (unsigned i = 0; i < kDropFrames && covered < window; ++i) {
+            const unsigned at = (state->head - 1 - i) % kDropFrames;
+            const float d = state->drop_dt[at];
+            if (!(d > 0.0f)) continue;  // a frame a redone window replaced, or none yet
+            if (covered + d <= window) {
+                recent += state->drop[at];
+            } else {
+                recent += state->drop[at] * ((window - covered) / d);
+            }
+            covered += d;
+        }
+    }
+    float allowed = state->base * tolerance - recent;
+    if (allowed > state->base) allowed = state->base;
+    const float floor_reach = state->base * 0.05f;
+    if (allowed < floor_reach) allowed = floor_reach;
+    return allowed;
+}
+
+void reach_write(GroundState* state, const void* body, float dt) {
+    auto* reach = reinterpret_cast<float*>(const_cast<uint8_t*>(static_cast<const uint8_t*>(body)) + kReachOffset);
+    const float current = *reach;
+    if (current != state->written) {
+        state->base = current;  // the game (re)wrote it: that is the retail value
+    }
+    if (!(state->base > 0.0f) || state->base > 4.0f) return;  // not the value we expect
+    state->written = reach_allowed(state, dt);
+    *reach = state->written;
+}
+
 // `snap` is the vertical offset applied to the moved proxy, `lift` how far the proxy was raised before the
 // move (0 when the lift was skipped).
 void ground_reach_step(const void* body, float dt, float snap, float lift) {
@@ -122,34 +291,45 @@ void ground_reach_step(const void* body, float dt, float snap, float lift) {
     state->drop[state->head % kDropFrames] = pull > 0.0f ? pull : 0.0f;
     state->drop_dt[state->head % kDropFrames] = dt;
     state->head++;
+    if (pull > 0.0f) state->since_tick += pull;
 
-    auto* reach = reinterpret_cast<float*>(const_cast<uint8_t*>(static_cast<const uint8_t*>(body)) + kReachOffset);
-    const float current = *reach;
-    if (current != state->written) {
-        state->base = current;  // the game (re)wrote it: that is the retail value
+    // The reach for a next frame as long as this one. With the controller's wrapper in place it is written again
+    // before that frame's move, from the frame's own time step (snap_frame_begin).
+    if (!(g_wrapped && g_reach_mode == 1)) reach_write(state, body, dt);
+}
+
+// The game's own ground test for BODY at the lifted position P, on a copy of the body: true when it would stand on
+// ground there (within the retail reach BASE).
+__declspec(noinline) bool ground_test_call(uint8_t* copy, const float* p) {
+    const uint32_t fn = kGroundSnap;
+    __asm {
+        mov eax, p
+        mov ecx, copy
+        call fn
     }
-    if (!(state->base > 0.0f) || state->base > 4.0f) return;  // not the value we expect
-    // The retail 1/30 s frame ends with the next frame, taken to be as long as this one. The frames already
-    // done that fit in the rest of it, to the nearest frame, count: at a steady rate that is frames per 1/30 s
-    // - 1 (none at 30 FPS or below), and a run of shorter or longer frames counts by their real time.
-    float recent = 0.0f;  // pull over those frames, including the one just done
-    if (dt > 0.0f) {
-        const float span = 1.0f / 30.0f - 0.5f * dt;
-        float covered = 0.0f;
-        for (unsigned i = 0; i < kDropFrames; ++i) {
-            const unsigned at = (state->head - 1 - i) % kDropFrames;
-            covered += state->drop_dt[at];
-            if (covered > span) break;
-            recent += state->drop[at];
-        }
+    return copy[0x1CD] == 1;
+}
+
+// REACH is the reach the test allows, RADIUS_REACH the reach its cast sphere is made from (the retail one).
+bool ground_ahead(const uint8_t* body, const float* p, float reach, float radius_reach, float* ground_y = nullptr) {
+    alignas(16) static uint8_t copy[0x300];
+    alignas(16) float at[4] = {p[0], p[1], p[2], 1.0f};
+    std::memcpy(copy, body, 0x260);
+    std::memcpy(copy + kReachOffset, &reach, sizeof(reach));
+    copy[0x1CD] = 0;
+    const void* was_body = g_radius_body;
+    const float was_reach = g_radius_reach;
+    g_radius_body = copy;
+    g_radius_reach = radius_reach;
+    const bool on = ground_test_call(copy, at);
+    g_radius_body = was_body;
+    g_radius_reach = was_reach;
+    if (on && ground_y) {
+        float snap = 0.0f;
+        std::memcpy(&snap, copy + 0xB4, sizeof(snap));
+        *ground_y = p[1] + snap;
     }
-    constexpr float kTolerance = 1.2f;
-    float allowed = state->base * kTolerance - recent;
-    if (allowed > state->base) allowed = state->base;
-    const float floor_reach = state->base * 0.05f;
-    if (allowed < floor_reach) allowed = floor_reach;
-    state->written = allowed;
-    *reach = allowed;
+    return on;
 }
 
 // With the fix switched off (Ctrl+6) the reach goes back to the game's value, so the comparison is with
@@ -251,6 +431,19 @@ float __cdecl snap_factor(const void* body, float proxy_y, float start_y) {
             e.ms = GetTickCount64();
             snap = -lift;
         }
+        // A held frame (the retail clock): the 30 FPS body stays at its height until its frame ends.
+        if (g_hold_body == body && lifted && lift > 0.0f) {
+            snap = -lift;
+            InterlockedIncrement(&g_held);
+        }
+        // A boundary frame that lands on the ground the test ahead found.
+        if (g_land_body == body && lifted && lift > 0.0f) {
+            const float want = g_land_y - proxy_y;
+            if (want <= -lift && want > -lift - 1.0f) {
+                snap = want;
+                InterlockedIncrement(&g_landed);
+            }
+        }
         ground_reach_step(body, dt, snap, lift);
     } else {
         ground_reach_restore(body);
@@ -293,7 +486,7 @@ bool snap_install() {
         LOG_ERROR("Lift call at %08X is not a call to %08X. Not patching.", kLiftCall, kSetPosition);
         return false;
     }
-    auto* cave = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x200, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    auto* cave = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x400, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     if (!cave) {
         LOG_ERROR("Could not allocate the snap cave (Win32=%lu)", GetLastError());
         return false;
@@ -351,9 +544,99 @@ bool snap_install() {
     emit({0x9D});                                      // popfd
     emit({0xE9});                                      // jmp back
     emit32(kReturn - (reinterpret_cast<uint32_t>(p) + 4));
-    FlushInstructionCache(GetCurrentProcess(), cave, 0x200);
+    // Radius stub: the cast sphere of the body being moved is made from g_radius_reach (the retail reach, or a
+    // held frame's) and not from a reach the fix reduced; any other body's from its own [edi+0x208]. The flags
+    // are kept: a compare before this load is used after it.
+    uint8_t* radius_stub = p;
+    emit({0x9C});                                      // pushfd
+    emit({0x3B, 0x3D});                                // cmp edi,[g_radius_body]
+    emit32(reinterpret_cast<uint32_t>(&g_radius_body));
+    emit({0x75, 0x0E});                                // jne own
+    emit({0x9D});                                      // popfd
+    emit({0xF3, 0x0F, 0x10, 0x05});                    // movss xmm0,[g_radius_reach]
+    emit32(reinterpret_cast<uint32_t>(&g_radius_reach));
+    emit({0xE9});                                      // jmp back
+    emit32(kRadiusReturn - (reinterpret_cast<uint32_t>(p) + 4));
+    emit({0x9D});                                      // own: popfd
+    emit({0xF3, 0x0F, 0x10, 0x87, 0x08, 0x02, 0x00, 0x00});  // movss xmm0,[edi+0x208]
+    emit({0xE9});                                      // jmp back
+    emit32(kRadiusReturn - (reinterpret_cast<uint32_t>(p) + 4));
+    // Velocity stub: velocity_begin(body, step info) in front of the velocity function, every register kept (the
+    // function takes its body in edi, and the caller's xmm registers may hold values).
+    uint8_t* velocity_stub = p;
+    emit({0x9C});                                      // pushfd
+    emit({0x60});                                      // pushad
+    emit({0x81, 0xEC, 0x80, 0x00, 0x00, 0x00});        // sub esp,0x80
+    for (uint8_t i = 0; i < 8; ++i) {
+        emit({0x0F, 0x11, static_cast<uint8_t>(0x44 | (i << 3)), 0x24, static_cast<uint8_t>(16 * i)});  // movups [esp+16i],xmm<i>
+    }
+    emit({0x8B, 0x84, 0x24, 0xB0, 0x00, 0x00, 0x00});  // mov eax,[esp+0xB0]  (the third argument: step info)
+    emit({0x50});                                      // push eax
+    emit({0x57});                                      // push edi            (body)
+    emit({0xB8});                                      // mov eax, velocity_begin
+    emit32(reinterpret_cast<uint32_t>(&velocity_begin));
+    emit({0xFF, 0xD0});                                // call eax
+    emit({0x83, 0xC4, 0x08});                          // add esp,8
+    for (uint8_t i = 0; i < 8; ++i) {
+        emit({0x0F, 0x10, static_cast<uint8_t>(0x44 | (i << 3)), 0x24, static_cast<uint8_t>(16 * i)});  // movups xmm<i>,[esp+16i]
+    }
+    emit({0x81, 0xC4, 0x80, 0x00, 0x00, 0x00});        // add esp,0x80
+    emit({0x61});                                      // popad
+    emit({0x9D});                                      // popfd
+    emit({0xE9});                                      // jmp the velocity function
+    emit32(kVelocity - (reinterpret_cast<uint32_t>(p) + 4));
+    // Gravity time step stub: movss xmm0,[g_gravity_dt] in place of [ebx+8].
+    uint8_t* gravity_stub = p;
+    emit({0xF3, 0x0F, 0x10, 0x05});
+    emit32(reinterpret_cast<uint32_t>(&g_gravity_dt));
+    emit({0xE9});
+    emit32(kGravityDtReturn - (reinterpret_cast<uint32_t>(p) + 4));
+    FlushInstructionCache(GetCurrentProcess(), cave, 0x400);
 
     DWORD old = 0;
+    {
+        auto* vcall = reinterpret_cast<uint8_t*>(kVelocityCall);
+        auto* gsite = reinterpret_cast<uint8_t*>(kGravityDtSite);
+        int32_t vrel = 0;
+        std::memcpy(&vrel, vcall + 1, 4);
+        static const uint8_t kGravityExpected[5] = {0xF3, 0x0F, 0x10, 0x43, 0x08};
+        DWORD o1 = 0, o2 = 0, back = 0;
+        if (vcall[0] == 0xE8 && static_cast<uint32_t>(kVelocityCall + 5 + vrel) == kVelocity &&
+            std::memcmp(gsite, kGravityExpected, sizeof(kGravityExpected)) == 0 &&
+            VirtualProtect(vcall, 5, PAGE_EXECUTE_READWRITE, &o1) &&
+            VirtualProtect(gsite, 5, PAGE_EXECUTE_READWRITE, &o2)) {
+            const int32_t to_v = static_cast<int32_t>(reinterpret_cast<uint32_t>(velocity_stub) - (kVelocityCall + 5));
+            std::memcpy(vcall + 1, &to_v, 4);
+            uint8_t jump[5] = {0xE9, 0, 0, 0, 0};
+            const int32_t to_g = static_cast<int32_t>(reinterpret_cast<uint32_t>(gravity_stub) - (kGravityDtSite + 5));
+            std::memcpy(jump + 1, &to_g, 4);
+            std::memcpy(gsite, jump, 5);
+            FlushInstructionCache(GetCurrentProcess(), vcall, 5);
+            FlushInstructionCache(GetCurrentProcess(), gsite, 5);
+            VirtualProtect(vcall, 5, o1, &back);
+            VirtualProtect(gsite, 5, o2, &back);
+            g_velocity_hooked = 1;
+        } else {
+            LOG_ERROR("Velocity call %08X or gravity step %08X does not match this build: falls keep the frame's "
+                      "own time step.", kVelocityCall, kGravityDtSite);
+        }
+    }
+    auto* radius_site = reinterpret_cast<uint8_t*>(kRadiusSite);
+    static const uint8_t kRadiusExpected[8] = {0xF3, 0x0F, 0x10, 0x87, 0x08, 0x02, 0x00, 0x00};
+    if (std::memcmp(radius_site, kRadiusExpected, sizeof(kRadiusExpected)) == 0 &&
+        VirtualProtect(radius_site, 8, PAGE_EXECUTE_READWRITE, &old)) {
+        uint8_t jump[8] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
+        const int32_t to = static_cast<int32_t>(reinterpret_cast<uint32_t>(radius_stub) - (kRadiusSite + 5));
+        std::memcpy(jump + 1, &to, 4);
+        std::memcpy(radius_site, jump, 8);
+        FlushInstructionCache(GetCurrentProcess(), radius_site, 8);
+        DWORD back = 0;
+        VirtualProtect(radius_site, 8, old, &back);
+    } else {
+        LOG_ERROR("Ground probe radius site %08X does not match this build: the step-down rule stays the exact "
+                  "1/30 s window.", kRadiusSite);
+        g_reach_mode = 3;
+    }
     if (!VirtualProtect(site, 8, PAGE_EXECUTE_READWRITE, &old)) {
         LOG_ERROR("Could not unprotect the snap site (Win32=%lu)", GetLastError());
         return false;
@@ -414,6 +697,138 @@ long snap_capped_count() {
 
 void snap_set_enabled(bool on) {
     g_enabled = on ? 1 : 0;
+}
+
+void snap_set_mode(int mode) {
+    g_enabled = mode != 0 ? 1 : 0;
+    if (mode >= 1 && mode <= 3) g_reach_mode = mode;
+}
+
+int snap_mode() { return g_enabled ? static_cast<int>(g_reach_mode) : 0; }
+
+void snap_frame_begin(const void* body, float dt, const float* pos) {
+    g_wrapped = 1;
+    g_radius_body = nullptr;
+    g_hold_body = nullptr;
+    g_land_body = nullptr;
+    if (!g_enabled || !(dt > 0.0f)) return;
+    GroundState* st = ground_slot(body, GetTickCount64());
+    if (!st) return;
+    auto* reach = reinterpret_cast<float*>(const_cast<uint8_t*>(static_cast<const uint8_t*>(body)) + kReachOffset);
+    if (*reach != st->written) st->base = *reach;  // the game (re)wrote it: that is the retail value
+    if (!(st->base > 0.0f) || st->base > 4.0f) return;
+    if (g_reach_mode != 1) {
+        st->written = reach_allowed(st, dt);
+        *reach = st->written;
+        return;
+    }
+    if (pos) std::memcpy(st->start, pos, sizeof(st->start));
+    if (!st->clocked) {
+        clock_advance(st, dt);
+        st->opened = st->tick;
+    }
+    st->clocked = false;
+    if (!(dt < kFrame30 * 0.999f)) {
+        // 30 FPS or below: every frame is a retail frame.
+        st->since_tick = 0.0f;
+        st->doomed = false;
+        st->written = st->base;
+        *reach = st->written;
+        return;
+    }
+    float use;
+    bool large = false;
+    if (!st->tick && st->doomed) {
+        use = st->hold_reach;
+        g_hold_body = body;
+        large = true;
+    } else {
+        // The retail reach from the height at the last boundary.
+        use = st->base - st->since_tick;
+        const float floor_reach = st->base * 0.05f;
+        if (use < floor_reach) use = floor_reach;
+        if (st->tick && st->found && pos) {
+            // Will this frame end at the point the test ahead was asked about, and miss the ground found there?
+            const auto* b = static_cast<const uint8_t*>(body);
+            const uint8_t* proxy = *reinterpret_cast<const uint8_t* const*>(b + 0x38);
+            float v[3] = {0.0f, 0.0f, 0.0f}, step = 0.0f;
+            if (proxy) std::memcpy(v, proxy + 0x40, sizeof(v));  // the speed set for this frame
+            std::memcpy(&step, b + (b[0x54] ? 0xD8 : 0xD4), sizeof(step));
+            const float end[3] = {pos[0] + v[0] * dt, pos[1] + step, pos[2] + v[2] * dt};
+            const float dx = end[0] - st->found_at[0], dz = end[2] - st->found_at[1];
+            const float speed = std::sqrt(v[0] * v[0] + v[2] * v[2]);
+            // Asked a little further along and lower than the frame should end: at the very end of a lip the
+            // frame's own cast and this one can differ by millimetres, and landing where it was not needed costs
+            // nothing (the height is the retail body's either way).
+            const float along = speed > 0.01f ? 0.015f / speed : 0.0f;
+            const float probe[3] = {end[0] + v[0] * along, end[1] - 0.01f, end[2] + v[2] * along};
+            if (proxy && step > 0.0f && step < 2.0f && dx * dx + dz * dz < 0.06f * 0.06f &&
+                st->found_y < pos[1] + 0.001f && !ground_ahead(b, probe, use, st->base)) {
+                float hold = (0.8f * st->base + speed * kFrame30 + 0.05f) / 0.8f;
+                if (hold > 4.0f) hold = 4.0f;
+                st->hold_reach = hold;
+                use = hold;
+                large = true;
+                g_land_body = body;
+                g_land_y = st->found_y;
+            }
+        }
+    }
+    if (st->tick) st->found = false;  // used, or out of date
+    g_radius_body = body;
+    g_radius_reach = large ? st->hold_reach : st->base;
+    st->written = use;
+    *reach = use;
+}
+
+void snap_frame_end(const void* body_ptr, float dt, const float* pos) {
+    const void* was_radius = g_radius_body;
+    g_radius_body = nullptr;
+    g_hold_body = nullptr;
+    g_land_body = nullptr;
+    if (!was_radius || !g_enabled || g_reach_mode != 1) return;
+    const auto* body = static_cast<const uint8_t*>(body_ptr);
+    GroundState* st = ground_slot(body, GetTickCount64());
+    if (!st) return;
+    const bool grounded = body[0x1CD] == 1;
+    if (!st->tick) {
+        if (!grounded) st->doomed = false;  // it left the ground on its own
+        return;
+    }
+    st->since_tick = 0.0f;
+    st->doomed = false;
+    if (!grounded || !pos || body[0x1D4] != 0) return;
+    // Where the next boundary's move puts the lifted body: this frame's movement, kept up for the rest of the
+    // retail frame.
+    const float vx = (pos[0] - st->start[0]) / dt, vz = (pos[2] - st->start[2]) / dt;
+    const float speed = std::sqrt(vx * vx + vz * vz);
+    if (!(speed > 0.3f) || !(speed < 60.0f)) return;
+    float step = 0.0f;
+    std::memcpy(&step, body + (body[0x54] ? 0xD8 : 0xD4), sizeof(step));
+    if (!(step > 0.0f) || step > 2.0f) return;
+    const float ahead = kFrame30 - st->clock;
+    const float p[3] = {pos[0] + vx * ahead, pos[1] + step, pos[2] + vz * ahead};
+    InterlockedIncrement(&g_lookaheads);
+    float ground_y = 0.0f;
+    if (ground_ahead(body, p, st->base, st->base, &ground_y)) {
+        st->found = true;
+        st->found_at[0] = p[0];
+        st->found_at[1] = p[2];
+        st->found_y = ground_y;
+    } else {
+        st->doomed = true;
+        // Sphere radius (0.8 of the reach) = the retail one plus the retail frame's move and a margin.
+        float hold = (0.8f * st->base + speed * kFrame30 + 0.05f) / 0.8f;
+        if (hold > 4.0f) hold = 4.0f;
+        st->hold_reach = hold;
+        InterlockedIncrement(&g_dooms);
+    }
+}
+
+void snap_clock_counts(long* lookaheads, long* dooms, long* held) {
+    *lookaheads = g_lookaheads;
+    *dooms = g_dooms;
+    *held = g_held + g_landed;
 }
 
 bool snap_enabled() {

@@ -27,6 +27,7 @@ int g_capture = 0;
 uint32_t g_row = 0;
 LARGE_INTEGER g_freq{}, g_t0{};
 bool g_down = false;
+volatile long g_request = -1;  // RemoteControl: 1 start, 0 stop
 
 constexpr int kChrWords = 0x100;   // chr[0 .. 0x400)
 constexpr int kMcWords = 0xC0;     // movement controller [0 .. 0x300)
@@ -157,12 +158,18 @@ void trace_set_dir(const wchar_t* dll_path) {
     QueryPerformanceFrequency(&g_freq);
 }
 
+void trace_request(int on) { InterlockedExchange(&g_request, on ? 1 : 0); }
+
 void trace_frame(double dt_ms, int target_fps) {
     const bool down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
     if (down && !g_down) {
         if (g_file) stop_capture(); else start_capture();
     }
     g_down = down;
+    // RemoteControl `trace 1|0` (a key press does not reach the game while another window takes the keyboard).
+    const long request = InterlockedExchange(&g_request, -1);
+    if (request == 1 && !g_file) start_capture();
+    if (request == 0 && g_file) stop_capture();
     if (!g_file) return;
 
     const uint8_t* chr = player();
@@ -234,5 +241,6 @@ void trace_frame(double dt_ms, int target_fps) {
 
 void trace_frame(double, int) {}
 void trace_set_dir(const wchar_t*) {}
+void trace_request(int) {}
 
 #endif  // FPSU_DIAGNOSTICS

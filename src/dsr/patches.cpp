@@ -1685,9 +1685,30 @@ struct GroundState {
     float drop_dt[kDropFrames] = {};  // that frame's time
     unsigned head = 0;
     ULONGLONG last_ms = 0;
+    // The retail clock (step-down mode 1; see ground_frame_begin).
+    float clock = 0.0f;         // time since the body's last retail frame boundary
+    float since_tick = 0.0f;    // the snap's pull since then
+    bool tick = false;          // the frame being moved closes a retail frame
+    bool doomed = false;        // the retail frame under way ends in the air: hold level until its boundary
+    bool holding = false;       // the frame being moved is held level
+    bool radius_on = false;     // the frame being moved casts its sphere from radius_reach
+    float hold_reach = 0.0f;    // the reach (and sphere) of the held frames
+    float radius_reach = 0.0f;
+    float start[3] = {};        // the body's position before the frame's move
+    bool found = false;         // the last ground test ahead found ground: at found_at (x, z), height found_y
+    bool landing = false;       // the frame being moved lands at found_y
+    float found_at[2] = {};
+    float found_y = 0.0f;
+    bool clocked = false;       // the velocity wrapper already advanced the clock for the frame being moved
+    bool opened = true;         // the frame before closed a retail frame: this one opens the next
 };
 constexpr size_t kGroundSlots = 512;
 GroundState g_ground[kGroundSlots];
+// 1 the retail clock (the default), 2 the rule of 1.8.0 to 3.1.0 (whole frames, tolerance 1.2), 3 the exact sliding
+// window alone (2 and 3 for comparisons, through the diagnostics build's `stepdown N`).
+std::atomic<int> g_step_down_mode{1};
+std::atomic<int> g_step_wrapped{0};  // the controller's wrapper calls ground_frame_begin / ground_frame_end
+std::atomic<long> g_clock_lookaheads{0}, g_clock_dooms{0}, g_clock_held{0};
 
 GroundState* ground_slot(const void* phys, ULONGLONG now) {
     const size_t start = ((reinterpret_cast<uintptr_t>(phys) >> 4) * 2654435761u) & (kGroundSlots - 1);
@@ -1707,11 +1728,76 @@ GroundState* ground_slot(const void* phys, ULONGLONG now) {
                 std::memset(s.drop_dt, 0, sizeof(s.drop_dt));
                 s.head = 0;
                 s.last_ms = now;
+                s.clock = s.since_tick = 0.0f;
+                s.tick = s.doomed = s.holding = s.radius_on = s.clocked = s.found = s.landing = false;
+                s.opened = true;
                 return &s;
             }
         }
     }
     return nullptr;
+}
+
+GroundState* ground_find(const void* phys) {
+    const size_t start = ((reinterpret_cast<uintptr_t>(phys) >> 4) * 2654435761u) & (kGroundSlots - 1);
+    for (size_t n = 0; n < 64; ++n) {
+        GroundState& s = g_ground[(start + n) & (kGroundSlots - 1)];
+        const void* cur = s.phys.load(std::memory_order_acquire);
+        if (cur == phys) {
+            return &s;
+        }
+        if (!cur) {
+            break;
+        }
+    }
+    return nullptr;
+}
+
+// The reach for a frame DT long that follows the recorded ones: the retail reach minus the snap's pull over the
+// retail frame that ends with that frame, less the frame itself. The window is exact: the oldest frame that falls
+// partly inside it counts by the part inside, so the limit is the retail one (0.4 per 1/30 s with StepDownPtde:
+// 12 m/s) at any frame rate. 1.8.0 to 3.1.0 counted whole frames, to the nearest, with a tolerance of 1.2 (mode 2):
+// 14.4 m/s at 60, 120 and 240 FPS, 16 at 100, 17.3 at 72.
+float reach_allowed(const GroundState* state, float dt) {
+    float recent = 0.0f;
+    float tolerance = 1.0f;
+    const float frame = 1.0f / step_down_rate();
+    if (g_step_down_mode.load(std::memory_order_relaxed) == 2) {
+        tolerance = 1.2f;
+        if (dt > 0.0f) {
+            const float span = frame - 0.5f * dt;
+            float covered = 0.0f;
+            for (unsigned i = 0; i < kDropFrames; ++i) {
+                const unsigned at = (state->head - 1 - i) % kDropFrames;
+                covered += state->drop_dt[at];
+                if (covered > span) {
+                    break;
+                }
+                recent += state->drop[at];
+            }
+        }
+    } else if (dt > 0.0f) {
+        const float window = frame - dt;
+        float covered = 0.0f;
+        for (unsigned i = 0; i < kDropFrames && covered < window; ++i) {
+            const unsigned at = (state->head - 1 - i) % kDropFrames;
+            const float d = state->drop_dt[at];
+            if (!(d > 0.0f)) {
+                continue;  // a frame a redone window replaced, or none yet
+            }
+            recent += covered + d <= window ? state->drop[at] : state->drop[at] * ((window - covered) / d);
+            covered += d;
+        }
+    }
+    float allowed = state->base * tolerance - recent;
+    if (allowed > state->base) {
+        allowed = state->base;
+    }
+    const float floor_reach = state->base * 0.05f;
+    if (allowed < floor_reach) {
+        allowed = floor_reach;
+    }
+    return allowed;
 }
 
 // Ladder exit: the same snap is applied unbalanced (lift skipped) at the bottom of
@@ -1805,7 +1891,7 @@ size_t step_redo_slot(const void* phys) {
 // added to the proxy position. `snap` is the vertical offset about to be applied;
 // `lifted_y` is the height the body was moved from (the lifted position, or the
 // frame-start position when the lift was skipped).
-void ground_snap_step(const void* phys, float dt, float /*proxy_y*/, float start_y, float* snap, float lifted_y) {
+void ground_snap_step(const void* phys, float dt, float proxy_y, float start_y, float* snap, float lifted_y) {
     auto* bytes = static_cast<const uint8_t*>(phys);
     const ULONGLONG now = GetTickCount64();
 
@@ -1852,6 +1938,19 @@ void ground_snap_step(const void* phys, float dt, float /*proxy_y*/, float start
         *snap = -lift;
         g_wall_rise.fetch_add(1, std::memory_order_relaxed);
     }
+    // A held frame (the retail clock): the retail body stays at its height until its frame ends.
+    if (state->holding && lifted && lift > 0.0f) {
+        *snap = -lift;
+        g_clock_held.fetch_add(1, std::memory_order_relaxed);
+    }
+    // A boundary frame that lands on the ground the test ahead found.
+    if (state->landing && lifted && lift > 0.0f) {
+        const float want = state->found_y - proxy_y;
+        if (want <= -lift && want > -lift - 1.0f) {
+            *snap = want;
+            g_clock_held.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     const float pull = -*snap - lift;
     if (redo) {
         for (unsigned i = 0; i < g_step_redo_replaced[redo_slot] && i < kDropFrames; ++i) {
@@ -1865,39 +1964,393 @@ void ground_snap_step(const void* phys, float dt, float /*proxy_y*/, float start
     state->drop_dt[state->head % kDropFrames] = dt;
     state->head++;
 
+    if (pull > 0.0f) {
+        state->since_tick += pull;
+    }
+    // The reach for a next frame as long as this one. With the controller's wrapper in place it is written again
+    // before that frame's move, from the frame's own time step (ground_frame_begin).
+    if (g_step_wrapped.load(std::memory_order_relaxed) != 0 && g_step_down_mode.load(std::memory_order_relaxed) == 1) {
+        return;
+    }
     auto* reach = reinterpret_cast<float*>(const_cast<uint8_t*>(bytes) + kReachOffset);
     const float current = *reach;
     if (current != state->written) {
         state->base = current;  // the game (re)wrote it: that is the retail value
     }
-    // The retail frame (1/60 s, or 1/30 s with StepDownPtde) ends with the next frame, taken to be as
-    // long as this one. The frames already done that fit in the rest of it, to the nearest frame, count:
-    // at a steady rate that is frames per retail frame - 1 (none at 60 FPS or below, or 30 with
-    // StepDownPtde), and a run of shorter or longer frames counts by their real time.
-    float recent = 0.0f;  // pull over those frames, incl. the one just done
-    if (dt > 0.0f) {
-        const float span = 1.0f / step_down_rate() - 0.5f * dt;
-        float covered = 0.0f;
-        for (unsigned i = 0; i < kDropFrames; ++i) {
-            const unsigned at = (state->head - 1 - i) % kDropFrames;
-            covered += state->drop_dt[at];
-            if (covered > span) {
-                break;
-            }
-            recent += state->drop[at];
+    if (!(state->base > 0.0f) || state->base > 4.0f) {
+        return;
+    }
+    state->written = reach_allowed(state, dt);
+    *reach = state->written;
+}
+
+// The retail clock (the PTDE twin, src/ptde/snap.cpp, has the measurements). A rate limit alone still lets a body
+// follow the ground on every frame, and that is not what the retail frame rate does at an edge: the cast sphere
+// (radius 0.32) rounds every edge into a lip it can ride down, and the retail game samples that lip once per frame,
+// so the body is dragged down only as far as its last sample on the lip and is in the air at the next, one whole
+// frame's move further out, at the height of that last sample. A body that checks every frame rides the lip to its
+// end first (off the Firelink nest in PTDE: dragged down 0.17 m at a walk, 0.075 m at a run at 30 FPS, 0.31 and
+// 0.17 m at 120). So each body keeps the retail frame boundaries (1/30 s with StepDownPtde, 1/60 s without), and at
+// each boundary the game's own ground test (fn 0x2BCB00, on a copy of the body) is asked where the next boundary's
+// move will put it, one retail frame ahead along this frame's movement:
+//   * ground within reach there: the frames up to that boundary follow the ground with the retail reach, counted
+//     from the height at the last boundary;
+//   * none: the retail body would stay at this height for the whole frame and be in the air at its end. The frames
+//     up to the boundary are held level (the snap only puts the lift back) and stay on the ground: their cast
+//     sphere and reach are made large enough to keep touching the ground left behind. The boundary's frame then
+//     runs the game's own test from that height.
+// The boundary's frame itself ends a little off the point the test was asked about and casts from where the frames
+// in between left it, lower than the retail body would be. Where that makes it miss the last of a lip the test
+// found, it lands on the test's ground: its cast is the held frames' large one and the snap puts it at the height
+// found.
+// The sphere's radius does not follow a reduced reach (a stub at the radius's load, 0x2BCB74).
+constexpr uint32_t kGroundSnapFn = 0x2BCB00;     // (body, float dt, const float* moved lifted position) -> on ground
+constexpr uint32_t kRadiusSite = 0x2BCB74;       // movss xmm9,[rcx+0x228] (the cast sphere's radius = it * 0.8)
+using GroundSnapFn = bool (*)(uint8_t* body, float dt, const float* pos);
+
+float reference_frame() {
+    return 1.0f / step_down_rate();
+}
+
+// Called by the radius stub with the body the game's ground test is running for.
+constexpr uint32_t kCopyMark = 0x53554452;  // a ground_ahead copy: its cast sphere's reach follows the mark
+constexpr size_t kCopyMarkAt = 0x3F0;
+
+float ground_radius_reach(const uint8_t* body) {
+    // A copy ground_ahead made lives on this thread's stack, a little above this frame.
+    const uintptr_t here = reinterpret_cast<uintptr_t>(&body);
+    const uintptr_t at = reinterpret_cast<uintptr_t>(body);
+    if (at > here && at - here < 0x10000) {
+        uint32_t mark = 0;
+        std::memcpy(&mark, body + kCopyMarkAt, sizeof(mark));
+        if (mark == kCopyMark) {
+            float reach = 0.4f;
+            std::memcpy(&reach, body + kCopyMarkAt + 4, sizeof(reach));
+            return reach;
         }
     }
-    constexpr float kTolerance = 1.2f;
-    float allowed = state->base * kTolerance - recent;
-    if (allowed > state->base) {
-        allowed = state->base;
+    const GroundState* st = ground_find(body);
+    if (st && st->radius_on) {
+        return st->radius_reach;
     }
-    const float floor_reach = state->base * 0.05f;
-    if (allowed < floor_reach) {
-        allowed = floor_reach;
+    float own = 0.4f;
+    std::memcpy(&own, body + kReachOffset, sizeof(own));
+    return own;
+}
+
+bool ground_copy(uint8_t* copy, const uint8_t* body, size_t size) {
+    __try {
+        std::memcpy(copy, body, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
-    state->written = allowed;
-    *reach = state->written;
+}
+
+// The game's own ground test for BODY at the lifted position P, on a copy of the body: true when it would stand
+// on ground there (within the retail reach BASE). A copy that cannot be made counts as ground.
+// REACH is the reach the test allows, RADIUS_REACH the reach its cast sphere is made from (the retail one).
+bool ground_ahead(const uint8_t* body, float dt, const float* p, float reach, float radius_reach,
+                  float* ground_y = nullptr) {
+    alignas(16) uint8_t copy[0x400];
+    alignas(16) float at[4] = {p[0], p[1], p[2], 1.0f};
+    std::memset(copy, 0, sizeof(copy));
+    if (!ground_copy(copy, body, 0x2A0)) {
+        return true;
+    }
+    std::memcpy(copy + kReachOffset, &reach, sizeof(reach));
+    std::memcpy(copy + kCopyMarkAt, &kCopyMark, sizeof(kCopyMark));
+    std::memcpy(copy + kCopyMarkAt + 4, &radius_reach, sizeof(radius_reach));
+    copy[0x1F1] = 0;
+    reinterpret_cast<GroundSnapFn>(image_rva(kGroundSnapFn))(copy, dt, at);
+    if (copy[0x1F1] == 1 && ground_y) {
+        float snap = 0.0f;
+        std::memcpy(&snap, copy + 0xC4, sizeof(snap));
+        *ground_y = p[1] + snap;
+    }
+    return copy[0x1F1] == 1;
+}
+
+// Advances a body's retail clock by one frame DT long: `tick` says whether that frame closes a retail frame.
+void clock_advance(GroundState* st, float dt) {
+    const float frame = reference_frame();
+    if (!(dt < frame * 0.999f)) {
+        st->clock = 0.0f;
+        st->tick = true;
+        return;
+    }
+    st->clock += dt;
+    st->tick = st->clock >= frame - 0.5f * dt;
+    if (st->tick) {
+        st->clock -= frame;
+        if (st->clock > dt || st->clock < -dt) {
+            st->clock = 0.0f;
+        }
+    }
+}
+
+// The fall that follows a ledge is a retail one too (the PTDE twin has the measurements). The velocity function
+// (fn 0x2BBE40, (body, out, movement, step info), called once per body at 0x2BB297 before its move) works in whole
+// frames: on the ground the body's downward speed is one frame of gravity, and that is the speed a fall starts
+// with; in the air it adds a frame of gravity and damps the horizontal speed, then moves the whole frame with the
+// result. With the clock a body's velocity is worked out as at the retail rate: gravity, air damping, slope
+// gravity and slide friction act once per retail frame, in the frame that opens it, with that frame's amounts, and
+// the frames up to the boundary keep that velocity; on the ground the downward speed is the retail frame's on
+// every frame. The slope gravity, friction and damping are caves every body reads, so the call is serialized.
+constexpr uint32_t kVelocityCall = 0x2BB297;
+constexpr uint32_t kVelocityFn = 0x2BBE40;
+using VelocityFn = void (*)(uint8_t* body, float* out, void* movement, uint8_t* info);
+VelocityFn g_velocity_fn = nullptr;
+std::atomic_flag g_velocity_lock = ATOMIC_FLAG_INIT;
+std::atomic<int> g_velocity_state{0};
+
+void velocity_call(uint8_t* body, float* out, void* movement, uint8_t* info) {
+    float dt = 0.0f;
+    if (info) {
+        std::memcpy(&dt, info + 8, sizeof(dt));
+    }
+    const float frame = reference_frame();
+    GroundState* st = nullptr;
+    if (body && info && g_fix_step_down.load(std::memory_order_relaxed) != 0 &&
+        g_step_down_mode.load(std::memory_order_relaxed) == 1 &&
+        g_step_wrapped.load(std::memory_order_relaxed) != 0 && dt > 0.0f && dt < frame * 0.999f) {
+        st = ground_slot(body, GetTickCount64());
+    }
+    if (!st) {
+        g_velocity_fn(body, out, movement, info);
+        return;
+    }
+    const bool opens = st->opened;
+    clock_advance(st, dt);
+    st->clocked = true;
+    st->opened = st->tick;
+    // A velocity the function carries over from the last frame (in the air [+0x1F0], in a jump or a held fall
+    // [+0x1F3], [+0x6D] without ground under it) adds a retail frame of gravity once per retail frame. One it
+    // builds anew every frame (on the ground) gets that frame of gravity every time, as at the retail rate.
+    const bool carried = body[0x1F0] == 1 || body[0x1F3] != 0 || (body[0x6D] != 0 && body[0x32] == 0);
+    const float gravity_time = carried ? (opens ? frame : 0.0f) : frame;
+    float scale = 1.0f;
+    std::memcpy(&scale, body + 0x1E4, sizeof(scale));
+    const float scaled = scale * (gravity_time / dt);
+    while (g_velocity_lock.test_and_set(std::memory_order_acquire)) {
+        _mm_pause();
+    }
+    const float frame_dt = g_frame_dt.load(std::memory_order_relaxed);
+    if (g_decay_cave) {
+        *g_decay_cave = opens ? air_damp_factor(frame) : 1.0f;
+    }
+    if (g_grav_cave) {
+        *g_grav_cave = opens ? static_cast<float>(0.5 * 60.0 * frame) : 0.0f;
+    }
+    if (g_friction_cave) {
+        *g_friction_cave = opens ? slide_friction_factor(frame) : 1.0f;
+    }
+    std::memcpy(body + 0x1E4, &scaled, sizeof(scaled));
+    g_velocity_fn(body, out, movement, info);
+    std::memcpy(body + 0x1E4, &scale, sizeof(scale));
+    if (g_decay_cave) {
+        *g_decay_cave = air_damp_factor(frame_dt);
+    }
+    if (g_grav_cave) {
+        *g_grav_cave = static_cast<float>(0.5 * 60.0 * frame_dt);
+    }
+    if (g_friction_cave) {
+        *g_friction_cave = slide_friction_factor(frame_dt);
+    }
+    g_velocity_lock.clear(std::memory_order_release);
+}
+
+bool patch_velocity_call() {
+    auto* site = image_rva(kVelocityCall);
+    int32_t disp = 0;
+    std::memcpy(&disp, site + 1, sizeof(disp));
+    if (site[0] != 0xE8 || site + 5 + disp != image_rva(kVelocityFn)) {
+        LOG_ERROR("FixStepDown: the call at %p does not go to the velocity function: falls keep the frame's own "
+                  "time step", site);
+        return false;
+    }
+    auto* page = static_cast<uint8_t*>(alloc_near(site));
+    if (!page) {
+        return false;
+    }
+    g_velocity_fn = reinterpret_cast<VelocityFn>(image_rva(kVelocityFn));
+    page[0] = 0x48;  // mov rax, velocity_call ; jmp rax (the arguments stay in rcx, rdx, r8, r9)
+    page[1] = 0xB8;
+    const uint64_t fn = reinterpret_cast<uint64_t>(&velocity_call);
+    std::memcpy(page + 2, &fn, sizeof(fn));
+    page[10] = 0xFF;
+    page[11] = 0xE0;
+    DWORD protect = 0;
+    const intptr_t rel = page - (site + 5);
+    DWORD old = 0;
+    if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &protect) || rel < INT32_MIN || rel > INT32_MAX ||
+        !VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(page, 0, MEM_RELEASE);
+        return false;
+    }
+    FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+    const auto rel32 = static_cast<int32_t>(rel);
+    std::memcpy(site + 1, &rel32, sizeof(rel32));
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    DWORD ignored = 0;
+    VirtualProtect(site, 5, old, &ignored);
+    LOG_INFO("FixStepDown: a fall starts and runs as at %d FPS (gravity, air damping, slope gravity and slide "
+             "friction act once per frame of that rate)",
+             static_cast<int>(step_down_rate()));
+    return true;
+}
+
+void ground_frame_begin(uint8_t* body, float dt, const float* pos) {
+    g_step_wrapped.store(1, std::memory_order_relaxed);
+    if (g_fix_step_down.load(std::memory_order_relaxed) == 0 || !(dt > 0.0f)) {
+        return;
+    }
+    GroundState* st = ground_slot(body, GetTickCount64());
+    if (!st) {
+        return;
+    }
+    st->holding = false;
+    st->landing = false;
+    st->radius_on = false;
+    auto* reach = reinterpret_cast<float*>(body + kReachOffset);
+    if (*reach != st->written) {
+        st->base = *reach;  // the game (re)wrote it: that is the retail value
+    }
+    if (!(st->base > 0.0f) || st->base > 4.0f) {
+        return;
+    }
+    if (g_step_down_mode.load(std::memory_order_relaxed) != 1) {
+        st->written = reach_allowed(st, dt);
+        *reach = st->written;
+        return;
+    }
+    if (pos) {
+        std::memcpy(st->start, pos, sizeof(st->start));
+    }
+    const float frame = reference_frame();
+    if (!st->clocked) {
+        clock_advance(st, dt);
+        st->opened = st->tick;
+    }
+    st->clocked = false;
+    if (!(dt < frame * 0.999f)) {
+        // The retail rate or below: every frame is a retail frame.
+        st->since_tick = 0.0f;
+        st->doomed = false;
+        st->written = st->base;
+        *reach = st->written;
+        return;
+    }
+    float use;
+    bool large = false;
+    if (!st->tick && st->doomed) {
+        use = st->hold_reach;
+        st->holding = true;
+        large = true;
+    } else {
+        // The retail reach from the height at the last boundary.
+        use = st->base - st->since_tick;
+        const float floor_reach = st->base * 0.05f;
+        if (use < floor_reach) {
+            use = floor_reach;
+        }
+        if (st->tick && st->found && pos) {
+            // Will this frame end at the point the test ahead was asked about, and miss the ground found there?
+            const uint8_t* proxy = *reinterpret_cast<const uint8_t* const*>(body + 0x38);
+            float v[3] = {0.0f, 0.0f, 0.0f}, step = 0.0f;
+            if (proxy) {
+                std::memcpy(v, proxy + 0x60, sizeof(v));  // the speed set for this frame
+            }
+            std::memcpy(&step, body + (body[0x6C] ? 0xE8 : kStepHeightOffset), sizeof(step));
+            const float end[3] = {pos[0] + v[0] * dt, pos[1] + step, pos[2] + v[2] * dt};
+            const float dx = end[0] - st->found_at[0], dz = end[2] - st->found_at[1];
+            const float speed = std::sqrt(v[0] * v[0] + v[2] * v[2]);
+            // Asked a little further along and lower than the frame should end: at the very end of a lip the
+            // frame's own cast and this one can differ by millimetres, and landing where it was not needed costs
+            // nothing (the height is the retail body's either way).
+            const float along = speed > 0.01f ? 0.015f / speed : 0.0f;
+            const float probe[3] = {end[0] + v[0] * along, end[1] - 0.01f, end[2] + v[2] * along};
+            if (proxy && step > 0.0f && step < 2.0f && dx * dx + dz * dz < 0.06f * 0.06f &&
+                st->found_y < pos[1] + 0.001f && !ground_ahead(body, dt, probe, use, st->base)) {
+                float hold = (0.8f * st->base + speed * frame + 0.05f) / 0.8f;
+                if (hold > 4.0f) {
+                    hold = 4.0f;
+                }
+                st->hold_reach = hold;
+                use = hold;
+                large = true;
+                st->landing = true;
+            }
+        }
+    }
+    if (st->tick) {
+        st->found = false;  // used, or out of date
+    }
+    st->radius_reach = large ? st->hold_reach : st->base;
+    st->radius_on = true;
+    st->written = use;
+    *reach = use;
+}
+
+void ground_frame_end(const uint8_t* body, float dt, const float* pos) {
+    if (g_fix_step_down.load(std::memory_order_relaxed) == 0) {
+        return;
+    }
+    GroundState* st = ground_find(body);
+    if (!st) {
+        return;
+    }
+    const bool managed = st->radius_on;
+    st->radius_on = false;
+    st->holding = false;
+    st->landing = false;
+    if (!managed || g_step_down_mode.load(std::memory_order_relaxed) != 1) {
+        return;
+    }
+    const bool grounded = body[0x1F1] == 1;
+    if (!st->tick) {
+        if (!grounded) {
+            st->doomed = false;  // it left the ground on its own
+        }
+        return;
+    }
+    st->since_tick = 0.0f;
+    st->doomed = false;
+    if (!grounded || !pos || body[0x1F8] != 0) {
+        return;
+    }
+    // Where the next boundary's move puts the lifted body: this frame's movement, kept up for the rest of the
+    // retail frame.
+    const float vx = (pos[0] - st->start[0]) / dt, vz = (pos[2] - st->start[2]) / dt;
+    const float speed = std::sqrt(vx * vx + vz * vz);
+    if (!(speed > 0.3f) || !(speed < 60.0f)) {
+        return;
+    }
+    float step = 0.0f;
+    std::memcpy(&step, body + (body[0x6C] ? 0xE8 : kStepHeightOffset), sizeof(step));
+    if (!(step > 0.0f) || step > 2.0f) {
+        return;
+    }
+    const float frame = reference_frame();
+    const float ahead = frame - st->clock;
+    const float p[3] = {pos[0] + vx * ahead, pos[1] + step, pos[2] + vz * ahead};
+    g_clock_lookaheads.fetch_add(1, std::memory_order_relaxed);
+    float ground_y = 0.0f;
+    if (ground_ahead(body, dt, p, st->base, st->base, &ground_y)) {
+        st->found = true;
+        st->found_at[0] = p[0];
+        st->found_at[1] = p[2];
+        st->found_y = ground_y;
+    } else {
+        st->doomed = true;
+        // Sphere radius (0.8 of the reach) = the retail one plus the retail frame's move and a margin.
+        float hold = (0.8f * st->base + speed * frame + 0.05f) / 0.8f;
+        if (hold > 4.0f) {
+            hold = 4.0f;
+        }
+        st->hold_reach = hold;
+        g_clock_dooms.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 // Before a redone window: a retail frame always has the full reach (no earlier frame falls inside it).
@@ -1914,6 +2367,74 @@ void ground_redo_reach(const void* phys) {
         *reach = state->base;
         state->written = state->base;
     }
+}
+
+// The radius stub: the cast sphere of a body the retail clock manages is made from its retail reach (or a held
+// frame's), not from a reach the fix reduced. The flags are kept (a compare before this load is used after it), and
+// so is every register the game holds a value in here.
+bool patch_ground_radius() {
+    auto* site = image_rva(kRadiusSite);
+    static constexpr uint8_t kExpected[9] = {0xF3, 0x44, 0x0F, 0x10, 0x89, 0x28, 0x02, 0x00, 0x00};
+    if (std::memcmp(site, kExpected, sizeof(kExpected)) != 0) {
+        return false;
+    }
+    auto* page = static_cast<uint8_t*>(alloc_near(site));
+    if (!page) {
+        return false;
+    }
+    CaveEmitter e{page};
+    e.b(0x9C);                                                                    // pushfq
+    for (uint8_t b : {0x50, 0x51, 0x52}) e.b(b);                                  // push rax, rcx, rdx
+    for (uint8_t b : {0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53}) e.b(b);    // push r8, r9, r10, r11
+    for (uint8_t b : {0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00}) e.b(b);          // sub rsp,0x80 (16-aligned here)
+    for (uint8_t i = 0; i < 6; ++i) {                                             // movups [rsp+0x20+16*i],xmm<i>
+        for (uint8_t b : {0x0F, 0x11}) e.b(b);
+        e.b(static_cast<uint8_t>(0x44 | (i << 3)));
+        e.b(0x24);
+        e.b(static_cast<uint8_t>(0x20 + 16 * i));
+    }
+    e.b(0x48); e.b(0xB8);                                                         // mov rax, ground_radius_reach
+    const size_t fn = e.imm64();
+    e.fix64(fn, reinterpret_cast<uint64_t>(&ground_radius_reach));
+    e.b(0xFF); e.b(0xD0);                                                         // call rax (rcx = the body)
+    for (uint8_t b : {0xF3, 0x44, 0x0F, 0x10, 0xC8}) e.b(b);                      // movss xmm9,xmm0
+    for (uint8_t i = 0; i < 6; ++i) {                                             // movups xmm<i>,[rsp+0x20+16*i]
+        for (uint8_t b : {0x0F, 0x10}) e.b(b);
+        e.b(static_cast<uint8_t>(0x44 | (i << 3)));
+        e.b(0x24);
+        e.b(static_cast<uint8_t>(0x20 + 16 * i));
+    }
+    for (uint8_t b : {0x48, 0x81, 0xC4, 0x80, 0x00, 0x00, 0x00}) e.b(b);          // add rsp,0x80
+    for (uint8_t b : {0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58}) e.b(b);    // pop r11, r10, r9, r8
+    for (uint8_t b : {0x5A, 0x59, 0x58}) e.b(b);                                  // pop rdx, rcx, rax
+    e.b(0x9D);                                                                    // popfq
+    e.b(0xE9);                                                                    // jmp back
+    const size_t jb = e.imm32();
+    e.fix32(jb, site + 9);
+    DWORD protect = 0;
+    if (e.len > 0x100 || !VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &protect)) {
+        VirtualFree(page, 0, MEM_RELEASE);
+        return false;
+    }
+    FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+    const intptr_t rel = page - (site + 5);
+    if (rel < INT32_MIN || rel > INT32_MAX) {
+        VirtualFree(page, 0, MEM_RELEASE);
+        return false;
+    }
+    uint8_t patch[9] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90};
+    const auto rel32 = static_cast<int32_t>(rel);
+    std::memcpy(patch + 1, &rel32, sizeof(rel32));
+    DWORD old = 0;
+    if (!VirtualProtect(site, sizeof(patch), PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(page, 0, MEM_RELEASE);
+        return false;
+    }
+    std::memcpy(site, patch, sizeof(patch));
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof(patch));
+    DWORD ignored = 0;
+    VirtualProtect(site, sizeof(patch), old, &ignored);
+    return true;
 }
 
 bool patch_ground_snap() {
@@ -1985,6 +2506,11 @@ bool patch_ground_snap() {
     if (g_fix_step_down.load(std::memory_order_relaxed) != 0) {
         LOG_INFO("Ground snap managed per frame (chained-descent reach scaling, ladder-exit cap, per 1/%d s)",
                  static_cast<int>(step_down_rate()));
+        if (!patch_ground_radius()) {
+            LOG_ERROR("Ground probe radius site does not match this build: the step-down rule stays the exact "
+                      "sliding window");
+            g_step_down_mode.store(3, std::memory_order_relaxed);
+        }
     }
     if (g_step_height_ptde.load(std::memory_order_relaxed) != 0) {
         LOG_INFO("Step height %.2f (the original game's) instead of %.2f", kStepHeightPtde, kStepHeight);
@@ -2071,8 +2597,38 @@ float step_dist_xz(const float* a, const float* b) {
     return std::sqrt(dx * dx + dz * dz);
 }
 
+void step_up_inner(uint8_t* body, uint8_t* info, void* out);
+
+// Diagnostics (the harness's `tp`): the body is put at a position, proxy included, by its own update for a few frames.
+std::atomic<const uint8_t*> g_tp_body{nullptr};
+std::atomic<int> g_tp_frames{0};
+alignas(16) float g_tp_pos[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+
+// The controller's lift-move-snap for one body's frame, wrapped: FixStepDown's reach for the frame from its own
+// time step and the retail clock around it (ground_frame_begin / ground_frame_end), FixStepUp's window inside.
 void step_up_call(uint8_t* body, uint8_t* info, void* out) {
-    if (g_fix_step_up.load(std::memory_order_relaxed) == 0 || !body || !info) {
+    if (!body || !info) {
+        g_lift_move_snap(body, info, out);
+        return;
+    }
+    float dt = 0.0f;
+    std::memcpy(&dt, info + 8, sizeof(dt));
+    auto* proxy = *reinterpret_cast<uint8_t* const*>(body + 0x38);
+    if (g_tp_frames.load(std::memory_order_relaxed) > 0 && g_tp_body.load(std::memory_order_relaxed) == body) {
+        g_tp_frames.fetch_sub(1, std::memory_order_relaxed);
+        std::memcpy(body + 0x10, g_tp_pos, sizeof(float) * 3);
+        std::memcpy(body + 0x20, g_tp_pos, sizeof(float) * 3);
+        if (proxy && g_proxy_set_position) {
+            g_proxy_set_position(proxy, g_tp_pos);
+        }
+    }
+    ground_frame_begin(body, dt, proxy ? proxy_position(proxy) : nullptr);
+    step_up_inner(body, info, out);
+    ground_frame_end(body, dt, proxy ? proxy_position(proxy) : nullptr);
+}
+
+void step_up_inner(uint8_t* body, uint8_t* info, void* out) {
+    if (g_fix_step_up.load(std::memory_order_relaxed) == 0) {
         g_lift_move_snap(body, info, out);
         return;
     }
@@ -2248,10 +2804,17 @@ bool patch_step_up() {
     FlushInstructionCache(GetCurrentProcess(), site, 5);
     DWORD ignored = 0;
     VirtualProtect(site, 5, old, &ignored);
-    LOG_INFO("FixStepUp: a character pushing against something without moving is moved as at %d FPS (every frame of "
-             "that rate its frames are moved again as one), so lips a little above the step height are climbed as at "
-             "that rate",
-             g_step_height_ptde.load(std::memory_order_relaxed) != 0 ? 30 : 60);
+    if (g_fix_step_up.load(std::memory_order_relaxed) != 0) {
+        LOG_INFO("FixStepUp: a character pushing against something without moving is moved as at %d FPS (every "
+                 "frame of that rate its frames are moved again as one), so lips a little above the step height are "
+                 "climbed as at that rate",
+                 g_step_height_ptde.load(std::memory_order_relaxed) != 0 ? 30 : 60);
+    }
+    if (g_fix_step_down.load(std::memory_order_relaxed) != 0) {
+        LOG_INFO("FixStepDown: ledges are left as at %d FPS (each character keeps that rate's frame boundaries; the "
+                 "game's ground test is asked one such frame ahead, and the frames in between follow its answer)",
+                 static_cast<int>(step_down_rate()));
+    }
     return true;
 }
 
@@ -5074,8 +5637,16 @@ void try_delayed_patches() {
     }
     expected = 0;
     if (g_step_up_state.compare_exchange_strong(expected, 1)) {
-        const bool ok = g_fix_step_up.load(std::memory_order_relaxed) == 0 || patch_step_up();
+        // Also for FixStepDown alone: the wrapper hands each frame's time step to its reach.
+        const bool ok = (g_fix_step_up.load(std::memory_order_relaxed) == 0 &&
+                         g_fix_step_down.load(std::memory_order_relaxed) == 0) ||
+                        patch_step_up();
         g_step_up_state.store(ok ? 2 : -1);
+    }
+    expected = 0;
+    if (g_velocity_state.compare_exchange_strong(expected, 1)) {
+        const bool ok = g_fix_step_down.load(std::memory_order_relaxed) == 0 || patch_velocity_call();
+        g_velocity_state.store(ok ? 2 : -1);
     }
     expected = 0;
     if (g_move_dt_state.compare_exchange_strong(expected, 1)) {
@@ -5915,6 +6486,25 @@ bool activate_scheduler() {
 }
 
 }  // namespace
+
+void harness_teleport(const void* body, const float* pos, int frames) {
+    std::memcpy(g_tp_pos, pos, sizeof(float) * 3);
+    g_tp_pos[3] = 1.0f;
+    g_tp_body.store(static_cast<const uint8_t*>(body), std::memory_order_relaxed);
+    g_tp_frames.store(frames, std::memory_order_relaxed);
+}
+
+int step_down_mode(int set, long counts[3]) {
+    if (set >= 1 && set <= 3) {
+        g_step_down_mode.store(set, std::memory_order_relaxed);
+    }
+    if (counts) {
+        counts[0] = g_clock_lookaheads.load(std::memory_order_relaxed);
+        counts[1] = g_clock_dooms.load(std::memory_order_relaxed);
+        counts[2] = g_clock_held.load(std::memory_order_relaxed);
+    }
+    return g_step_down_mode.load(std::memory_order_relaxed);
+}
 
 bool ground_snap_debug(const void* phys, float* factor, int* lifted) {
     const SnapDebug& debug = g_snap_debug[(reinterpret_cast<uintptr_t>(phys) >> 4) & 63];

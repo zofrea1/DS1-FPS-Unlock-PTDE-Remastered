@@ -31,6 +31,9 @@ bool fixes_install(const FixFlags& flags);
 
 // Frame time passed to the last fixes_update, in seconds.
 double fixes_last_dt();
+// The slope gravity, slide friction and air damping the movement controller reads for the next body: 0 the frame's
+// own share, 1 one whole 30 FPS frame's, 2 none (FixStepDown's retail clock, snap.cpp).
+void fixes_velocity_step(int kind);
 
 // Called on the render thread at every frame boundary with the frame time in seconds.
 void fixes_update(double dt);

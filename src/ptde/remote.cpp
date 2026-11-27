@@ -8,6 +8,7 @@
 #include "settingsmenu.h"
 #include "stepup.h"
 #include "snap.h"
+#include "trace.h"
 #include "frame.h"
 #include "drawdist.h"
 #include "foliage.h"
@@ -2639,10 +2640,19 @@ void run(const std::string& line) {
         // settings 0|1: FPS Unlock Settings closed / open.
         if (t.size() > 1) settingsmenu_set_open(num(1, 1) != 0);
         out("settings %s", settingsmenu_is_open() ? "open" : "closed");
+    } else if (c == "trace") {
+        // trace 1|0: start / stop a movement trace capture (the F9 key).
+        trace_request(num(1, 1) != 0);
+        out("trace %s", num(1, 1) != 0 ? "start" : "stop");
     } else if (c == "stepdown") {
-        // stepdown 0|1: FixStepDown (the snap reach and the wall rise) off / on.
-        if (t.size() > 1) snap_set_enabled(num(1, 1) != 0);
-        out("stepdown %s; wall rise cut in %ld frames", snap_enabled() ? "on" : "off", snap_wall_rise_count());
+        // stepdown 0|1|2|3: FixStepDown (the snap reach and the wall rise) off / on (the retail clock) / on with
+        // the reach rule of 2.0.0 to 3.1.0 (whole frames, tolerance 1.2) / on with the exact sliding window alone.
+        if (t.size() > 1) snap_set_mode(static_cast<int>(num(1, 1)));
+        long ahead = 0, dooms = 0, held = 0;
+        snap_clock_counts(&ahead, &dooms, &held);
+        out("stepdown %s (mode %d); wall rise cut in %ld frames; retail clock: %ld ground tests ahead, %ld without "
+            "ground, %ld frames held level",
+            snap_enabled() ? "on" : "off", snap_mode(), snap_wall_rise_count(), ahead, dooms, held);
     } else if (c == "wallrise") {
         // wallrise [N]: the last N (default 12) wall rises put back, newest first.
         SnapWallRise ev[64];
@@ -3204,6 +3214,8 @@ void run(const std::string& line) {
 DWORD WINAPI poll_thread(void*) {
     wchar_t path[MAX_PATH];
     std::swprintf(path, MAX_PATH, L"%s\\fpsu-cmd.txt", g_dir);
+    wchar_t taken[MAX_PATH];
+    std::swprintf(taken, MAX_PATH, L"%s\\fpsu-cmd.taken", g_dir);
     for (;;) {
         Sleep(100);
         std::vector<std::string> queued;
@@ -3212,14 +3224,16 @@ DWORD WINAPI poll_thread(void*) {
             queued.swap(g_queue);
         }
         for (const std::string& line : queued) run(line);
-        FILE* f = _wfopen(path, L"rb");
+        // Taken by renaming it first: a line appended between a read and a delete would be lost.
+        if (!MoveFileExW(path, taken, MOVEFILE_REPLACE_EXISTING)) continue;
+        FILE* f = _wfopen(taken, L"rb");
         if (!f) continue;
         std::string text;
         char buf[4096];
         size_t n;
         while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
         std::fclose(f);
-        DeleteFileW(path);
+        DeleteFileW(taken);
         size_t i = 0;
         while (i < text.size()) {
             size_t j = text.find('\n', i);

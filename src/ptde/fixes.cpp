@@ -331,6 +331,26 @@ void fixes_update(double dt) {
     g_shine_div = 2.0 / dt;
 }
 
+// FixStepDown's retail clock (snap.cpp) sets the movement controller's per-frame terms for the body whose velocity
+// is about to be worked out: 0 the frame's own share (what fixes_update sets), 1 one whole 30 FPS frame's (the
+// game's own values), 2 none.
+void fixes_velocity_step(int kind) {
+    if (kind == 1) {
+        g_gravity = 1.0f;
+        g_friction = 0.65f;
+        g_damp = 0.95;
+    } else if (kind == 2) {
+        g_gravity = 0.0f;
+        g_friction = 1.0f;
+        g_damp = 1.0;
+    } else {
+        const double s = g_last_dt * 30.0;
+        g_gravity = static_cast<float>(1.0 * s);
+        g_friction = static_cast<float>(std::pow(0.65, s));
+        g_damp = std::pow(0.95, s);
+    }
+}
+
 void fixes_poll_hotkeys() {
     if (!g_installed) return;
     const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;

@@ -8,6 +8,14 @@ bool patches_apply();
 // swaps the boot flow's step-table entries. patches_apply does the same as part of its install.
 bool boot_flow_apply();
 
+// FixStepDown's rule (the diagnostics build's `stepdown N`): 1 the retail clock (the default), 2 the rule of 1.8.0
+// to 3.1.0, 3 the exact sliding window alone; -1 only reads. COUNTS gets the retail clock's ground tests asked one
+// frame ahead, the ones that found no ground, and the frames held level.
+int step_down_mode(int set, long counts[3]);
+// Diagnostics: BODY (a character's physics body) is put at POS, its physics proxy included, by its own update for
+// the next FRAMES frames.
+void harness_teleport(const void* body, const float* pos, int frames);
+
 // The ground snap's last decision for a physics body (for the trace): whether the lift happened and
 // the factor the ladder-exit cap applied to the snap. False when the body has no record.
 bool ground_snap_debug(const void* phys, float* factor, int* lifted);
