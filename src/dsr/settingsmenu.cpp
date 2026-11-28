@@ -157,7 +157,6 @@ volatile LONG g_inject_buttons = 0;
 volatile LONG g_inject_stick = 0;   // as g_pad_stick
 volatile LONG64 g_inject_until = 0;
 DWORD g_inject_packet = 0;
-
 DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
     DWORD result = g_xinput_get_state(index, state);
     // Once the harness has used it, pad 0 stays connected (neutral between its presses): the game stops reading a pad
@@ -847,6 +846,14 @@ bool harness_command(const std::string& cmd) {
                  st.lum >= 0.0f ? st.key / (std::fmin(std::fmax(st.lum, st.min_lum), st.max_lum) + 0.0001f) : 0.0f,
                  st.bank_a < 0 ? -1 : (st.bank_a >> 8) & 0x7F, st.bank_a < 0 ? -1 : st.bank_a & 0xFF,
                  st.bank_b < 0 ? -1 : (st.bank_b >> 8) & 0x7F, st.bank_b < 0 ? -1 : st.bank_b & 0xFF, st.bank_t);
+        return true;
+    }
+    if (cmd.rfind("snapcap", 0) == 0) {
+        // snapcap [0|1]: FixStepDown's ladder-exit cap only on put-backs (0, the default) or on every flagged
+        // unlifted frame as up to 3.2.0 (1, comparisons); alone it reports.
+        const int on = snap_cap_found(cmd.size() > 8 ? std::atoi(cmd.c_str() + 8) : -1);
+        LOG_INFO("[cmd] snapcap %d (%s)", on, on ? "flagged frames on the ground capped too, as up to 3.2.0"
+                                                 : "only put-backs capped");
         return true;
     }
     if (cmd.rfind("mark ", 0) == 0) {

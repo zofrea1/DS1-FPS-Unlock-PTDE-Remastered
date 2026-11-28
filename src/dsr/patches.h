@@ -16,6 +16,9 @@ int step_down_mode(int set, long counts[3]);
 // air from a retail frame's start) off (0) / on (1), any other value only reports; counts: landings carried,
 // frames moved at a landing's speed, jumps that started a retail frame, frames kept out of the air.
 int land_carry(int set, long counts[4]);
+// Diagnostics: FixStepDown's ladder-exit cap also on flagged frames that found ground (1, the rule up to 3.2.0) or
+// only on put-backs (0, the default); any other value only reads.
+int snap_cap_found(int set);
 // Diagnostics: BODY (a character's physics body) is put at POS, its physics proxy included, by its own update for
 // the next FRAMES frames.
 void harness_teleport(const void* body, const float* pos, int frames);

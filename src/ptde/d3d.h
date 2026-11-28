@@ -32,3 +32,6 @@ bool d3d_dxvk_active();
 // (matrices, skinning palettes). The present hooks compare consecutive frames to see how often
 // the scene actually changes, which tells a 30 Hz update from a 120 Hz one.
 unsigned long long d3d_take_frame_hash(unsigned long long* small_hash, unsigned long long* big_hash);
+// Diagnostics (RemoteControl `presents`): record the time each Present returns for MS ms; the times recorded so far.
+void d3d_present_log_start(double ms);
+long d3d_present_log(const long long** times);

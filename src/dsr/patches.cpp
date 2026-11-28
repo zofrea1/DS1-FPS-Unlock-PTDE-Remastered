@@ -1832,6 +1832,18 @@ float reach_allowed(const GroundState* state, float dt) {
 // FPS, enough to look like a skipped lift. The snap was then cut on every frame of
 // the slide while the lift still happened, and the character rose instead of
 // sliding down. PTDE records the lift exactly in the same way.
+//
+// Only a put-back is capped, never a snap onto ground. The ground test (0x2BCB00) writes minus the step height to
+// +0xC4 only when it finds no ground; when it finds some it writes the way down to it, and whether it did is stored at
+// +0x32 by the move function (0x2BC650) before it applies the snap. A flagged frame that found ground keeps the game's
+// snap and ends the episode, as a lifted frame does. The game skips the lift on its own wherever its stair probe
+// (0x2BD420) answers no height, as on steep ground; PTDE's twin of this rule had no flag test and cut those snaps on
+// every steep slope (Ash Lake's hollow branch to the Great Magic Barrier stopped the climb, user report 2026-11-28).
+// Here the flag kept this rule off that branch (measured 2026-11-28: +0x1F4 clear on every frame of ten climbs at
+// 60/120/240 FPS, nearly all of them unlifted with ground found), and both games now cap put-backs only. The
+// harness's `snapcap 1` puts the flag-only rule back (comparisons).
+std::atomic<int> g_snap_cap_found{0};
+
 struct SnapEpisode {
     const void* phys = nullptr;
     float applied = 0.0f;
@@ -1930,7 +1942,9 @@ void ground_snap_step(const void* phys, float dt, float proxy_y, float start_y, 
     const bool lifted = lifted_y - start_y > 0.01f;
     float factor = 1.0f;
     if (bytes[0x1F4] != 0) {
-        factor = ladder_snap_factor(phys, dt, lifted);
+        const bool found = bytes[0x32] != 0;  // this frame's ground test found ground (stored before the snap)
+        const bool put_back = !found || g_snap_cap_found.load(std::memory_order_relaxed) != 0;
+        factor = ladder_snap_factor(phys, dt, lifted || !put_back);
         *snap *= factor;
     }
     SnapDebug& debug = g_snap_debug[(reinterpret_cast<uintptr_t>(phys) >> 4) & 63];
@@ -6642,6 +6656,11 @@ int step_down_mode(int set, long counts[3]) {
         counts[2] = g_clock_held.load(std::memory_order_relaxed);
     }
     return g_step_down_mode.load(std::memory_order_relaxed);
+}
+
+int snap_cap_found(int set) {
+    if (set == 0 || set == 1) g_snap_cap_found.store(set, std::memory_order_relaxed);
+    return g_snap_cap_found.load(std::memory_order_relaxed);
 }
 
 int land_carry(int set, long counts[4]) {

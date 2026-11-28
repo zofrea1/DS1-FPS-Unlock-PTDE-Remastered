@@ -21,6 +21,17 @@ namespace {
 // high rates. The loaded operand is scaled here so an unbalanced frame is capped at the one
 // retail frame's worth (0.3) per episode, spread over frames by dt*30.
 //
+// Only a put-back is capped, never a snap onto ground. The -0.3 is what the ground test (0xEBF940) writes to
+// [body+0xB4] when it finds no ground: minus the step height, the lift put back. When it finds ground it writes the
+// way down to that ground instead, and the game skips the lift on its own wherever its stair probe (0xEBF3C0, which
+// returns the step height for the frame) answers 0, as it does on steep ground: walking up or down a slope of about
+// 30 degrees or more, every frame is unlifted and its snap is the few centimetres onto the slope. Up to 3.2.0 those
+// frames were capped too, so after the first one of a walk no snap was applied at all, at any frame rate: the body
+// was no longer held onto the slope, slid back down the hollow branch to Ash Lake's Great Magic Barrier (it climbs it
+// at 30 and 120 FPS with the fix off) and left the ground walking down steep paths (user report 2026-11-28). So a
+// frame whose ground test found ground ([body+0x32], stored at 0xEC0AE9 before the load) keeps the game's snap and
+// ends the episode, as a lifted frame does.
+//
 // Whether a frame was balanced is recorded exactly: a stub in front of the lift's setPosition
 // call notes which body was lifted; the snap site reads and clears that note.
 constexpr uint32_t kLiftCall = 0x00EC09BA;   // call 0x8F2380 (proxy setPosition, lifted)
@@ -39,6 +50,7 @@ struct Episode {
 Episode g_episodes[16];
 volatile long g_capped = 0;
 volatile long g_enabled = 1;
+volatile long g_cap_found = 0;  // 1: cap unlifted frames that found ground too (the rule up to 3.2.0, RemoteControl `snapcap`)
 volatile long g_wall_rise = 0;  // frames whose rise up a wall was put back (see snap_factor)
 // The last wall rises put back (RemoteControl `wallrise`): which body, where, the snap and lift, the frame time.
 SnapWallRise g_wall_events[64];
@@ -455,8 +467,9 @@ float __cdecl snap_factor(const void* body, float proxy_y, float start_y) {
     float lifted_y = start_y;
     if (lifted) std::memcpy(&lifted_y, &g_lifted_y[key], sizeof(lifted_y));
     g_lifted[key] = 0;
+    const bool found = static_cast<const uint8_t*>(body)[0x32] != 0;  // this frame's ground test found ground
     float result = 1.0f;
-    if (g_enabled && !lifted) {
+    if (g_enabled && !lifted && (!found || g_cap_found)) {
         const float dt = static_cast<float>(fixes_last_dt());
         const ULONGLONG now = GetTickCount64();
         Episode* slot = nullptr;
@@ -486,9 +499,9 @@ float __cdecl snap_factor(const void* body, float proxy_y, float start_y) {
             slot->applied += kStep * factor;
         }
         result = factor;
-    } else if (lifted) {
+    } else if (lifted || found) {
         for (auto& e : g_episodes) {
-            if (e.body == body) e.applied = 0.0f;  // balanced frame: the next unbalanced run is a new episode
+            if (e.body == body) e.applied = 0.0f;  // balanced or on the ground: the next put-back run is a new episode
         }
     }
     const float b4 = *reinterpret_cast<const float*>(static_cast<const uint8_t*>(body) + 0xB4);
@@ -975,6 +988,10 @@ void snap_clock_counts(long* lookaheads, long* dooms, long* held) {
 }
 
 void snap_set_carry(bool on) { g_carry = on ? 1 : 0; }
+
+void snap_set_cap_found(bool on) { g_cap_found = on ? 1 : 0; }
+
+bool snap_cap_found() { return g_cap_found != 0; }
 
 void snap_carry_counts(long* landings, long* frames, long* jumps, long* ended, long* deferred) {
     *landings = g_carries;
