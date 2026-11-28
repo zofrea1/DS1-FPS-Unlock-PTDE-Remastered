@@ -2151,6 +2151,147 @@ uintptr_t player_chr() {
     return chr;
 }
 
+// One effect (an .ffx id) at a world position, once. The game's own one-shot spawn (0xD34860, used by the bonfire's
+// kindling burst at 0xD58BE8) takes a map object as owner, for the map whose effect resources hold the effect and its
+// map coordinates; a character is not one. Here its inner call is made instead: 0xD34590 (ecx = id, eax = matrix;
+// cdecl out handle, resource group), the group the loaded map's (FrpgSfxMan [0x1378520] +8 -> +0x10: 0x3C-byte entries,
+// vtable 0x01191554, map id at +4, group at +0x30) whose id is the player's map (chr +0x444), then the handle released
+// (0x547570, thiscall). The matrix turns the effect by yaw (radians; forward is (sin, 0, cos)). Remastered's harness
+// has the same command.
+uint32_t g_sfx_fault[3];
+uint32_t g_sfx_handle[6];
+int g_sfx_mode = 0;
+int sfx_filter(EXCEPTION_POINTERS* e) {
+    g_sfx_fault[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress));
+    g_sfx_fault[1] = e->ExceptionRecord->NumberParameters > 1
+                         ? static_cast<uint32_t>(e->ExceptionRecord->ExceptionInformation[1])
+                         : 0;
+    g_sfx_fault[2] = e->ExceptionRecord->ExceptionCode;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// Prepare to Co-op's items::give: 0xC0B700 stdcall(PlayerGameData +0x1B8, category, id, n, 1, 0) -> slot (-1: full).
+int item_add(uint32_t category, int32_t id, int32_t n) {
+    uint32_t gdm = 0, pgd = 0;
+    if (!safe_read(0x01378700, &gdm, 4) || !gdm || !safe_read(gdm + 8, &pgd, 4) || !pgd) return -2;
+    using Fn = int(__stdcall*)(uint32_t, uint32_t, int32_t, int32_t, int32_t, int32_t);
+    __try {
+        return reinterpret_cast<Fn>(0x00C0B700)(pgd + 0x1B8, category, id, n, 1, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -3;
+    }
+}
+
+uint32_t sfx_group(uint32_t map) {
+    uint32_t man = 0, holder = 0, table = 0;
+    if (!safe_read(0x01378520, &man, 4) || !man || !safe_read(man + 8, &holder, 4) || !holder ||
+        !safe_read(holder + 0x10, &table, 4) || !table) {
+        return 0;
+    }
+    for (int k = 0; k < 24; ++k) {
+        uint32_t e[13] = {};
+        if (!safe_read(table + k * 0x3C, e, sizeof(e)) || e[0] != 0x01191554) break;
+        if (e[1] == map) return e[12];
+    }
+    return 0;
+}
+
+// A character the map placed (an NPC or enemy: its +8 map reference set, +0xF its map's slot in the table above),
+// for the one-shot spawn's owner. WorldChrMan [0x137D644] +0x240 + block * 4 -> {count, 0x20-byte entries, chr first}.
+uint32_t sfx_owner(int slot) {
+    uint32_t wcm = 0;
+    if (!safe_read(0x0137D644, &wcm, 4) || !wcm) return 0;
+    for (int block = 0; block <= 0x1C; ++block) {
+        uint32_t set = 0, n = 0, entries = 0;
+        if (!safe_read(wcm + 0x240 + block * 4, &set, 4) || !set || !safe_read(set, &n, 4) ||
+            !safe_read(set + 4, &entries, 4) || !entries) {
+            continue;
+        }
+        for (uint32_t i = 0; i < n && i < 512; ++i) {
+            uint32_t chr = 0, ref = 0;
+            uint8_t at = 0;
+            if (!safe_read(entries + i * 0x20, &chr, 4) || !chr || !safe_read(chr + 8, &ref, 4) || !ref ||
+                !safe_read(chr + 0xF, &at, 1)) {
+                continue;
+            }
+            if (slot < 0 || at == slot) return chr;
+        }
+    }
+    return 0;
+}
+
+int sfx_slot(uint32_t map) {
+    uint32_t man = 0, holder = 0, table = 0;
+    if (!safe_read(0x01378520, &man, 4) || !man || !safe_read(man + 8, &holder, 4) || !holder ||
+        !safe_read(holder + 0x10, &table, 4) || !table) {
+        return -1;
+    }
+    for (int k = 0; k < 24; ++k) {
+        uint32_t e[2] = {};
+        if (!safe_read(table + k * 0x3C, e, sizeof(e)) || e[0] != 0x01191554) break;
+        if (e[1] == map) return k;
+    }
+    return -1;
+}
+
+// The game's own one-shot spawn with that owner: 0xD34860 (ecx = id; cdecl out handle, owner, matrix).
+bool spawn_sfx_owned(int id, const float* pos, float yaw, uint32_t owner) {
+    alignas(16) float m[16] = {std::cos(yaw), 0.0f, -std::sin(yaw), 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                               std::sin(yaw), 0.0f, std::cos(yaw),  0.0f, pos[0], pos[1], pos[2], 1.0f};
+    if (g_sfx_mode == 1) {  // translation in the last column instead
+        m[3] = pos[0];
+        m[7] = pos[1];
+        m[11] = pos[2];
+        m[12] = m[13] = m[14] = 0.0f;
+    }
+    alignas(16) uint32_t handle[16] = {};
+    void* h = handle;
+    void* mp = m;
+    const uint32_t fn = 0x00D34860, release = 0x00547570;
+    __try {
+        __asm {
+            push mp
+            push owner
+            push h
+            mov ecx, id
+            call fn
+            add esp, 0xC
+        }
+        std::memcpy(g_sfx_handle, handle, sizeof(g_sfx_handle));
+        __asm {
+            mov ecx, h
+            call release
+        }
+    } __except (sfx_filter(GetExceptionInformation())) {
+        return false;
+    }
+    return true;
+}
+
+bool spawn_sfx(int id, const float* pos, float yaw, uint32_t group) {
+    alignas(16) float m[16] = {std::cos(yaw), 0.0f, -std::sin(yaw), 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                               std::sin(yaw), 0.0f, std::cos(yaw),  0.0f, pos[0], pos[1], pos[2], 1.0f};
+    alignas(16) uint32_t handle[16] = {0x011E69E0};
+    void* h = handle;
+    void* mp = m;
+    const uint32_t fn = 0x00D34590, release = 0x00547570;
+    __try {
+        __asm {
+            push group
+            push h
+            mov eax, mp
+            mov ecx, id
+            call fn
+            add esp, 8
+            mov ecx, h
+            call release
+        }
+    } __except (sfx_filter(GetExceptionInformation())) {
+        return false;
+    }
+    return true;
+}
+
 // ChrIns::ApplySpEffect (0xE7E950, vtable slot 125; thiscall id, source, 0, 1.0, 1.0, 1.0, own), as Prepare to
 // Co-op's world.cpp calls it: the player as the source, the effect this game's own.
 using ApplySpEffectFn = char(__fastcall*)(uintptr_t chr, void*, int id, uintptr_t src, int a, float f1, float f2,
@@ -2510,6 +2651,81 @@ void run_game(const std::vector<std::string>& t) {
 
 std::vector<uintptr_t> g_chrs_found;  // the "chrs" command's characters
 
+// The commands added on 2026-11-28 (presents, snapcap, walkvia), out of run(): its if-else chain is at the compiler's
+// nesting limit. True when the command was one of them.
+bool run_more(const std::vector<std::string>& t) {
+    const std::string& c = t[0];
+    auto num = [&](size_t k, long dflt) { return k < t.size() ? std::strtol(t[k].c_str(), nullptr, 0) : dflt; };
+    if (c == "presents") {
+        // presents MS: record when each Present returns for MS ms; presents (alone): the gaps between them (median,
+        // 99th, max) and every gap over 2.5x the median and 12 ms, timed from the last `track` start (trk lines).
+        if (t.size() > 1) {
+            d3d_present_log_start(static_cast<double>(num(1, 5000)));
+            out("presents: recording %ld ms", num(1, 5000));
+        } else {
+            const long long* times = nullptr;
+            const long n = d3d_present_log(&times);
+            LARGE_INTEGER f;
+            QueryPerformanceFrequency(&f);
+            const double k = 1000.0 / static_cast<double>(f.QuadPart);
+            std::vector<double> gaps;
+            for (long i = 1; i < n; ++i) gaps.push_back((times[i] - times[i - 1]) * k);
+            if (gaps.empty()) {
+                out("presents: none recorded");
+            } else {
+                std::vector<double> sorted = gaps;
+                std::sort(sorted.begin(), sorted.end());
+                const double med = sorted[sorted.size() / 2];
+                out("presents: %ld, gap median %.2f ms, 99th %.2f, max %.2f", n, med,
+                    sorted[(std::min)(sorted.size() - 1, static_cast<size_t>(sorted.size() * 0.99))], sorted.back());
+                int listed = 0;
+                for (size_t i = 0; i < gaps.size() && listed < 40; ++i) {
+                    if (gaps[i] > 2.5 * med && gaps[i] > 12.0) {
+                        out("  gap %.1f ms ending at t %.3f s", gaps[i], (times[i + 1] - g_track_t0.QuadPart) * k / 1000.0);
+                        ++listed;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    if (c == "snapcap") {
+        // snapcap 0|1: FixStepDown's ladder-exit cap on unlifted frames that found ground: 0 leaves their snap to the
+        // game (the default since the Ash Lake report), 1 caps them as up to 3.2.0 (comparisons).
+        if (t.size() > 1) snap_set_cap_found(num(1, 0) != 0);
+        out("snapcap %d (%s)", snap_cap_found() ? 1 : 0,
+            snap_cap_found() ? "unlifted frames on the ground capped too, as up to 3.2.0" : "only put-backs capped");
+        return true;
+    }
+    if (c == "walkvia" && t.size() > 3) {
+        std::lock_guard<std::mutex> lock(g_pad_lock);
+        const size_t pts = (t.size() - 2) / 2;  // pairs before MS (and MAG when the count is even)
+        const bool has_mag = (t.size() - 1) % 2 == 0;
+        const size_t ms_at = has_mag ? t.size() - 2 : t.size() - 1;
+        g_via_count = 0;
+        for (size_t k = 1; k + 1 < ms_at && g_via_count < 16; k += 2) {
+            g_via[g_via_count][0] = static_cast<float>(std::atof(t[k].c_str()));
+            g_via[g_via_count][1] = static_cast<float>(std::atof(t[k + 1].c_str()));
+            ++g_via_count;
+        }
+        (void)pts;
+        g_via_at = 0;
+        g_via_mag = has_mag ? static_cast<float>(std::atof(t.back().c_str())) : 32000.0f;
+        g_walk_target[0] = g_via[0][0];
+        g_walk_target[1] = g_via[0][1];
+        g_walk_to = g_via_count > 0;
+        g_walk_sign = 1.0f;
+        g_walk[0] = 0.0f;
+        g_walk[1] = 1.0f;
+        for (int k = 0; k < 4; ++k) g_stick[k] = 0;
+        const long ms = std::strtol(t[ms_at].c_str(), nullptr, 10);
+        g_stick_until = GetTickCount64() + static_cast<ULONGLONG>(ms);
+        out("walkvia %d points for up to %ld ms (stick %.0f)", g_via_count, ms, g_via_mag);
+        return true;
+    }
+    return false;
+}
+
 void run(const std::string& line) {
     std::vector<std::string> t;
     size_t i = 0;
@@ -2521,6 +2737,7 @@ void run(const std::string& line) {
         i = j;
     }
     if (t.empty()) return;
+    if (run_more(t)) return;
     const std::string& c = t[0];
     auto num = [&](size_t k, long dflt) { return k < t.size() ? std::strtol(t[k].c_str(), nullptr, 0) : dflt; };
     if (c == "ab" && t.size() > 1) {
@@ -2677,43 +2894,8 @@ void run(const std::string& line) {
             "%ld on a ladder, %ld other); %ld jumps started a retail frame; %ld frames kept out of the air until "
             "their retail frame's end",
             landings, frames, ended / 10000, ended / 100 % 100, ended % 100, jumps, deferred);
-    } else if (c == "presents") {
-        // presents MS: record when each Present returns for MS ms; presents (alone): the gaps between them (median,
-        // 99th, max) and every gap over 2.5x the median and 12 ms, timed from the last `track` start (trk lines).
-        if (t.size() > 1) {
-            d3d_present_log_start(static_cast<double>(num(1, 5000)));
-            out("presents: recording %ld ms", num(1, 5000));
-        } else {
-            const long long* times = nullptr;
-            const long n = d3d_present_log(&times);
-            LARGE_INTEGER f;
-            QueryPerformanceFrequency(&f);
-            const double k = 1000.0 / static_cast<double>(f.QuadPart);
-            std::vector<double> gaps;
-            for (long i = 1; i < n; ++i) gaps.push_back((times[i] - times[i - 1]) * k);
-            if (gaps.empty()) {
-                out("presents: none recorded");
-            } else {
-                std::vector<double> sorted = gaps;
-                std::sort(sorted.begin(), sorted.end());
-                const double med = sorted[sorted.size() / 2];
-                out("presents: %ld, gap median %.2f ms, 99th %.2f, max %.2f", n, med,
-                    sorted[(std::min)(sorted.size() - 1, static_cast<size_t>(sorted.size() * 0.99))], sorted.back());
-                int listed = 0;
-                for (size_t i = 0; i < gaps.size() && listed < 40; ++i) {
-                    if (gaps[i] > 2.5 * med && gaps[i] > 12.0) {
-                        out("  gap %.1f ms ending at t %.3f s", gaps[i], (times[i + 1] - g_track_t0.QuadPart) * k / 1000.0);
-                        ++listed;
-                    }
-                }
-            }
-        }
-    } else if (c == "snapcap") {
-        // snapcap 0|1: FixStepDown's ladder-exit cap on unlifted frames that found ground: 0 leaves their snap to the
-        // game (the default since the Ash Lake report), 1 caps them as up to 3.2.0 (comparisons).
-        if (t.size() > 1) snap_set_cap_found(num(1, 0) != 0);
-        out("snapcap %d (%s)", snap_cap_found() ? 1 : 0,
-            snap_cap_found() ? "unlifted frames on the ground capped too, as up to 3.2.0" : "only put-backs capped");
+
+
     } else if (c == "wallrise") {
         // wallrise [N]: the last N (default 12) wall rises put back, newest first.
         SnapWallRise ev[64];
@@ -2731,30 +2913,7 @@ void run(const std::string& line) {
         out("stepup mode %d, %ld frames boosted (last %.3f), %ld windows redone, %ld blocked entries; wall rise cut in "
             "%ld frames", stepup_mode(), stepup_boosted_frames(), stepup_last_boost(), stepup_redone_windows(),
             stepup_blocked_entries(), snap_wall_rise_count());
-    } else if (c == "walkvia" && t.size() > 3) {
-        std::lock_guard<std::mutex> lock(g_pad_lock);
-        const size_t pts = (t.size() - 2) / 2;  // pairs before MS (and MAG when the count is even)
-        const bool has_mag = (t.size() - 1) % 2 == 0;
-        const size_t ms_at = has_mag ? t.size() - 2 : t.size() - 1;
-        g_via_count = 0;
-        for (size_t k = 1; k + 1 < ms_at && g_via_count < 16; k += 2) {
-            g_via[g_via_count][0] = static_cast<float>(std::atof(t[k].c_str()));
-            g_via[g_via_count][1] = static_cast<float>(std::atof(t[k + 1].c_str()));
-            ++g_via_count;
-        }
-        (void)pts;
-        g_via_at = 0;
-        g_via_mag = has_mag ? static_cast<float>(std::atof(t.back().c_str())) : 32000.0f;
-        g_walk_target[0] = g_via[0][0];
-        g_walk_target[1] = g_via[0][1];
-        g_walk_to = g_via_count > 0;
-        g_walk_sign = 1.0f;
-        g_walk[0] = 0.0f;
-        g_walk[1] = 1.0f;
-        for (int k = 0; k < 4; ++k) g_stick[k] = 0;
-        const long ms = std::strtol(t[ms_at].c_str(), nullptr, 10);
-        g_stick_until = GetTickCount64() + static_cast<ULONGLONG>(ms);
-        out("walkvia %d points for up to %ld ms (stick %.0f)", g_via_count, ms, g_via_mag);
+
     } else if (c == "walkto" && t.size() > 3) {
         std::lock_guard<std::mutex> lock(g_pad_lock);
         g_via_count = 0;
@@ -2786,6 +2945,65 @@ void run(const std::string& line) {
         for (int k = 0; k < 4; ++k) g_stick[k] = static_cast<SHORT>(num(1 + k, 0));
         g_stick_until = GetTickCount64() + static_cast<ULONGLONG>(num(5, 500));
         out("stick %d %d %d %d for %ld ms", g_stick[0], g_stick[1], g_stick[2], g_stick[3], num(5, 500));
+    } else if (c == "face" && t.size() > 1) {
+        // face YAW: the player's facing (radians; forward is (sin, 0, cos)), physics +4 as Remastered's harness.
+        const uintptr_t phys = player_physics();
+        float f = static_cast<float>(std::atof(t[1].c_str()));
+        DWORD old = 0;
+        const bool ok = phys && VirtualProtect(reinterpret_cast<void*>(phys + 4), 4, PAGE_READWRITE, &old);
+        if (ok) std::memcpy(reinterpret_cast<void*>(phys + 4), &f, 4);
+        out("face %.4f: %s", f, ok ? "done" : "no player");
+    } else if (c == "itemadd" && t.size() > 1) {
+        // itemadd ID [COUNT] [CATEGORY]: put COUNT (1) of an item into the player's inventory (goods 0x40000000 by
+        // default), as Prepare to Co-op's items::give: 0xC0B700 stdcall(PlayerGameData +0x1B8, category, id, n, 1, 0).
+        const int slot = item_add(static_cast<uint32_t>(num(3, 0x40000000)), static_cast<int32_t>(num(1, 0)),
+                                  static_cast<int32_t>(num(2, 1)));
+        out("itemadd %ld x%ld: slot %d", num(1, 0), num(2, 1), slot);
+    } else if (c == "sfxmode" && t.size() > 1) {
+        g_sfx_mode = static_cast<int>(num(1, 0));
+        out("sfxmode %d", g_sfx_mode);
+    } else if ((c == "sfx" || c == "sfxat") && t.size() > 1) {
+        // sfx ID [AHEAD] [UP] [SIDE]: effect ID once, AHEAD m in front of the player (4), UP m above its feet (1.5),
+        // SIDE m to its right (0), turned as the player faces. sfxat ID X Y Z [YAW]: at a world position.
+        auto fv = [&](size_t k) { return k < t.size() ? static_cast<float>(std::atof(t[k].c_str())) : 0.0f; };
+        const uintptr_t phys = player_physics();
+        float p[3] = {}, yaw = 0.0f;
+        if (!phys || !safe_read(phys + 0x10, p, 12) || !safe_read(phys + 4, &yaw, 4)) {
+            out("sfx: no player");
+            return;
+        }
+        if (c == "sfxat") {
+            p[0] = fv(2);
+            p[1] = fv(3);
+            p[2] = fv(4);
+            if (t.size() > 5) yaw = fv(5);
+        } else {
+            const float ahead = t.size() > 2 ? fv(2) : 4.0f, up = t.size() > 3 ? fv(3) : 1.5f,
+                        side = t.size() > 4 ? fv(4) : 0.0f;
+            p[0] += std::sin(yaw) * ahead + std::cos(yaw) * side;
+            p[1] += up;
+            p[2] += std::cos(yaw) * ahead - std::sin(yaw) * side;
+        }
+        const int id = static_cast<int>(num(1, 0));
+        int map = -1;
+        safe_read(player_chr() + 0x444, &map, 4);
+        const uint32_t group = sfx_group(static_cast<uint32_t>(map));
+        const int slot = sfx_slot(static_cast<uint32_t>(map));
+        // Owner: the collision part the player last stood on (physics +0x1C8, a map part like an object; its +8 map
+        // reference and +0xF slot), else a placed character.
+        uint32_t owner = 0, ref = 0;
+        if (!safe_read(phys + 0x1C8, &owner, 4) || !owner || !safe_read(owner + 8, &ref, 4) || !ref) owner = sfx_owner(slot);
+        const bool ok = owner ? spawn_sfx_owned(id, p, yaw, owner) : group && spawn_sfx(id, p, yaw, group);
+        out("sfx handle %08X %08X %08X %08X %08X %08X", g_sfx_handle[0], g_sfx_handle[1], g_sfx_handle[2], g_sfx_handle[3],
+            g_sfx_handle[4], g_sfx_handle[5]);
+        out("sfx %d at %.3f %.3f %.3f yaw %.4f (map %08X slot %d owner %08X group %08X): %s", id, p[0], p[1], p[2], yaw,
+            static_cast<unsigned>(map), slot, owner, group, ok ? "spawned" : "failed");
+        {
+            uint32_t w[6] = {};
+            safe_read(player_chr(), w, sizeof(w));
+            out("sfx fault at %08X address %08X code %08X; chr %08X: %08X %08X %08X %08X %08X %08X", g_sfx_fault[0],
+                g_sfx_fault[1], g_sfx_fault[2], static_cast<unsigned>(player_chr()), w[0], w[1], w[2], w[3], w[4], w[5]);
+        }
     } else if (c == "pos") {
         float p[3];
         if (player_position(p)) {

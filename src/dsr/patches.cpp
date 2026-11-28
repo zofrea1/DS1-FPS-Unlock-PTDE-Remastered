@@ -6,6 +6,8 @@
 #include "effectlife.h"
 #include "eventwait.h"
 #include "ladder.h"
+#include "sfxexposure.h"
+#include "fpsu_buildcfg.h"
 #include "rollhistory.h"
 #include "state.h"
 #include "stickflick.h"
@@ -5497,6 +5499,7 @@ bool patch_sfx_sway() {
 // rbx = the trail, rdi = the node's data; the cave keeps rax, xmm1 and xmm2 and leaves the compare's flags for the jbe
 // after the site.
 std::atomic<int> g_trails_state{0};
+std::atomic<int> g_exposure_state{0};
 
 bool patch_sfx_trails() {
     constexpr uint32_t kSiteRva = 0x0117EA13;  // comiss xmm0, [rdi+88h] ; jbe (no commit)
@@ -5847,6 +5850,15 @@ void try_delayed_patches() {
     if (g_trails_state.compare_exchange_strong(expected, 1)) {
         const bool ok = g_fix_sfx_trails.load(std::memory_order_relaxed) == 0 || patch_sfx_trails();
         g_trails_state.store(ok ? 2 : -1);
+    }
+    expected = 0;
+    if (g_exposure_state.compare_exchange_strong(expected, 1)) {
+        // Also installed when off while the settings page can switch it on (the hooks then pass everything through
+        // and read nothing), and in the diagnostics build for its readings (`sfxexp`).
+        const int mode = g_sfx_exposure_ptde.load(std::memory_order_relaxed);
+        const bool ok = (mode == 0 && !FPSU_DIAGNOSTICS && !g_settings_menu_on.load(std::memory_order_relaxed)) ||
+                        sfx_exposure_install(mode);
+        g_exposure_state.store(ok ? 2 : -1);
     }
     expected = 0;
     if (g_spawn_state.compare_exchange_strong(expected, 1)) {

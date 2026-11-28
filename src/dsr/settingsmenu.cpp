@@ -7,6 +7,7 @@
 #include "proxy.h"
 #include "settings.h"
 #include "settingspage.h"
+#include "sfxexposure.h"
 #include "state.h"
 #include "trace.h"
 
@@ -14,6 +15,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -67,6 +69,10 @@ void apply_speffect(const char* v) { g_speffect_ptde_speed.store(on(v) ? 1 : 0, 
 void apply_event_wait(const char* v) { g_event_wait_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_bullet(const char* v) { g_bullet_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_sway(const char* v) { g_sfx_sway_ptde_speed.store(look(v), std::memory_order_relaxed); }
+void apply_exposure(const char* v) {
+    g_sfx_exposure_ptde.store(look(v), std::memory_order_relaxed);
+    sfx_exposure_set("mode", static_cast<float>(look(v)));
+}
 
 const SettingsMenuChoice kFps[] = {{"30", L"30"},   {"40", L"40"},   {"45", L"45"},   {"60", L"60"},   {"72", L"72"},
                                    {"90", L"90"},   {"100", L"100"}, {"120", L"120"}, {"144", L"144"}, {"165", L"165"},
@@ -134,6 +140,9 @@ const SettingsMenuRow kTiming[] = {
     {"SfxTrailsPtdeSpeed", L"Trails", L"Weapon and effect trails as long as in the original game (30 FPS) or "
      L"Remastered (60). Auto: the original game's with the PTDE effects mod installed.", kLook, _countof(kLook),
      nullptr, false},
+    {"SfxExposurePtde", L"Effect brightness", L"Effects brighten in dark places and dim against bright views as in the "
+     L"original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE "
+     L"effects mod installed.", kLook, _countof(kLook), apply_exposure, false},
 };
 
 // ---------------------------------------------------------------- the controller
@@ -505,6 +514,7 @@ bool harness_read(uintptr_t at, uintptr_t* out) {
     }
 }
 
+
 uintptr_t harness_body() {
     const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     uintptr_t world = 0, chr = 0, ctrl = 0, body = 0;
@@ -604,24 +614,10 @@ HWND WINAPI hk_active() {
 
 bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* hook, void** original);
 
-// warp AREA BLOCK POINT: what the scripts' WarpNextStage does (0x1404AAED0): the map id (mAA_BB_00_00) to GameMan
-// +0x1C (0x1402C8A50), the spawn point's entity to +0x20 (0x1402C8A90), then WarpNextStageKick (0x1404AE9C0).
-// POINT: a player start or bonfire spot of that map (e.g. 1310998, Tomb of the Giants).
-bool harness_warp(int area, int block, int point) {
-    const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    int map = (area << 24) | (block << 16);
-    using SetMapFn = void(__fastcall*)(const int*);
-    using SetPointFn = void(__fastcall*)(int);
-    using KickFn = char(__fastcall*)(void*);
-    __try {
-        reinterpret_cast<SetMapFn>(image + 0x2C8A50)(&map);
-        reinterpret_cast<SetPointFn>(image + 0x2C8A90)(point);
-        reinterpret_cast<KickFn>(image + 0x4AE9C0)(nullptr);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
+std::string g_shots_name;
+int g_shots_left = 0, g_shots_index = 0, g_shots_ms = 100;
+unsigned g_sfx_group = 0;
+ULONGLONG g_shots_next = 0;
 
 bool harness_command(const std::string& cmd) {
     if (!FPSU_DIAGNOSTICS) return false;
@@ -710,6 +706,148 @@ bool harness_command(const std::string& cmd) {
                  "level", mode, counts[0], counts[1], counts[2]);
         return true;
     }
+    if (cmd.rfind("peek ", 0) == 0) {
+        // peek ADDR [N]: N (8) qwords from ADDR (hex; an address below the image's size is taken as an RVA).
+        unsigned long long a = 0;
+        int n = 8;
+        std::sscanf(cmd.c_str(), "peek %llx %d", &a, &n);
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        if (a < 0x4000000ULL) a += image;
+        for (int i = 0; i < n && i < 64; i += 2) {
+            uintptr_t w[2] = {};
+            if (!harness_read(static_cast<uintptr_t>(a) + i * 8, &w[0]) ||
+                !harness_read(static_cast<uintptr_t>(a) + i * 8 + 8, &w[1])) {
+                break;
+            }
+            LOG_INFO("[cmd]   %llX: %016llX %016llX", a + i * 8ULL, static_cast<unsigned long long>(w[0]),
+                     static_cast<unsigned long long>(w[1]));
+        }
+        return true;
+    }
+    if (cmd == "sfxgroups") {
+        // The loaded maps' effect resources (FrpgSfxMan [0x141C7A058] +0x18 -> +0x20: 0x70-byte entries, group at
+        // +0x5C, as 0x1404FB01C reads it).
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        uintptr_t man = 0, holder = 0, table = 0;
+        if (harness_read(image + 0x1C7A058, &man) && man && harness_read(man + 0x18, &holder) && holder &&
+            harness_read(holder + 0x20, &table) && table) {
+            for (int k = 0; k < 16; ++k) {
+                uintptr_t q[14] = {};
+                bool ok = true;
+                // Raw reads: an entry holds zeros, which harness_read counts as a failure.
+                __try {
+                    for (int j = 0; j < 14; ++j) q[j] = *reinterpret_cast<const uintptr_t*>(table + k * 0x70 + j * 8);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                    ok = false;
+                }
+                if (!ok) break;
+                LOG_INFO("[cmd] sfxgroup %d at %llX: %016llX %016llX %016llX %016llX | +0x58 %016llX", k,
+                         static_cast<unsigned long long>(table + k * 0x70), static_cast<unsigned long long>(q[0]),
+                         static_cast<unsigned long long>(q[1]), static_cast<unsigned long long>(q[2]),
+                         static_cast<unsigned long long>(q[3]), static_cast<unsigned long long>(q[11]));
+            }
+        } else {
+            LOG_INFO("[cmd] sfxgroups: no table");
+        }
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "sfxat %d %f %f %f %f", &ms, &v[0], &v[1], &v[2], &v[3]) >= 4 ||
+        std::sscanf(cmd.c_str(), "sfx %d", &ms) == 1) {
+        // sfx ID [AHEAD] [UP] [SIDE] [GROUP]: effect ID once, AHEAD m in front of the player (4), UP m above its feet
+        // (1.5), SIDE m to its right (0), turned as the player faces; GROUP the map's effect resources (hex, from
+        // sfxgroups; default the last one set). sfxat ID X Y Z [YAW]: at a world position. The game's own one-shot
+        // spawn (0x1404FAF90) wants a map object as owner; its inner call is made instead: 0x1404F9DC0(out handle,
+        // group, id, matrix, 0), then the handle released (0x140FDC4E0).
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        const uintptr_t body = harness_body();
+        float p[3] = {}, yaw = 0.0f;
+        const bool at = cmd.rfind("sfxat ", 0) == 0;
+        if (!body || !harness_floats(body + 0x10, p, 3, false) || !harness_floats(body + 4, &yaw, 1, false)) {
+            LOG_INFO("[cmd] sfx: no player");
+            return true;
+        }
+        if (at) {
+            p[0] = v[0];
+            p[1] = v[1];
+            p[2] = v[2];
+            if (std::sscanf(cmd.c_str(), "sfxat %*d %*f %*f %*f %f", &v[3]) == 1) yaw = v[3];
+        } else {
+            float ahead = 4.0f, up = 1.5f, side = 0.0f;
+            unsigned group = 0;
+            if (std::sscanf(cmd.c_str(), "sfx %*d %f %f %f %x", &ahead, &up, &side, &group) == 4) g_sfx_group = group;
+            p[0] += std::sin(yaw) * ahead + std::cos(yaw) * side;
+            p[1] += up;
+            p[2] += std::cos(yaw) * ahead - std::sin(yaw) * side;
+        }
+        alignas(16) float m[16] = {std::cos(yaw), 0.0f, -std::sin(yaw), 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                                   std::sin(yaw), 0.0f, std::cos(yaw),  0.0f, p[0], p[1], p[2], 1.0f};
+        alignas(16) unsigned char handle[0x80] = {};
+        using SpawnFn = void*(__fastcall*)(void* out, unsigned group, int id, const float* matrix, int zero);
+        using ReleaseFn = void(__fastcall*)(void* handle);
+        bool ok = g_sfx_group != 0;
+        if (ok) {
+            __try {
+                reinterpret_cast<SpawnFn>(image + 0x4F9DC0)(handle, g_sfx_group, ms, m, 0);
+                reinterpret_cast<ReleaseFn>(image + 0xFDC4E0)(handle);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                ok = false;
+            }
+        }
+        LOG_INFO("[cmd] sfx %d at %.3f %.3f %.3f yaw %.4f group %08X: %s", ms, p[0], p[1], p[2], yaw, g_sfx_group,
+                 ok ? "spawned" : "failed");
+        return true;
+    }
+    int area = 0, block = 0, point = -1;
+    if (std::sscanf(cmd.c_str(), "warp %d %d %d", &area, &block, &point) == 3) {
+        // warp AREA BLOCK POINT: what the scripts' WarpNextStage does (0x1404AAED0): the map id (mAA_BB_00_00) to
+        // GameMan +0x1C (0x1402C8A50), the spawn point's entity to +0x20 (0x1402C8A90), then WarpNextStageKick
+        // (0x1404AE9C0). POINT: a player start or bonfire spot of that map (e.g. 1310998, Tomb of the Giants).
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        int map = (area << 24) | (block << 16);
+        using SetMapFn = void(__fastcall*)(const int*);
+        using SetPointFn = void(__fastcall*)(int);
+        using KickFn = char(__fastcall*)(void*);
+        bool ok = true;
+        __try {
+            reinterpret_cast<SetMapFn>(image + 0x2C8A50)(&map);
+            reinterpret_cast<SetPointFn>(image + 0x2C8A90)(point);
+            reinterpret_cast<KickFn>(image + 0x4AE9C0)(nullptr);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ok = false;
+        }
+        LOG_INFO("[cmd] warp m%02d_%02d point %d: %s", area, block, point, ok ? "kicked" : "exception");
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "shots %63s %d %d", name, &ms, &g_shots_ms) == 3) {
+        // shots NAME N MS: N back-buffer shots NAME_00.bmp.. MS ms apart (the first on the next frame).
+        g_shots_name = name;
+        g_shots_left = ms;
+        g_shots_index = 0;
+        g_shots_next = 0;
+        LOG_INFO("[cmd] shots %s %d every %d ms", name, ms, g_shots_ms);
+        return true;
+    }
+    if (cmd.rfind("sfxexp", 0) == 0) {
+        // sfxexp: the effect exposure's readings; sfxexp NAME VALUE changes the rule (mode, scale, power, gain,
+        // calib, fixed: see src/dsr/sfxexposure.cpp).
+        char what[32] = {};
+        float value = 0.0f;
+        if (std::sscanf(cmd.c_str(), "sfxexp %31s %f", what, &value) == 2) {
+            LOG_INFO("[cmd] sfxexp %s %g: %s", what, value, sfx_exposure_set(what, value) ? "set" : "unknown name");
+        }
+        SfxExposureState st;
+        if (!sfx_exposure_state(&st)) {
+            LOG_INFO("[cmd] sfxexp: not installed");
+            return true;
+        }
+        LOG_INFO("[cmd] sfxexp mode %d lum %.5f (reads %llu, misses %llu, format %u) key %.3f min %.3f max %.3f gain "
+                 "%.3f -> %.3f exposure %.3f (Remastered's world exposure %.3f) banks %d:%d -> %d:%d t %.3f", st.mode, st.lum,
+                 st.reads, st.misses, st.format, st.key, st.min_lum, st.max_lum, st.gain_in, st.gain_out, st.exposure,
+                 st.lum >= 0.0f ? st.key / (std::fmin(std::fmax(st.lum, st.min_lum), st.max_lum) + 0.0001f) : 0.0f,
+                 st.bank_a < 0 ? -1 : (st.bank_a >> 8) & 0x7F, st.bank_a < 0 ? -1 : st.bank_a & 0xFF,
+                 st.bank_b < 0 ? -1 : (st.bank_b >> 8) & 0x7F, st.bank_b < 0 ? -1 : st.bank_b & 0xFF, st.bank_t);
+        return true;
+    }
     if (cmd.rfind("snapcap", 0) == 0) {
         // snapcap [0|1]: FixStepDown's ladder-exit cap only on put-backs (0, the default) or on every flagged
         // unlifted frame as up to 3.2.0 (1, comparisons); alone it reports.
@@ -717,14 +855,6 @@ bool harness_command(const std::string& cmd) {
         LOG_INFO("[cmd] snapcap %d (%s)", on, on ? "flagged frames on the ground capped too, as up to 3.2.0"
                                                  : "only put-backs capped");
         return true;
-    }
-    {
-        int area = 0, block = 0, point = 0;
-        if (std::sscanf(cmd.c_str(), "warp %d %d %d", &area, &block, &point) == 3) {
-            const bool ok = harness_warp(area, block, point);
-            LOG_INFO("[cmd] warp m%02d_%02d point %d: %s", area, block, point, ok ? "kicked" : "exception");
-            return true;
-        }
     }
     if (cmd.rfind("mark ", 0) == 0) {
         trace_mark(cmd.c_str() + 5);
@@ -789,7 +919,16 @@ void poll_commands() {
 
 // ---------------------------------------------------------------- every frame (the game's render thread)
 void frame(int width, int height) {
+    sfx_exposure_present();
     if (FPSU_DIAGNOSTICS) poll_commands();
+    if (FPSU_DIAGNOSTICS && g_shots_left > 0 && GetTickCount64() >= g_shots_next) {
+        char n[16];
+        std::snprintf(n, sizeof(n), "_%02d", g_shots_index++);
+        const std::string name = g_shots_name + n;
+        overlay_request_shot((g_dir + std::wstring(name.begin(), name.end()) + L".bmp").c_str());
+        --g_shots_left;
+        g_shots_next = GetTickCount64() + static_cast<ULONGLONG>(g_shots_ms);
+    }
     const ULONGLONG now = GetTickCount64();
     for (int i = 0; i < kScreenCount && g_screen_counts; ++i) {
         const LONG calls = g_screen_counts[i];
@@ -825,9 +964,17 @@ void frame(int width, int height) {
 
 }  // namespace
 
+// SettingsMenu = false: Present only for SfxExposurePtde's luminance readback.
+static void exposure_frame(int, int) { sfx_exposure_present(); }
+
 void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
     if (!settings.settings_menu) {
-        LOG_INFO("FPS Unlock Settings: off (SettingsMenu = false); the game's swap chain is left alone");
+        if (g_sfx_exposure_ptde.load(std::memory_order_relaxed) != 0 && overlay_install(exposure_frame)) {
+            LOG_INFO("FPS Unlock Settings: off (SettingsMenu = false); the swap chain's Present is hooked only for "
+                     "SfxExposurePtde");
+        } else {
+            LOG_INFO("FPS Unlock Settings: off (SettingsMenu = false); the game's swap chain is left alone");
+        }
         return;
     }
     wchar_t dir[MAX_PATH];

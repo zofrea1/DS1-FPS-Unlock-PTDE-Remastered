@@ -71,8 +71,11 @@ constexpr int kEffectArchiveCount = static_cast<int>(sizeof(kEffectArchives) / s
 // folder's sfx\ are replaced (the effects mod replaces all of them; a mod that changes a few effects is not taken for
 // it), else Remastered's (0). Logs what it found.
 void settings_resolve_effect_looks(Settings& s, const wchar_t* dir) {
-    int* const looks[] = {&s.sfx_distortion_ptde_speed, &s.sfx_sway_ptde_speed, &s.sfx_trails_ptde_speed};
-    static const char* const kNames[] = {"SfxDistortionPtdeSpeed", "SfxSwayPtdeSpeed", "SfxTrailsPtdeSpeed"};
+    int* const looks[] = {&s.sfx_distortion_ptde_speed, &s.sfx_sway_ptde_speed, &s.sfx_trails_ptde_speed,
+                          &s.sfx_exposure_ptde};
+    static const char* const kNames[] = {"SfxDistortionPtdeSpeed", "SfxSwayPtdeSpeed", "SfxTrailsPtdeSpeed",
+                                         "SfxExposurePtde"};
+    constexpr int kLooks = static_cast<int>(sizeof(looks) / sizeof(looks[0]));
     bool any_auto = false;
     for (int* v : looks) any_auto = any_auto || *v == kAuto;
     if (!any_auto) return;
@@ -88,18 +91,18 @@ void settings_resolve_effect_looks(Settings& s, const wchar_t* dir) {
     }
     const bool ptde = replaced * 2 > kEffectArchiveCount;
     std::string autos;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kLooks; ++i) {
         if (*looks[i] != kAuto) continue;
         *looks[i] = ptde ? 1 : 0;
         autos += autos.empty() ? kNames[i] : std::string(", ") + kNames[i];
     }
     if (ptde) {
         LOG_INFO("Effects: %d of Remastered's %d effect archives are replaced: the PTDE effects mod. %s (auto): the "
-                 "original game's look (30 FPS), as its effects were made", replaced, kEffectArchiveCount,
+                 "original game's look, as its effects were made", replaced, kEffectArchiveCount,
                  autos.c_str());
     } else {
         LOG_INFO("Effects: %d of Remastered's %d effect archives found, %d replaced%s. %s (auto): Remastered's own "
-                 "look (60 FPS)", found, kEffectArchiveCount, replaced,
+                 "look", found, kEffectArchiveCount, replaced,
                  replaced > 0 ? " (not the PTDE effects mod, which replaces all of them)" : "", autos.c_str());
     }
 }
@@ -242,6 +245,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.fix_sfx_trails = parse_bool(val);
         } else if (key == "sfxtrailsptdespeed") {
             s.sfx_trails_ptde_speed = parse_auto(val);
+        } else if (key == "sfxexposureptde") {
+            s.sfx_exposure_ptde = parse_auto(val);
         } else if (key == "fixsfxspawnrate") {
             s.fix_sfx_spawn_rate = parse_bool(val);
         } else if (key == "fixsoulcounter") {
@@ -302,6 +307,7 @@ bool settings_overlay_wanted(const wchar_t* dll_path) {
     const Settings defaults;
     bool fps_unlock = defaults.fps_unlock;
     bool menu = defaults.settings_menu;
+    int exposure = defaults.sfx_exposure_ptde;
     wchar_t full[MAX_PATH];
     lstrcpynW(full, dll_path, MAX_PATH);
     wchar_t* slash = wcsrchr(full, L'\\');
@@ -331,9 +337,19 @@ bool settings_overlay_wanted(const wchar_t* dll_path) {
             fps_unlock = parse_bool(line.substr(eq + 1));
         } else if (key == "settingsmenu") {
             menu = parse_bool(line.substr(eq + 1));
+        } else if (key == "sfxexposureptde") {
+            exposure = parse_auto(line.substr(eq + 1));
         }
     }
-    return fps_unlock && menu;
+    // SfxExposurePtde reads the scene's luminance back in Present (src/dsr/sfxexposure.cpp).
+    if (fps_unlock && !menu && exposure == kAuto) {
+        wchar_t dir[MAX_PATH];
+        lstrcpynW(dir, dll_path, MAX_PATH);
+        wchar_t* s = wcsrchr(dir, L'\\');
+        if (s) s[1] = 0;
+        exposure = settings_effects_mod_installed(dir) ? 1 : 0;
+    }
+    return fps_unlock && (menu || exposure != 0);
 }
 
 Settings settings_load(const wchar_t* dll_path) {
