@@ -20,7 +20,7 @@
 // exposes the world the same way, but takes the exposure back out of the effects: its effect shaders multiply by the
 // adapted luminance / key before the tone map multiplies by key / luminance, so an effect ends up at the area's fixed
 // gain (DrawParam inverseToneMapMul: 3.0 in most areas, 1.5 in the Catacombs and the Tomb, 4.5 in the Painted World
-// and Blighttown, 2.5 at Anor Londo and the Kiln) whatever the scene. With the PTDE effects mod that left explosions in
+// and Blighttown, 2.5 in the Asylum and the Kiln) whatever the scene. With the PTDE effects mod that left explosions in
 // the Tomb at about half the light of the original game's.
 //
 // Remastered's path (2022 Steam executable):
