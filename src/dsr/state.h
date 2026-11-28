@@ -54,6 +54,10 @@ inline std::atomic<int> g_fix_sfx_sway{1};
 inline std::atomic<int> g_sfx_sway_ptde_speed{1};
 inline std::atomic<int> g_fix_sfx_trails{1};
 inline std::atomic<int> g_sfx_trails_ptde_speed{1};
+// 1 = effects follow the scene's exposure as in the original game (INI SfxExposurePtde, src/dsr/sfxexposure.cpp).
+inline std::atomic<int> g_sfx_exposure_ptde{0};
+// 1 = the in-game settings page is on (INI SettingsMenu).
+inline std::atomic<int> g_settings_menu_on{0};
 inline std::atomic<int> g_fix_sfx_spawn_rate{1};
 // Per-frame constants of a fixed 60 FPS frame (see patch_frame_constants): timers and fades, the camera
 // pivot ease, and velocities derived from one frame's movement.

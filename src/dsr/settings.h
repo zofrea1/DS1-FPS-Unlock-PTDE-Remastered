@@ -4,7 +4,8 @@
 constexpr int kMinMaxFps = 10;
 constexpr int kMaxMaxFps = 1000;
 
-// A switch set to auto (SfxDistortionPtdeSpeed, SfxSwayPtdeSpeed, SfxTrailsPtdeSpeed): settings_load resolves it to
+// A switch set to auto (SfxDistortionPtdeSpeed, SfxSwayPtdeSpeed, SfxTrailsPtdeSpeed, SfxExposurePtde): settings_load
+// resolves it to
 // 1 or 0 (see settings_resolve_effect_looks), so nothing after it sees this value.
 constexpr int kAuto = -1;
 
@@ -104,6 +105,9 @@ struct Settings {
     // SfxTrailsPtdeSpeed, else as at Remastered's 60 FPS.
     bool fix_sfx_trails = true;
     int sfx_trails_ptde_speed = kAuto;
+    // Effects follow the scene's exposure as in the original game, brighter in dark places, instead of each area's
+    // fixed effect gain (src/dsr/sfxexposure.cpp).
+    int sfx_exposure_ptde = kAuto;
     // Effect spawn timers fire up to 1/600 s early, so an interval that is a whole number of frames does not sit on
     // a frame's end (patch_sfx_spawn_rate).
     bool fix_sfx_spawn_rate = true;

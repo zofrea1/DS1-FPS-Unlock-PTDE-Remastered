@@ -7,6 +7,7 @@
 #include "proxy.h"
 #include "settings.h"
 #include "settingspage.h"
+#include "sfxexposure.h"
 #include "state.h"
 #include "trace.h"
 
@@ -68,6 +69,10 @@ void apply_speffect(const char* v) { g_speffect_ptde_speed.store(on(v) ? 1 : 0, 
 void apply_event_wait(const char* v) { g_event_wait_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_bullet(const char* v) { g_bullet_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_sway(const char* v) { g_sfx_sway_ptde_speed.store(look(v), std::memory_order_relaxed); }
+void apply_exposure(const char* v) {
+    g_sfx_exposure_ptde.store(look(v), std::memory_order_relaxed);
+    sfx_exposure_set("mode", static_cast<float>(look(v)));
+}
 
 const SettingsMenuChoice kFps[] = {{"30", L"30"},   {"40", L"40"},   {"45", L"45"},   {"60", L"60"},   {"72", L"72"},
                                    {"90", L"90"},   {"100", L"100"}, {"120", L"120"}, {"144", L"144"}, {"165", L"165"},
@@ -135,6 +140,9 @@ const SettingsMenuRow kTiming[] = {
     {"SfxTrailsPtdeSpeed", L"Trails", L"Weapon and effect trails as long as in the original game (30 FPS) or "
      L"Remastered (60). Auto: the original game's with the PTDE effects mod installed.", kLook, _countof(kLook),
      nullptr, false},
+    {"SfxExposurePtde", L"Effect brightness", L"Effects brighten in dark places and dim against bright views as in the "
+     L"original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE "
+     L"effects mod installed.", kLook, _countof(kLook), apply_exposure, false},
 };
 
 // ---------------------------------------------------------------- the controller
@@ -507,6 +515,7 @@ bool harness_read(uintptr_t at, uintptr_t* out) {
     }
 }
 
+
 uintptr_t harness_body() {
     const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     uintptr_t world = 0, chr = 0, ctrl = 0, body = 0;
@@ -819,6 +828,27 @@ bool harness_command(const std::string& cmd) {
         LOG_INFO("[cmd] shots %s %d every %d ms", name, ms, g_shots_ms);
         return true;
     }
+    if (cmd.rfind("sfxexp", 0) == 0) {
+        // sfxexp: the effect exposure's readings; sfxexp NAME VALUE changes the rule (mode, scale, power, gain,
+        // calib, fixed: see src/dsr/sfxexposure.cpp).
+        char what[32] = {};
+        float value = 0.0f;
+        if (std::sscanf(cmd.c_str(), "sfxexp %31s %f", what, &value) == 2) {
+            LOG_INFO("[cmd] sfxexp %s %g: %s", what, value, sfx_exposure_set(what, value) ? "set" : "unknown name");
+        }
+        SfxExposureState st;
+        if (!sfx_exposure_state(&st)) {
+            LOG_INFO("[cmd] sfxexp: not installed");
+            return true;
+        }
+        LOG_INFO("[cmd] sfxexp mode %d lum %.5f (reads %llu, misses %llu, format %u) key %.3f min %.3f max %.3f gain "
+                 "%.3f -> %.3f exposure %.3f (Remastered's world exposure %.3f) banks %d:%d -> %d:%d t %.3f", st.mode, st.lum,
+                 st.reads, st.misses, st.format, st.key, st.min_lum, st.max_lum, st.gain_in, st.gain_out, st.exposure,
+                 st.lum >= 0.0f ? st.key / (std::fmin(std::fmax(st.lum, st.min_lum), st.max_lum) + 0.0001f) : 0.0f,
+                 st.bank_a < 0 ? -1 : (st.bank_a >> 8) & 0x7F, st.bank_a < 0 ? -1 : st.bank_a & 0xFF,
+                 st.bank_b < 0 ? -1 : (st.bank_b >> 8) & 0x7F, st.bank_b < 0 ? -1 : st.bank_b & 0xFF, st.bank_t);
+        return true;
+    }
     if (cmd.rfind("mark ", 0) == 0) {
         trace_mark(cmd.c_str() + 5);
         LOG_INFO("[cmd] mark %s", cmd.c_str() + 5);
@@ -882,6 +912,7 @@ void poll_commands() {
 
 // ---------------------------------------------------------------- every frame (the game's render thread)
 void frame(int width, int height) {
+    sfx_exposure_present();
     if (FPSU_DIAGNOSTICS) poll_commands();
     if (FPSU_DIAGNOSTICS && g_shots_left > 0 && GetTickCount64() >= g_shots_next) {
         char n[16];
@@ -926,9 +957,17 @@ void frame(int width, int height) {
 
 }  // namespace
 
+// SettingsMenu = false: Present only for SfxExposurePtde's luminance readback.
+static void exposure_frame(int, int) { sfx_exposure_present(); }
+
 void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
     if (!settings.settings_menu) {
-        LOG_INFO("FPS Unlock Settings: off (SettingsMenu = false); the game's swap chain is left alone");
+        if (g_sfx_exposure_ptde.load(std::memory_order_relaxed) != 0 && overlay_install(exposure_frame)) {
+            LOG_INFO("FPS Unlock Settings: off (SettingsMenu = false); the swap chain's Present is hooked only for "
+                     "SfxExposurePtde");
+        } else {
+            LOG_INFO("FPS Unlock Settings: off (SettingsMenu = false); the game's swap chain is left alone");
+        }
         return;
     }
     wchar_t dir[MAX_PATH];

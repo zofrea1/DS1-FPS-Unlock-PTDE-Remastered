@@ -131,6 +131,8 @@ DWORD WINAPI worker(void*) {
     g_sfx_sway_ptde_speed.store(settings.sfx_sway_ptde_speed == 0 ? 0 : 1, std::memory_order_relaxed);
     g_fix_sfx_trails.store(settings.fix_sfx_trails ? 1 : 0, std::memory_order_relaxed);
     g_sfx_trails_ptde_speed.store(settings.sfx_trails_ptde_speed == 0 ? 0 : 1, std::memory_order_relaxed);
+    g_sfx_exposure_ptde.store(settings.sfx_exposure_ptde == 0 ? 0 : 1, std::memory_order_relaxed);
+    g_settings_menu_on.store(settings.settings_menu ? 1 : 0, std::memory_order_relaxed);
     g_fix_sfx_spawn_rate.store(settings.fix_sfx_spawn_rate ? 1 : 0, std::memory_order_relaxed);
     g_fix_move_dt.store(settings.fix_move_dt ? 1 : 0, std::memory_order_relaxed);
     g_fix_step_down.store(settings.fix_step_down ? 1 : 0, std::memory_order_relaxed);
