@@ -148,7 +148,6 @@ volatile LONG g_inject_buttons = 0;
 volatile LONG g_inject_stick = 0;   // as g_pad_stick
 volatile LONG64 g_inject_until = 0;
 DWORD g_inject_packet = 0;
-
 DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
     DWORD result = g_xinput_get_state(index, state);
     // Once the harness has used it, pad 0 stays connected (neutral between its presses): the game stops reading a pad
@@ -605,6 +604,25 @@ HWND WINAPI hk_active() {
 
 bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* hook, void** original);
 
+// warp AREA BLOCK POINT: what the scripts' WarpNextStage does (0x1404AAED0): the map id (mAA_BB_00_00) to GameMan
+// +0x1C (0x1402C8A50), the spawn point's entity to +0x20 (0x1402C8A90), then WarpNextStageKick (0x1404AE9C0).
+// POINT: a player start or bonfire spot of that map (e.g. 1310998, Tomb of the Giants).
+bool harness_warp(int area, int block, int point) {
+    const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    int map = (area << 24) | (block << 16);
+    using SetMapFn = void(__fastcall*)(const int*);
+    using SetPointFn = void(__fastcall*)(int);
+    using KickFn = char(__fastcall*)(void*);
+    __try {
+        reinterpret_cast<SetMapFn>(image + 0x2C8A50)(&map);
+        reinterpret_cast<SetPointFn>(image + 0x2C8A90)(point);
+        reinterpret_cast<KickFn>(image + 0x4AE9C0)(nullptr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool harness_command(const std::string& cmd) {
     if (!FPSU_DIAGNOSTICS) return false;
     if (cmd == "fakefocus 1" || cmd == "fakefocus 0") {
@@ -691,6 +709,22 @@ bool harness_command(const std::string& cmd) {
         LOG_INFO("[cmd] stepdown mode %d; retail clock: %ld ground tests ahead, %ld without ground, %ld frames held "
                  "level", mode, counts[0], counts[1], counts[2]);
         return true;
+    }
+    if (cmd.rfind("snapcap", 0) == 0) {
+        // snapcap [0|1]: FixStepDown's ladder-exit cap only on put-backs (0, the default) or on every flagged
+        // unlifted frame as up to 3.2.0 (1, comparisons); alone it reports.
+        const int on = snap_cap_found(cmd.size() > 8 ? std::atoi(cmd.c_str() + 8) : -1);
+        LOG_INFO("[cmd] snapcap %d (%s)", on, on ? "flagged frames on the ground capped too, as up to 3.2.0"
+                                                 : "only put-backs capped");
+        return true;
+    }
+    {
+        int area = 0, block = 0, point = 0;
+        if (std::sscanf(cmd.c_str(), "warp %d %d %d", &area, &block, &point) == 3) {
+            const bool ok = harness_warp(area, block, point);
+            LOG_INFO("[cmd] warp m%02d_%02d point %d: %s", area, block, point, ok ? "kicked" : "exception");
+            return true;
+        }
     }
     if (cmd.rfind("mark ", 0) == 0) {
         trace_mark(cmd.c_str() + 5);
