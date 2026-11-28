@@ -62,6 +62,15 @@ PresentFn g_present = nullptr;
 bool g_present_dxgi = false;
 bool g_present_watch = false;  // the system Direct3D 9: ScanWatch is told when the game presents
 
+#if FPSU_DIAGNOSTICS
+// RemoteControl `presents MS`: the time each Present returns, for MS ms (stutter checks: the render thread's own gaps,
+// which the game thread's frame times do not show).
+constexpr long kPresentLogMax = 16384;
+LONGLONG g_present_log[kPresentLogMax];
+volatile long g_present_log_n = 0;
+volatile LONGLONG g_present_log_until = 0;
+#endif
+
 HRESULT WINAPI hook_present(IDirect3DDevice9* device, const RECT* src, const RECT* dst, HWND window,
                             const RGNDATA* dirty) {
     atoc_aa_tick();
@@ -73,6 +82,17 @@ HRESULT WINAPI hook_present(IDirect3DDevice9* device, const RECT* src, const REC
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
         scanwatch_note_flip(t.QuadPart);
+    }
+    if (g_present_log_until) {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        const long n = g_present_log_n;
+        if (t.QuadPart < g_present_log_until && n < kPresentLogMax) {
+            g_present_log[n] = t.QuadPart;
+            g_present_log_n = n + 1;
+        } else {
+            g_present_log_until = 0;
+        }
     }
 #endif
     return hr;
@@ -637,3 +657,18 @@ unsigned long long d3d_take_frame_hash(unsigned long long* small_hash, unsigned 
     g_frame_hash = g_small_hash = g_big_hash = 1469598103934665603ull;
     return h;
 }
+
+#if FPSU_DIAGNOSTICS
+void d3d_present_log_start(double ms) {
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    g_present_log_n = 0;
+    g_present_log_until = t.QuadPart + static_cast<LONGLONG>(ms / 1000.0 * static_cast<double>(f.QuadPart));
+}
+
+long d3d_present_log(const long long** times) {
+    *times = g_present_log;
+    return g_present_log_n;
+}
+#endif

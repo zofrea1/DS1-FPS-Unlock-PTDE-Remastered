@@ -1,4 +1,5 @@
 #include "remote.h"
+#include "d3d.h"
 
 #include "fpsu_buildcfg.h"
 
@@ -45,6 +46,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <algorithm>
 #include <vector>
 
 extern volatile int g_cmd_totals[6];
@@ -186,6 +188,11 @@ float g_walk_mag = 32000.0f;
 // `walkto X Z MS`: walked toward the point (x, z) and let go within 0.12 m of it.
 bool g_walk_to = false;
 float g_walk_target[2] = {};
+// `walkvia X1 Z1 X2 Z2 ... MS [MAG]`: walked through each point in turn without stopping (the next once within 0.6 m
+// of it), let go within 0.12 m of the last. MAG: stick magnitude (32000 full, ~14000 walks).
+float g_via[16][2] = {};
+int g_via_count = 0, g_via_at = 0;
+float g_via_mag = 32000.0f;
 bool player_position(float* xyz);
 DWORD g_packet = 0;
 
@@ -1836,15 +1843,22 @@ void track_frame() {
     for (const Tracked& e : g_tracked) {
         float p[3] = {0, 0, 0};
         if (e.chr) {
-            uint32_t ctrl = 0, phys = 0, anim = 0;
+            uint32_t ctrl = 0, phys = 0, anim = 0, played = 0;
+            uint8_t air = 0, ground = 0;
             int hp = -1;
             safe_read(e.chr + 0x28, &ctrl, 4);
             if (ctrl) safe_read(ctrl + 0x1C, &phys, 4);
             if (phys) safe_read(phys + 0x10, p, 12);
+            if (phys) safe_read(phys + 0x1CC, &air, 1);
+            if (phys) safe_read(phys + 0x32, &ground, 1);
             if (ctrl) safe_read(ctrl + 0x350, &anim, 4);
+            if (ctrl) safe_read(ctrl + 0x370, &played, 4);
             safe_read(e.chr + 0x2D4, &hp, 4);
-            n += std::snprintf(line + n, sizeof(line) - n, " | %d %.3f %.3f %.3f hp %d anim %d", e.entity, p[0], p[1],
-                               p[2], hp, static_cast<int>(anim));
+            // anim: ChrCtrl+0x350; played: +0x370, the animation id the player plays (7030 on a ladder, the fall's
+            // own ids in the air); air: body+0x1CC (1 airborne); gnd: body+0x32 (the frame's ground test found ground).
+            n += std::snprintf(line + n, sizeof(line) - n, " | %d %.3f %.3f %.3f hp %d anim %d played %d air %u gnd %u",
+                               e.entity, p[0], p[1], p[2], hp, static_cast<int>(anim), static_cast<int>(played), air,
+                               ground);
         } else if (e.obj && g_obj_off < 0) {
             // A map object: its model (ObjIns+0x90, made when the player comes near) keeps its placement as a 3x4
             // matrix at +0x20 and its bones' world matrices from +0xB0 (0x30 each); bone 0's place, and three floats
@@ -2663,6 +2677,43 @@ void run(const std::string& line) {
             "%ld on a ladder, %ld other); %ld jumps started a retail frame; %ld frames kept out of the air until "
             "their retail frame's end",
             landings, frames, ended / 10000, ended / 100 % 100, ended % 100, jumps, deferred);
+    } else if (c == "presents") {
+        // presents MS: record when each Present returns for MS ms; presents (alone): the gaps between them (median,
+        // 99th, max) and every gap over 2.5x the median and 12 ms, timed from the last `track` start (trk lines).
+        if (t.size() > 1) {
+            d3d_present_log_start(static_cast<double>(num(1, 5000)));
+            out("presents: recording %ld ms", num(1, 5000));
+        } else {
+            const long long* times = nullptr;
+            const long n = d3d_present_log(&times);
+            LARGE_INTEGER f;
+            QueryPerformanceFrequency(&f);
+            const double k = 1000.0 / static_cast<double>(f.QuadPart);
+            std::vector<double> gaps;
+            for (long i = 1; i < n; ++i) gaps.push_back((times[i] - times[i - 1]) * k);
+            if (gaps.empty()) {
+                out("presents: none recorded");
+            } else {
+                std::vector<double> sorted = gaps;
+                std::sort(sorted.begin(), sorted.end());
+                const double med = sorted[sorted.size() / 2];
+                out("presents: %ld, gap median %.2f ms, 99th %.2f, max %.2f", n, med,
+                    sorted[(std::min)(sorted.size() - 1, static_cast<size_t>(sorted.size() * 0.99))], sorted.back());
+                int listed = 0;
+                for (size_t i = 0; i < gaps.size() && listed < 40; ++i) {
+                    if (gaps[i] > 2.5 * med && gaps[i] > 12.0) {
+                        out("  gap %.1f ms ending at t %.3f s", gaps[i], (times[i + 1] - g_track_t0.QuadPart) * k / 1000.0);
+                        ++listed;
+                    }
+                }
+            }
+        }
+    } else if (c == "snapcap") {
+        // snapcap 0|1: FixStepDown's ladder-exit cap on unlifted frames that found ground: 0 leaves their snap to the
+        // game (the default since the Ash Lake report), 1 caps them as up to 3.2.0 (comparisons).
+        if (t.size() > 1) snap_set_cap_found(num(1, 0) != 0);
+        out("snapcap %d (%s)", snap_cap_found() ? 1 : 0,
+            snap_cap_found() ? "unlifted frames on the ground capped too, as up to 3.2.0" : "only put-backs capped");
     } else if (c == "wallrise") {
         // wallrise [N]: the last N (default 12) wall rises put back, newest first.
         SnapWallRise ev[64];
@@ -2680,8 +2731,33 @@ void run(const std::string& line) {
         out("stepup mode %d, %ld frames boosted (last %.3f), %ld windows redone, %ld blocked entries; wall rise cut in "
             "%ld frames", stepup_mode(), stepup_boosted_frames(), stepup_last_boost(), stepup_redone_windows(),
             stepup_blocked_entries(), snap_wall_rise_count());
+    } else if (c == "walkvia" && t.size() > 3) {
+        std::lock_guard<std::mutex> lock(g_pad_lock);
+        const size_t pts = (t.size() - 2) / 2;  // pairs before MS (and MAG when the count is even)
+        const bool has_mag = (t.size() - 1) % 2 == 0;
+        const size_t ms_at = has_mag ? t.size() - 2 : t.size() - 1;
+        g_via_count = 0;
+        for (size_t k = 1; k + 1 < ms_at && g_via_count < 16; k += 2) {
+            g_via[g_via_count][0] = static_cast<float>(std::atof(t[k].c_str()));
+            g_via[g_via_count][1] = static_cast<float>(std::atof(t[k + 1].c_str()));
+            ++g_via_count;
+        }
+        (void)pts;
+        g_via_at = 0;
+        g_via_mag = has_mag ? static_cast<float>(std::atof(t.back().c_str())) : 32000.0f;
+        g_walk_target[0] = g_via[0][0];
+        g_walk_target[1] = g_via[0][1];
+        g_walk_to = g_via_count > 0;
+        g_walk_sign = 1.0f;
+        g_walk[0] = 0.0f;
+        g_walk[1] = 1.0f;
+        for (int k = 0; k < 4; ++k) g_stick[k] = 0;
+        const long ms = std::strtol(t[ms_at].c_str(), nullptr, 10);
+        g_stick_until = GetTickCount64() + static_cast<ULONGLONG>(ms);
+        out("walkvia %d points for up to %ld ms (stick %.0f)", g_via_count, ms, g_via_mag);
     } else if (c == "walkto" && t.size() > 3) {
         std::lock_guard<std::mutex> lock(g_pad_lock);
+        g_via_count = 0;
         g_walk_target[0] = static_cast<float>(std::atof(t[1].c_str()));
         g_walk_target[1] = static_cast<float>(std::atof(t[2].c_str()));
         g_walk_to = true;
@@ -3385,8 +3461,16 @@ void remote_pad(DWORD index, void* state, DWORD* result) {
     if (now < g_stick_until && g_walk_to) {
         float pp[3];
         if (player_position(pp)) {
-            const float dx = g_walk_target[0] - pp[0], dz = g_walk_target[1] - pp[2];
-            const float d = std::sqrt(dx * dx + dz * dz);
+            float dx = g_walk_target[0] - pp[0], dz = g_walk_target[1] - pp[2];
+            float d = std::sqrt(dx * dx + dz * dz);
+            if (g_via_count > 0 && g_via_at + 1 < g_via_count && d < 0.6f) {
+                ++g_via_at;
+                g_walk_target[0] = g_via[g_via_at][0];
+                g_walk_target[1] = g_via[g_via_at][1];
+                dx = g_walk_target[0] - pp[0];
+                dz = g_walk_target[1] - pp[2];
+                d = std::sqrt(dx * dx + dz * dz);
+            }
             if (d < 0.12f) {
                 g_walk_to = false;
                 g_walk[0] = g_walk[1] = 0.0f;
@@ -3395,6 +3479,7 @@ void remote_pad(DWORD index, void* state, DWORD* result) {
                 g_walk[0] = dx / d;
                 g_walk[1] = dz / d;
                 g_walk_mag = d > 0.6f ? 32000.0f : 12000.0f;  // slower near the point (above the dead zone)
+                if (g_via_count > 0) g_walk_mag = g_via_at + 1 < g_via_count || d > 0.6f ? g_via_mag : 12000.0f;
             }
         }
     }
