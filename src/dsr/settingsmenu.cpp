@@ -14,6 +14,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -605,6 +606,11 @@ HWND WINAPI hk_active() {
 
 bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* hook, void** original);
 
+std::string g_shots_name;
+int g_shots_left = 0, g_shots_index = 0, g_shots_ms = 100;
+unsigned g_sfx_group = 0;
+ULONGLONG g_shots_next = 0;
+
 bool harness_command(const std::string& cmd) {
     if (!FPSU_DIAGNOSTICS) return false;
     if (cmd == "fakefocus 1" || cmd == "fakefocus 0") {
@@ -692,6 +698,101 @@ bool harness_command(const std::string& cmd) {
                  "level", mode, counts[0], counts[1], counts[2]);
         return true;
     }
+    if (cmd.rfind("peek ", 0) == 0) {
+        // peek ADDR [N]: N (8) qwords from ADDR (hex; an address below the image's size is taken as an RVA).
+        unsigned long long a = 0;
+        int n = 8;
+        std::sscanf(cmd.c_str(), "peek %llx %d", &a, &n);
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        if (a < 0x4000000ULL) a += image;
+        for (int i = 0; i < n && i < 64; i += 2) {
+            uintptr_t w[2] = {};
+            if (!harness_read(static_cast<uintptr_t>(a) + i * 8, &w[0]) ||
+                !harness_read(static_cast<uintptr_t>(a) + i * 8 + 8, &w[1])) {
+                break;
+            }
+            LOG_INFO("[cmd]   %llX: %016llX %016llX", a + i * 8ULL, static_cast<unsigned long long>(w[0]),
+                     static_cast<unsigned long long>(w[1]));
+        }
+        return true;
+    }
+    if (cmd == "sfxgroups") {
+        // The loaded maps' effect resources (FrpgSfxMan [0x141C7A058] +0x18 -> +0x20: 0x70-byte entries, group at
+        // +0x5C, as 0x1404FB01C reads it).
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        uintptr_t man = 0, holder = 0, table = 0;
+        if (harness_read(image + 0x1C7A058, &man) && man && harness_read(man + 0x18, &holder) && holder &&
+            harness_read(holder + 0x20, &table) && table) {
+            for (int k = 0; k < 16; ++k) {
+                uintptr_t q[14] = {};
+                bool ok = true;
+                for (int j = 0; j < 14 && ok; ++j) ok = harness_read(table + k * 0x70 + j * 8, &q[j]);
+                if (!ok) break;
+                LOG_INFO("[cmd] sfxgroup %d at %llX: %016llX %016llX %016llX %016llX | +0x58 %016llX", k,
+                         static_cast<unsigned long long>(table + k * 0x70), static_cast<unsigned long long>(q[0]),
+                         static_cast<unsigned long long>(q[1]), static_cast<unsigned long long>(q[2]),
+                         static_cast<unsigned long long>(q[3]), static_cast<unsigned long long>(q[11]));
+            }
+        } else {
+            LOG_INFO("[cmd] sfxgroups: no table");
+        }
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "sfxat %d %f %f %f %f", &ms, &v[0], &v[1], &v[2], &v[3]) >= 4 ||
+        std::sscanf(cmd.c_str(), "sfx %d", &ms) == 1) {
+        // sfx ID [AHEAD] [UP] [SIDE] [GROUP]: effect ID once, AHEAD m in front of the player (4), UP m above its feet
+        // (1.5), SIDE m to its right (0), turned as the player faces; GROUP the map's effect resources (hex, from
+        // sfxgroups; default the last one set). sfxat ID X Y Z [YAW]: at a world position. The game's own one-shot
+        // spawn (0x1404FAF90) wants a map object as owner; its inner call is made instead: 0x1404F9DC0(out handle,
+        // group, id, matrix, 0), then the handle released (0x140FDC4E0).
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        const uintptr_t body = harness_body();
+        float p[3] = {}, yaw = 0.0f;
+        const bool at = cmd.rfind("sfxat ", 0) == 0;
+        if (!body || !harness_floats(body + 0x10, p, 3, false) || !harness_floats(body + 4, &yaw, 1, false)) {
+            LOG_INFO("[cmd] sfx: no player");
+            return true;
+        }
+        if (at) {
+            p[0] = v[0];
+            p[1] = v[1];
+            p[2] = v[2];
+            if (std::sscanf(cmd.c_str(), "sfxat %*d %*f %*f %*f %f", &v[3]) == 1) yaw = v[3];
+        } else {
+            float ahead = 4.0f, up = 1.5f, side = 0.0f;
+            unsigned group = 0;
+            if (std::sscanf(cmd.c_str(), "sfx %*d %f %f %f %x", &ahead, &up, &side, &group) == 4) g_sfx_group = group;
+            p[0] += std::sin(yaw) * ahead + std::cos(yaw) * side;
+            p[1] += up;
+            p[2] += std::cos(yaw) * ahead - std::sin(yaw) * side;
+        }
+        alignas(16) float m[16] = {std::cos(yaw), 0.0f, -std::sin(yaw), 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                                   std::sin(yaw), 0.0f, std::cos(yaw),  0.0f, p[0], p[1], p[2], 1.0f};
+        alignas(16) unsigned char handle[0x80] = {};
+        using SpawnFn = void*(__fastcall*)(void* out, unsigned group, int id, const float* matrix, int zero);
+        using ReleaseFn = void(__fastcall*)(void* handle);
+        bool ok = g_sfx_group != 0;
+        if (ok) {
+            __try {
+                reinterpret_cast<SpawnFn>(image + 0x4F9DC0)(handle, g_sfx_group, ms, m, 0);
+                reinterpret_cast<ReleaseFn>(image + 0xFDC4E0)(handle);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                ok = false;
+            }
+        }
+        LOG_INFO("[cmd] sfx %d at %.3f %.3f %.3f yaw %.4f group %08X: %s", ms, p[0], p[1], p[2], yaw, g_sfx_group,
+                 ok ? "spawned" : "failed");
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "shots %63s %d %d", name, &ms, &g_shots_ms) == 3) {
+        // shots NAME N MS: N back-buffer shots NAME_00.bmp.. MS ms apart (the first on the next frame).
+        g_shots_name = name;
+        g_shots_left = ms;
+        g_shots_index = 0;
+        g_shots_next = 0;
+        LOG_INFO("[cmd] shots %s %d every %d ms", name, ms, g_shots_ms);
+        return true;
+    }
     if (cmd.rfind("mark ", 0) == 0) {
         trace_mark(cmd.c_str() + 5);
         LOG_INFO("[cmd] mark %s", cmd.c_str() + 5);
@@ -756,6 +857,14 @@ void poll_commands() {
 // ---------------------------------------------------------------- every frame (the game's render thread)
 void frame(int width, int height) {
     if (FPSU_DIAGNOSTICS) poll_commands();
+    if (FPSU_DIAGNOSTICS && g_shots_left > 0 && GetTickCount64() >= g_shots_next) {
+        char n[16];
+        std::snprintf(n, sizeof(n), "_%02d", g_shots_index++);
+        const std::string name = g_shots_name + n;
+        overlay_request_shot((g_dir + std::wstring(name.begin(), name.end()) + L".bmp").c_str());
+        --g_shots_left;
+        g_shots_next = GetTickCount64() + static_cast<ULONGLONG>(g_shots_ms);
+    }
     const ULONGLONG now = GetTickCount64();
     for (int i = 0; i < kScreenCount && g_screen_counts; ++i) {
         const LONG calls = g_screen_counts[i];

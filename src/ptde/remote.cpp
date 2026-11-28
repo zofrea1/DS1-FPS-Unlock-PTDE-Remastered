@@ -2137,6 +2137,147 @@ uintptr_t player_chr() {
     return chr;
 }
 
+// One effect (an .ffx id) at a world position, once. The game's own one-shot spawn (0xD34860, used by the bonfire's
+// kindling burst at 0xD58BE8) takes a map object as owner, for the map whose effect resources hold the effect and its
+// map coordinates; a character is not one. Here its inner call is made instead: 0xD34590 (ecx = id, eax = matrix;
+// cdecl out handle, resource group), the group the loaded map's (FrpgSfxMan [0x1378520] +8 -> +0x10: 0x3C-byte entries,
+// vtable 0x01191554, map id at +4, group at +0x30) whose id is the player's map (chr +0x444), then the handle released
+// (0x547570, thiscall). The matrix turns the effect by yaw (radians; forward is (sin, 0, cos)). Remastered's harness
+// has the same command.
+uint32_t g_sfx_fault[3];
+uint32_t g_sfx_handle[6];
+int g_sfx_mode = 0;
+int sfx_filter(EXCEPTION_POINTERS* e) {
+    g_sfx_fault[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress));
+    g_sfx_fault[1] = e->ExceptionRecord->NumberParameters > 1
+                         ? static_cast<uint32_t>(e->ExceptionRecord->ExceptionInformation[1])
+                         : 0;
+    g_sfx_fault[2] = e->ExceptionRecord->ExceptionCode;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// Prepare to Co-op's items::give: 0xC0B700 stdcall(PlayerGameData +0x1B8, category, id, n, 1, 0) -> slot (-1: full).
+int item_add(uint32_t category, int32_t id, int32_t n) {
+    uint32_t gdm = 0, pgd = 0;
+    if (!safe_read(0x01378700, &gdm, 4) || !gdm || !safe_read(gdm + 8, &pgd, 4) || !pgd) return -2;
+    using Fn = int(__stdcall*)(uint32_t, uint32_t, int32_t, int32_t, int32_t, int32_t);
+    __try {
+        return reinterpret_cast<Fn>(0x00C0B700)(pgd + 0x1B8, category, id, n, 1, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -3;
+    }
+}
+
+uint32_t sfx_group(uint32_t map) {
+    uint32_t man = 0, holder = 0, table = 0;
+    if (!safe_read(0x01378520, &man, 4) || !man || !safe_read(man + 8, &holder, 4) || !holder ||
+        !safe_read(holder + 0x10, &table, 4) || !table) {
+        return 0;
+    }
+    for (int k = 0; k < 24; ++k) {
+        uint32_t e[13] = {};
+        if (!safe_read(table + k * 0x3C, e, sizeof(e)) || e[0] != 0x01191554) break;
+        if (e[1] == map) return e[12];
+    }
+    return 0;
+}
+
+// A character the map placed (an NPC or enemy: its +8 map reference set, +0xF its map's slot in the table above),
+// for the one-shot spawn's owner. WorldChrMan [0x137D644] +0x240 + block * 4 -> {count, 0x20-byte entries, chr first}.
+uint32_t sfx_owner(int slot) {
+    uint32_t wcm = 0;
+    if (!safe_read(0x0137D644, &wcm, 4) || !wcm) return 0;
+    for (int block = 0; block <= 0x1C; ++block) {
+        uint32_t set = 0, n = 0, entries = 0;
+        if (!safe_read(wcm + 0x240 + block * 4, &set, 4) || !set || !safe_read(set, &n, 4) ||
+            !safe_read(set + 4, &entries, 4) || !entries) {
+            continue;
+        }
+        for (uint32_t i = 0; i < n && i < 512; ++i) {
+            uint32_t chr = 0, ref = 0;
+            uint8_t at = 0;
+            if (!safe_read(entries + i * 0x20, &chr, 4) || !chr || !safe_read(chr + 8, &ref, 4) || !ref ||
+                !safe_read(chr + 0xF, &at, 1)) {
+                continue;
+            }
+            if (slot < 0 || at == slot) return chr;
+        }
+    }
+    return 0;
+}
+
+int sfx_slot(uint32_t map) {
+    uint32_t man = 0, holder = 0, table = 0;
+    if (!safe_read(0x01378520, &man, 4) || !man || !safe_read(man + 8, &holder, 4) || !holder ||
+        !safe_read(holder + 0x10, &table, 4) || !table) {
+        return -1;
+    }
+    for (int k = 0; k < 24; ++k) {
+        uint32_t e[2] = {};
+        if (!safe_read(table + k * 0x3C, e, sizeof(e)) || e[0] != 0x01191554) break;
+        if (e[1] == map) return k;
+    }
+    return -1;
+}
+
+// The game's own one-shot spawn with that owner: 0xD34860 (ecx = id; cdecl out handle, owner, matrix).
+bool spawn_sfx_owned(int id, const float* pos, float yaw, uint32_t owner) {
+    alignas(16) float m[16] = {std::cos(yaw), 0.0f, -std::sin(yaw), 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                               std::sin(yaw), 0.0f, std::cos(yaw),  0.0f, pos[0], pos[1], pos[2], 1.0f};
+    if (g_sfx_mode == 1) {  // translation in the last column instead
+        m[3] = pos[0];
+        m[7] = pos[1];
+        m[11] = pos[2];
+        m[12] = m[13] = m[14] = 0.0f;
+    }
+    alignas(16) uint32_t handle[16] = {};
+    void* h = handle;
+    void* mp = m;
+    const uint32_t fn = 0x00D34860, release = 0x00547570;
+    __try {
+        __asm {
+            push mp
+            push owner
+            push h
+            mov ecx, id
+            call fn
+            add esp, 0xC
+        }
+        std::memcpy(g_sfx_handle, handle, sizeof(g_sfx_handle));
+        __asm {
+            mov ecx, h
+            call release
+        }
+    } __except (sfx_filter(GetExceptionInformation())) {
+        return false;
+    }
+    return true;
+}
+
+bool spawn_sfx(int id, const float* pos, float yaw, uint32_t group) {
+    alignas(16) float m[16] = {std::cos(yaw), 0.0f, -std::sin(yaw), 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                               std::sin(yaw), 0.0f, std::cos(yaw),  0.0f, pos[0], pos[1], pos[2], 1.0f};
+    alignas(16) uint32_t handle[16] = {0x011E69E0};
+    void* h = handle;
+    void* mp = m;
+    const uint32_t fn = 0x00D34590, release = 0x00547570;
+    __try {
+        __asm {
+            push group
+            push h
+            mov eax, mp
+            mov ecx, id
+            call fn
+            add esp, 8
+            mov ecx, h
+            call release
+        }
+    } __except (sfx_filter(GetExceptionInformation())) {
+        return false;
+    }
+    return true;
+}
+
 // ChrIns::ApplySpEffect (0xE7E950, vtable slot 125; thiscall id, source, 0, 1.0, 1.0, 1.0, own), as Prepare to
 // Co-op's world.cpp calls it: the player as the source, the effect this game's own.
 using ApplySpEffectFn = char(__fastcall*)(uintptr_t chr, void*, int id, uintptr_t src, int a, float f1, float f2,
@@ -2710,6 +2851,65 @@ void run(const std::string& line) {
         for (int k = 0; k < 4; ++k) g_stick[k] = static_cast<SHORT>(num(1 + k, 0));
         g_stick_until = GetTickCount64() + static_cast<ULONGLONG>(num(5, 500));
         out("stick %d %d %d %d for %ld ms", g_stick[0], g_stick[1], g_stick[2], g_stick[3], num(5, 500));
+    } else if (c == "face" && t.size() > 1) {
+        // face YAW: the player's facing (radians; forward is (sin, 0, cos)), physics +4 as Remastered's harness.
+        const uintptr_t phys = player_physics();
+        float f = static_cast<float>(std::atof(t[1].c_str()));
+        DWORD old = 0;
+        const bool ok = phys && VirtualProtect(reinterpret_cast<void*>(phys + 4), 4, PAGE_READWRITE, &old);
+        if (ok) std::memcpy(reinterpret_cast<void*>(phys + 4), &f, 4);
+        out("face %.4f: %s", f, ok ? "done" : "no player");
+    } else if (c == "itemadd" && t.size() > 1) {
+        // itemadd ID [COUNT] [CATEGORY]: put COUNT (1) of an item into the player's inventory (goods 0x40000000 by
+        // default), as Prepare to Co-op's items::give: 0xC0B700 stdcall(PlayerGameData +0x1B8, category, id, n, 1, 0).
+        const int slot = item_add(static_cast<uint32_t>(num(3, 0x40000000)), static_cast<int32_t>(num(1, 0)),
+                                  static_cast<int32_t>(num(2, 1)));
+        out("itemadd %ld x%ld: slot %d", num(1, 0), num(2, 1), slot);
+    } else if (c == "sfxmode" && t.size() > 1) {
+        g_sfx_mode = static_cast<int>(num(1, 0));
+        out("sfxmode %d", g_sfx_mode);
+    } else if ((c == "sfx" || c == "sfxat") && t.size() > 1) {
+        // sfx ID [AHEAD] [UP] [SIDE]: effect ID once, AHEAD m in front of the player (4), UP m above its feet (1.5),
+        // SIDE m to its right (0), turned as the player faces. sfxat ID X Y Z [YAW]: at a world position.
+        auto fv = [&](size_t k) { return k < t.size() ? static_cast<float>(std::atof(t[k].c_str())) : 0.0f; };
+        const uintptr_t phys = player_physics();
+        float p[3] = {}, yaw = 0.0f;
+        if (!phys || !safe_read(phys + 0x10, p, 12) || !safe_read(phys + 4, &yaw, 4)) {
+            out("sfx: no player");
+            return;
+        }
+        if (c == "sfxat") {
+            p[0] = fv(2);
+            p[1] = fv(3);
+            p[2] = fv(4);
+            if (t.size() > 5) yaw = fv(5);
+        } else {
+            const float ahead = t.size() > 2 ? fv(2) : 4.0f, up = t.size() > 3 ? fv(3) : 1.5f,
+                        side = t.size() > 4 ? fv(4) : 0.0f;
+            p[0] += std::sin(yaw) * ahead + std::cos(yaw) * side;
+            p[1] += up;
+            p[2] += std::cos(yaw) * ahead - std::sin(yaw) * side;
+        }
+        const int id = static_cast<int>(num(1, 0));
+        int map = -1;
+        safe_read(player_chr() + 0x444, &map, 4);
+        const uint32_t group = sfx_group(static_cast<uint32_t>(map));
+        const int slot = sfx_slot(static_cast<uint32_t>(map));
+        // Owner: the collision part the player last stood on (physics +0x1C8, a map part like an object; its +8 map
+        // reference and +0xF slot), else a placed character.
+        uint32_t owner = 0, ref = 0;
+        if (!safe_read(phys + 0x1C8, &owner, 4) || !owner || !safe_read(owner + 8, &ref, 4) || !ref) owner = sfx_owner(slot);
+        const bool ok = owner ? spawn_sfx_owned(id, p, yaw, owner) : group && spawn_sfx(id, p, yaw, group);
+        out("sfx handle %08X %08X %08X %08X %08X %08X", g_sfx_handle[0], g_sfx_handle[1], g_sfx_handle[2], g_sfx_handle[3],
+            g_sfx_handle[4], g_sfx_handle[5]);
+        out("sfx %d at %.3f %.3f %.3f yaw %.4f (map %08X slot %d owner %08X group %08X): %s", id, p[0], p[1], p[2], yaw,
+            static_cast<unsigned>(map), slot, owner, group, ok ? "spawned" : "failed");
+        {
+            uint32_t w[6] = {};
+            safe_read(player_chr(), w, sizeof(w));
+            out("sfx fault at %08X address %08X code %08X; chr %08X: %08X %08X %08X %08X %08X %08X", g_sfx_fault[0],
+                g_sfx_fault[1], g_sfx_fault[2], static_cast<unsigned>(player_chr()), w[0], w[1], w[2], w[3], w[4], w[5]);
+        }
     } else if (c == "pos") {
         float p[3];
         if (player_position(p)) {
