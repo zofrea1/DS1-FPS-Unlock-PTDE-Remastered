@@ -726,7 +726,12 @@ bool harness_command(const std::string& cmd) {
             for (int k = 0; k < 16; ++k) {
                 uintptr_t q[14] = {};
                 bool ok = true;
-                for (int j = 0; j < 14 && ok; ++j) ok = harness_read(table + k * 0x70 + j * 8, &q[j]);
+                // Raw reads: an entry holds zeros, which harness_read counts as a failure.
+                __try {
+                    for (int j = 0; j < 14; ++j) q[j] = *reinterpret_cast<const uintptr_t*>(table + k * 0x70 + j * 8);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                    ok = false;
+                }
                 if (!ok) break;
                 LOG_INFO("[cmd] sfxgroup %d at %llX: %016llX %016llX %016llX %016llX | +0x58 %016llX", k,
                          static_cast<unsigned long long>(table + k * 0x70), static_cast<unsigned long long>(q[0]),
@@ -782,6 +787,27 @@ bool harness_command(const std::string& cmd) {
         }
         LOG_INFO("[cmd] sfx %d at %.3f %.3f %.3f yaw %.4f group %08X: %s", ms, p[0], p[1], p[2], yaw, g_sfx_group,
                  ok ? "spawned" : "failed");
+        return true;
+    }
+    int area = 0, block = 0, point = -1;
+    if (std::sscanf(cmd.c_str(), "warp %d %d %d", &area, &block, &point) == 3) {
+        // warp AREA BLOCK POINT: what the scripts' WarpNextStage does (0x1404AAED0): the map id (mAA_BB_00_00) to
+        // GameMan +0x1C (0x1402C8A50), the spawn point's entity to +0x20 (0x1402C8A90), then WarpNextStageKick
+        // (0x1404AE9C0). POINT: a player start or bonfire spot of that map (e.g. 1310998, Tomb of the Giants).
+        const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        int map = (area << 24) | (block << 16);
+        using SetMapFn = void(__fastcall*)(const int*);
+        using SetPointFn = void(__fastcall*)(int);
+        using KickFn = char(__fastcall*)(void*);
+        bool ok = true;
+        __try {
+            reinterpret_cast<SetMapFn>(image + 0x2C8A50)(&map);
+            reinterpret_cast<SetPointFn>(image + 0x2C8A90)(point);
+            reinterpret_cast<KickFn>(image + 0x4AE9C0)(nullptr);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ok = false;
+        }
+        LOG_INFO("[cmd] warp m%02d_%02d point %d: %s", area, block, point, ok ? "kicked" : "exception");
         return true;
     }
     if (std::sscanf(cmd.c_str(), "shots %63s %d %d", name, &ms, &g_shots_ms) == 3) {
