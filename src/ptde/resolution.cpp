@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -347,6 +348,7 @@ volatile LONG g_swap_off_mask = 0;            // RemoteControl `swapoff MASK` (d
                                               // bit 8 = the averaging copies in one pass,
                                               // bit 9 = the camera blur drawn as the game does when it is off,
                                               // bit 10 = every resolve made (none left out as made already)
+                                              // bit 17 = the effects' soft edges read with the game's offset
 
 int swap_of(const DWORD* code) {
     for (int i = 0; i < kSwapCount; ++i) {
@@ -907,6 +909,133 @@ void fx_whole_target(IDirect3DDevice9* dev, const D3DVIEWPORT9& game) {
     o_set_scissor(dev, &full);
 }
 
+// The effects' soft edges at the scene's depth. The effects that fade where they meet the scene (FRPG_Sfx_*'s
+// VS_*_ZFeather: mist, fog, smoke) work out in their vertex shader where to read the depth, from the clip position
+// with a half texel for a 1280x720 depth built in: def cN, 0.5, -0.5, 0.5 + 0.5/1280, 0.5 + 0.5/720, then
+// mad oT.xy, r0, cN, cN.zwzw. On the game's 512x360 copy (T63) that lands inside the pixel's own texel (0.2 of one from
+// its left edge). On the scene's depth read in its place (3 above) it is 1.5 texels: every effects pixel read the depth
+// one pixel right of and one below its own, so beside anything nearer than the effect the edge fade took the effect out
+// of the pixels just left of and above it (2026-11-29, grass in front of Firelink's mist: a dark line along the upper
+// left side of each blade, about 4 pixels wide at 4K after the half-size effects' upsample). While the scene's depth
+// stands in, those shaders draw with a copy whose offset is c244 (no shader of the game's uses c242-c245), set to the
+// half texel of the depth's own size, so each pixel reads its own. The game's 512x360 effects draw as before.
+// RemoteControl `swapoff 0x20000` draws them with the game's offset (comparisons).
+using CreateVSFn = HRESULT(WINAPI*)(IDirect3DDevice9*, const DWORD*, IDirect3DVertexShader9**);
+using SetVSFn = HRESULT(WINAPI*)(IDirect3DDevice9*, IDirect3DVertexShader9*);
+CreateVSFn o_create_vs = nullptr;
+SetVSFn o_set_vs = nullptr;
+constexpr UINT kFeatherConst = 244;
+constexpr DWORD kFeatherOff = 0x20000;  // g_swap_off_mask: the game's offset
+struct Feather {
+    IDirect3DDevice9* dev = nullptr;
+    std::unordered_map<IDirect3DVertexShader9*, IDirect3DVertexShader9*> copies;  // the game's -> ours (held)
+    IDirect3DVertexShader9* game_vs = nullptr;  // the vertex shader the game bound last
+    bool bound = false;                         // ours stands in for it
+    bool logged = false;
+};
+Feather g_feather;
+
+// The copy's code: the same with the mad's offset read from c244, or false when the shader is not one of these (or
+// already reads c244).
+bool feather_code(const DWORD* code, std::vector<DWORD>& out) {
+    if (!code || (code[0] & 0xFFFF0000) != 0xFFFE0000) return false;  // a vertex shader
+    constexpr DWORD kDef = 0x51, kMad = 0x04, kComment = 0xFFFE, kEnd = 0x0000FFFF;
+    constexpr DWORD kHalf = 0x3F000000, kMinusHalf = 0xBF000000;
+    constexpr DWORD kTexel1280 = 0x3F00199A, kTexel720 = 0x3F002D83;  // 0.5 + 0.5/1280, 0.5 + 0.5/720
+    size_t n = 1;
+    while (code[n] != kEnd && n < 65536) {
+        const DWORD op = code[n] & 0xFFFF;
+        n += op == kComment ? 1 + ((code[n] >> 16) & 0x7FFF) : 1 + ((code[n] >> 24) & 0xF);
+    }
+    if (code[n] != kEnd) return false;
+    int reg = -1;
+    size_t mad_src = 0;
+    for (size_t i = 1; i < n;) {
+        const DWORD op = code[i] & 0xFFFF;
+        const size_t len = op == kComment ? 1 + ((code[i] >> 16) & 0x7FFF) : 1 + ((code[i] >> 24) & 0xF);
+        if (op == kDef && len == 6 && (code[i + 1] & 0xFFFFF800) == 0xA00F0000 && code[i + 2] == kHalf &&
+            code[i + 3] == kMinusHalf && code[i + 4] == kTexel1280 && code[i + 5] == kTexel720) {
+            reg = static_cast<int>(code[i + 1] & 0x7FF);
+        } else if (op != kComment) {
+            for (size_t k = 1; k < len; ++k) {  // any register c244 (type 2: bits 28-30 = 2, bits 11-12 = 0)
+                if ((code[i + k] & 0x70001800) == 0x20000000 && (code[i + k] & 0x7FF) == kFeatherConst) return false;
+            }
+            if (op == kMad && len == 5 && reg >= 0 && code[i + 4] == (0xA0EE0000u | static_cast<DWORD>(reg))) {
+                if (mad_src) return false;  // more than one: not the shape these have
+                mad_src = i + 4;
+            }
+        }
+        i += len;
+    }
+    if (reg < 0 || !mad_src) return false;
+    out.assign(code, code + n + 1);
+    out[mad_src] = 0xA0EE0000u | kFeatherConst;
+    return true;
+}
+
+void feather_clear() {
+    for (auto& kv : g_feather.copies) kv.second->Release();
+    g_feather.copies.clear();
+}
+
+HRESULT WINAPI hk_create_vs(IDirect3DDevice9* dev, const DWORD* code, IDirect3DVertexShader9** out) {
+    const HRESULT hr = o_create_vs(dev, code, out);
+    if (FAILED(hr) || !out || !*out) return hr;
+    std::vector<DWORD> copy;
+    IDirect3DVertexShader9* ours = nullptr;
+    if (feather_code(code, copy) && FAILED(o_create_vs(dev, copy.data(), &ours))) ours = nullptr;
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (g_feather.dev != dev) {
+        feather_clear();
+        g_feather.dev = dev;
+    }
+    auto it = g_feather.copies.find(*out);  // a released shader's address used again
+    if (it != g_feather.copies.end()) {
+        it->second->Release();
+        g_feather.copies.erase(it);
+    }
+    if (ours) g_feather.copies[*out] = ours;
+    return hr;
+}
+
+// Ours for the game's shader while the scene's depth stands in for the effects' copy, else nullptr.
+IDirect3DVertexShader9* feather_of(IDirect3DVertexShader9* vs) {
+    if (!vs || !g_fx.phase || (g_swap_off_mask & kFeatherOff)) return nullptr;
+    std::lock_guard<std::mutex> lock(g_lock);
+    const auto it = g_feather.copies.find(vs);
+    return it == g_feather.copies.end() ? nullptr : it->second;
+}
+
+HRESULT WINAPI hk_set_vs(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs) {
+    g_feather.game_vs = vs;
+    IDirect3DVertexShader9* ours = feather_of(vs);
+    g_feather.bound = ours != nullptr;
+    if (ours && !g_feather.logged) {
+        g_feather.logged = true;
+        LOG_INFO("Resolution: the effects' soft edges read the scene's %dx%d depth at their own pixel (%zu shaders so "
+                 "far; the game's offset is for a 1280x720 depth)", g_render_w, g_render_h, g_feather.copies.size());
+    }
+    return o_set_vs(dev, ours ? ours : vs);
+}
+
+// 3 and the game's next target: the copies' offset set, and the bound shader swapped to match.
+void feather_begin(IDirect3DDevice9* dev) {
+    if (!o_set_vs || g_render_w <= 0 || g_render_h <= 0) return;
+    const float c[4] = {0.0f, 0.0f, 0.5f + 0.5f / static_cast<float>(g_render_w),
+                        0.5f + 0.5f / static_cast<float>(g_render_h)};
+    dev->SetVertexShaderConstantF(kFeatherConst, c, 1);
+    IDirect3DVertexShader9* ours = feather_of(g_feather.game_vs);
+    if (ours) {
+        o_set_vs(dev, ours);
+        g_feather.bound = true;
+    }
+}
+
+void feather_end(IDirect3DDevice9* dev) {
+    if (g_feather.bound && o_set_vs) o_set_vs(dev, g_feather.game_vs);
+    g_feather.bound = false;
+}
+
 // 3: the game cleared its 512x360 effects target; its effects go into ours from here.
 void fx_begin(IDirect3DDevice9* dev) {
     IDirect3DBaseTexture9* low = container_of(g_fx.rt0);
@@ -931,6 +1060,7 @@ void fx_begin(IDirect3DDevice9* dev) {
             t->Release();
         }
     }
+    feather_begin(dev);
 }
 
 // The pass ends with our target, a depth of its size and the whole-target viewport in place, unless some of the
@@ -978,6 +1108,7 @@ void fx_end(IDirect3DDevice9* dev) {
     }
     g_fx.swapped = 0;
     g_fx.phase = false;
+    feather_end(dev);
     g_fx.pending = held;
     if (!held) {
         g_fx.hdepth_filled = false;
@@ -3077,6 +3208,11 @@ void resolution_hook_device(IDirect3DDevice9* dev) {
     if (p && !o_clear) o_clear = reinterpret_cast<ClearFn>(p);
     p = patch_slot(dev, 47, reinterpret_cast<void*>(&hk_set_viewport));
     if (p && !o_set_viewport) o_set_viewport = reinterpret_cast<SetViewportFn>(p);
+    // The effects' soft edges at the scene's depth (feather_code).
+    p = patch_slot(dev, 91, reinterpret_cast<void*>(&hk_create_vs));
+    if (p && !o_create_vs) o_create_vs = reinterpret_cast<CreateVSFn>(p);
+    p = patch_slot(dev, 92, reinterpret_cast<void*>(&hk_set_vs));
+    if (p && !o_set_vs) o_set_vs = reinterpret_cast<SetVSFn>(p);
     // The water's ripples: c164 follows our target while it is bound.
     if (g_water.mode) {
         p = patch_slot(dev, 109, reinterpret_cast<void*>(&hk_set_ps_const_water));
