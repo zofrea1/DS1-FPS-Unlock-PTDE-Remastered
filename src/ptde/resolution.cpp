@@ -349,6 +349,7 @@ volatile LONG g_swap_off_mask = 0;            // RemoteControl `swapoff MASK` (d
                                               // bit 9 = the camera blur drawn as the game does when it is off,
                                               // bit 10 = every resolve made (none left out as made already)
                                               // bit 17 = the effects' soft edges read with the game's offset
+                                              // bit 18 = the half-size depth copy drawn with the game's quad
 
 int swap_of(const DWORD* code) {
     for (int i = 0; i < kSwapCount; ++i) {
@@ -521,6 +522,7 @@ struct Fx {
     IDirect3DTexture9* hdepth = nullptr;  // mode 3: our half-size depth (D24S8 texture, as the game's 512x360 one)
     IDirect3DSurface9* hdepth_surf = nullptr;
     bool hdepth_filled = false;           // the depth copy was made into it this frame
+    bool hdepth_quad_logged = false;
     UINT w = 0, h = 0;
     D3DFORMAT format = D3DFMT_UNKNOWN;
     int float_ok = -1;  // a 16-bit float target can be blended into (-1 not asked yet)
@@ -2566,7 +2568,30 @@ HRESULT WINAPI hk_draw_up(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT cou
                 o_set_ds(dev, g_fx.hdepth_surf);
                 fx_whole_target(dev, vp);
                 if (!(g_swap_off_mask & 0x4000)) dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+                // The quad where our target's pixels read their own texels. The game's corners are in 512x360 pixels
+                // with Direct3D 9's half-pixel shift (-0.5, so pixel i of its target reads texel i's centre; c0 =
+                // 2/512 x - 1, c1 = 1 - 2/360 y). Drawn as they are into ours that shift grows with the size: -1.875
+                // and -1.5 of our pixels, so the half-size depth held the scene's depth from about 2.75 pixels to the
+                // right and 2 below (at 4K): the effects were hidden just left of and above anything nearer than them
+                // and drawn over its right side (2026-11-29, a dark line along the upper left of the grass in front of
+                // Firelink's mist). Here the shift is our own half pixel. RemoteControl `swapoff 0x40000`: the game's.
+                float quad[8] = {};
+                const bool shift = !(g_swap_off_mask & 0x40000) && SUCCEEDED(dev->GetVertexShaderConstantF(0, quad, 2)) &&
+                                   std::fabs(quad[0] - 2.0f / kSmallW) < 1e-7f &&
+                                   std::fabs(quad[5] + 2.0f / kSmallH) < 1e-7f;
+                if (shift) {
+                    float ours[8];
+                    std::memcpy(ours, quad, sizeof(ours));
+                    ours[3] += quad[0] * 0.5f - 1.0f / static_cast<float>(g_fx.w);
+                    ours[7] += quad[5] * 0.5f + 1.0f / static_cast<float>(g_fx.h);
+                    dev->SetVertexShaderConstantF(0, ours, 2);
+                } else if (!g_fx.hdepth_quad_logged && !(g_swap_off_mask & 0x40000)) {
+                    g_fx.hdepth_quad_logged = true;
+                    LOG_INFO("Resolution: the depth copy's quad is not the game's 512x360 one (c0.x %g, c1.y %g); the "
+                             "half-size copy is drawn with it as it is", quad[0], quad[5]);
+                }
                 g_fx.hdepth_filled = SUCCEEDED(o_draw_up(dev, type, count, data, stride));
+                if (shift) dev->SetVertexShaderConstantF(0, quad, 2);
                 dev->SetRenderState(D3DRS_COLORWRITEENABLE, mask);
                 o_set_rt(dev, 0, rt);
                 o_set_ds(dev, ds);
