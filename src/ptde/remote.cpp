@@ -9,6 +9,7 @@
 #include "settingsmenu.h"
 #include "stepup.h"
 #include "snap.h"
+#include "bullettrace.h"
 #include "trace.h"
 #include "frame.h"
 #include "drawdist.h"
@@ -2695,6 +2696,15 @@ bool run_more(const std::vector<std::string>& t) {
         if (t.size() > 1) snap_set_cap_found(num(1, 0) != 0);
         out("snapcap %d (%s)", snap_cap_found() ? 1 : 0,
             snap_cap_found() ? "unlifted frames on the ground capped too, as up to 3.2.0" : "only put-backs capped");
+        return true;
+    }
+    if (c == "bulletwatch") {
+        // bulletwatch ID ..: BulletTrace (INI) logs these bullet ids too, each one's birth with a dump of it.
+        int32_t ids[16] = {};
+        int n = 0;
+        for (size_t k = 1; k < t.size() && n < 16; ++k) ids[n++] = static_cast<int32_t>(num(k, 0));
+        bullettrace_watch(ids, n);
+        out("bulletwatch: %d id(s)", n);
         return true;
     }
     if (c == "npcvel") {

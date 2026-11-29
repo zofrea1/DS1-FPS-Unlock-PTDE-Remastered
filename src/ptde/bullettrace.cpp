@@ -148,9 +148,24 @@ uint32_t readable_span(uint32_t p, uint32_t want) {
     return (end - p) < want ? end - p : want;
 }
 
+// More ids to watch (RemoteControl `bulletwatch ID ..`), and how many of their births were dumped.
+int32_t g_extra_ids[16] = {};
+volatile long g_extra_n = 0;
+int g_dumps = 0;
+
 bool watched(int32_t id) {
     for (int32_t w : kWatched) {
         if (w == id) return true;
+    }
+    for (long i = 0; i < g_extra_n && i < 16; ++i) {
+        if (g_extra_ids[i] == id) return true;
+    }
+    return false;
+}
+
+bool extra_watched(int32_t id) {
+    for (long i = 0; i < g_extra_n && i < 16; ++i) {
+        if (g_extra_ids[i] == id) return true;
     }
     return false;
 }
@@ -455,6 +470,16 @@ void __stdcall on_update(const uint8_t* b, float dt) {
         ++g_lines;
         LOG_INFO("[bullet] %p new: bullet %d, burst %d, state %d; player at (%.2f, %.2f, %.2f)%s; frame %.4f s", b, id,
                  g_burst, state, me[0], me[1], me[2], have_me ? "" : " (unknown)", fixes_last_dt());
+        if (extra_watched(id) && g_dumps < 24) {
+            // The whole bullet at its birth, for its fields (owner +0x8C, the target a homing one turns to).
+            ++g_dumps;
+            for (uint32_t o = 0; o < 0x300; o += 0x20) {
+                uint32_t w[8] = {};
+                read(b + o, w, sizeof(w));
+                LOG_INFO("[bullet] %p +%03X: %08X %08X %08X %08X %08X %08X %08X %08X", b, o, w[0], w[1], w[2], w[3],
+                         w[4], w[5], w[6], w[7]);
+            }
+        }
     }
     if (!s->fx_searched && s->fx_tries++ < 4) fx_search(*s, b, pos);
     if (!s->fx_inst) s->fx_inst = rd<uint32_t>(b, 0x60);
@@ -1743,6 +1768,12 @@ bool hook(uint32_t site, const uint8_t* expect, const void* stub) {
 
 }  // namespace
 
+void bullettrace_watch(const int32_t* ids, int n) {
+    for (int i = 0; i < n && i < 16; ++i) g_extra_ids[i] = ids[i];
+    InterlockedExchange(&g_extra_n, n < 16 ? n : 16);
+    g_dumps = 0;
+}
+
 bool bullettrace_install() {
     int ok = 0;
     ok += hook(kBulletUpdate, kPrologue, &update_stub);
@@ -1784,5 +1815,6 @@ bool bullettrace_install() {
 #else  // A release build leaves this diagnostic out (see fpsu_buildcfg.h).
 
 bool bullettrace_install() { return false; }
+void bullettrace_watch(const int32_t*, int) {}
 
 #endif  // FPSU_DIAGNOSTICS

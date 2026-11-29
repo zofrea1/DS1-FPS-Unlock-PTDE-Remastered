@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 // Diagnostic (BulletTrace): logs the dragons' acid. The globs do land at 120 FPS (the ground factor holds); what is
 // left is the drawn particle, and a hit that still lands at 30 and 60 but not at 120 (user, 2026-11-07).
 // [bullet] step is one particle cluster after the integrator 0xA4D420 returns (the same arrays read on entry never
@@ -20,3 +22,5 @@
 // a bullet's first line, every contact the sweep finds for them, every map contact 0x1025950 sees and every one
 // 0xDAC120 takes, and every hit bullet made.
 bool bullettrace_install();
+// RemoteControl `bulletwatch ID ..`: these bullet ids are logged too, each birth with a dump of the bullet.
+void bullettrace_watch(const int32_t* ids, int n);
