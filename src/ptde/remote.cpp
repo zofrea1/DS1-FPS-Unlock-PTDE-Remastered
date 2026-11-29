@@ -1497,8 +1497,10 @@ void scan_value(const float* src) {
     out("scanval: %d places", hits);
 }
 
-// pscwatch NAME REG FRAMES: the first value the game gives pixel shader constant REG in each of FRAMES frames, with the
-// time, written to NAME.psc ("ms frame x y z w") once done. For values computed on the CPU each frame (exposure).
+// pscwatch NAME REG FRAMES [SPAN WMIN WMAX]: the first value the game gives pixel shader constant REG in each of FRAMES
+// frames, with the time, written to NAME.psc ("ms frame x y z w") once done. For values computed on the CPU each frame
+// (exposure). With SPAN WMIN WMAX: the first of REG..REG+SPAN-1 whose w is within WMIN..WMAX (one point light among
+// several: c116-c118 hold each light's colour and radius).
 struct PscRow {
     double ms;
     int frame;
@@ -1508,6 +1510,8 @@ std::vector<PscRow> g_psc_rows;
 std::string g_psc_name;
 volatile LONG g_psc_reg = -1;
 volatile LONG g_psc_left = 0;
+LONG g_psc_span = 1;
+float g_psc_wmin = -3.4e38f, g_psc_wmax = 3.4e38f;
 int g_psc_last_frame = -1;
 
 void psc_note(const float* v) {
@@ -1538,8 +1542,13 @@ void psc_note(const float* v) {
 HRESULT WINAPI hk_set_ps_const(IDirect3DDevice9* dev, UINT start, const float* v, UINT count) {
     if (g_psc_left > 0 && v) {
         const LONG reg = g_psc_reg;
-        if (reg >= 0 && static_cast<UINT>(reg) >= start && static_cast<UINT>(reg) < start + count) {
-            psc_note(v + (reg - start) * 4);
+        for (LONG r = reg; reg >= 0 && r < reg + g_psc_span; ++r) {
+            if (static_cast<UINT>(r) < start || static_cast<UINT>(r) >= start + count) continue;
+            const float* p = v + (r - start) * 4;
+            if (p[3] >= g_psc_wmin && p[3] <= g_psc_wmax) {
+                psc_note(p);
+                break;
+            }
         }
     }
     if (g_scan_reg >= 0 && v && !g_vb_ps.empty() && g_cur_ps == g_vb_ps &&
@@ -3489,6 +3498,9 @@ void run(const std::string& line) {
             g_psc_name = t[1];
             g_psc_rows.clear();
             g_psc_last_frame = -1;
+            g_psc_span = t.size() > 6 && num(4, 1) > 1 ? num(4, 1) : 1;
+            g_psc_wmin = t.size() > 6 ? static_cast<float>(std::atof(t[5].c_str())) : -3.4e38f;
+            g_psc_wmax = t.size() > 6 ? static_cast<float>(std::atof(t[6].c_str())) : 3.4e38f;
             g_psc_reg = static_cast<LONG>(num(2, 0));
             InterlockedExchange(&g_psc_left, num(3, 300));
             out("pscwatch %s: c%ld for %ld frames", t[1].c_str(), num(2, 0), num(3, 300));
