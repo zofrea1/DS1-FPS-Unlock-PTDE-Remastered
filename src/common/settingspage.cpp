@@ -33,8 +33,9 @@ namespace {
 struct Row {
     SettingsMenuRow def{};
     std::vector<SettingsMenuChoice> choices;
-    std::string custom;          // an INI value not among the choices (kept as the first entry)
+    std::string custom;          // an INI value not among the choices (custom_place: where it is kept)
     std::wstring custom_label;
+    int custom_at = 0;
     int current = 0;
     bool restart = false;        // changed, applies after a restart
     std::string text;            // text rows
@@ -223,6 +224,44 @@ bool same_value(const std::string& a, const std::string& b) {
     return ea != x.c_str() && eb != y.c_str() && *ea == 0 && *eb == 0 && da == db;
 }
 
+bool number(const std::string& s, double* out) {
+    const std::string t = trim(s);
+    char* end = nullptr;
+    const double v = std::strtod(t.c_str(), &end);
+    if (end == t.c_str() || *end != 0) return false;
+    *out = v;
+    return true;
+}
+
+// Where an INI value that is none of the row's choices is kept: a number among choices that are numbers in order (up
+// or down) goes in its place, so left and right step down and up from it (FoliageSwayStrength = 115 between 100% and
+// 125%), with the "%" those choices show when each of their labels starts with its value and "%". Anything else
+// comes first.
+int custom_place(const Row& row, const std::string& value, bool* percent) {
+    *percent = false;
+    double v = 0;
+    if (!number(value, &v) || row.choices.size() < 2) return 0;
+    std::vector<double> n;
+    bool all_percent = true;
+    for (const auto& c : row.choices) {
+        double x = 0;
+        if (!number(c.ini, &x)) return 0;
+        n.push_back(x);
+        const std::wstring head = widen(c.ini) + L"%";
+        all_percent = all_percent && std::wcsncmp(c.label, head.c_str(), head.size()) == 0;
+    }
+    bool up = true, down = true;
+    for (size_t i = 1; i < n.size(); ++i) {
+        up = up && n[i] > n[i - 1];
+        down = down && n[i] < n[i - 1];
+    }
+    if (!up && !down) return 0;
+    size_t i = 0;
+    while (i < n.size() && (up ? n[i] < v : n[i] > v)) ++i;
+    *percent = all_percent;
+    return static_cast<int>(i);
+}
+
 void load_row(Row& row, const std::string& text) {
     std::string value;
     const bool found = ini_value(text, row.def.key, &value);
@@ -231,17 +270,25 @@ void load_row(Row& row, const std::string& text) {
         return;
     }
     row.current = 0;
-    if (!found) return;  // the first choice is the default
+    if (!found) {  // the default: the first choice, or the row's own
+        for (size_t i = 0; row.def.default_value && i < row.choices.size(); ++i) {
+            if (same_value(row.choices[i].ini, row.def.default_value)) row.current = static_cast<int>(i);
+        }
+        return;
+    }
     for (size_t i = 0; i < row.choices.size(); ++i) {
         if (same_value(row.choices[i].ini, value)) {
             row.current = static_cast<int>(i);
             return;
         }
     }
-    row.custom = value;
-    row.custom_label = widen(value);
-    row.choices.insert(row.choices.begin(), SettingsMenuChoice{row.custom.c_str(), row.custom_label.c_str()});
-    row.current = 0;
+    bool percent = false;
+    row.custom_at = custom_place(row, value, &percent);
+    row.custom = trim(value);
+    row.custom_label = widen(row.custom) + (percent ? L"%" : L"");
+    row.choices.insert(row.choices.begin() + row.custom_at,
+                       SettingsMenuChoice{row.custom.c_str(), row.custom_label.c_str()});
+    row.current = row.custom_at;
 }
 
 void add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
@@ -262,8 +309,8 @@ void add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
         load_row(row, text);
         // custom points into the row's own string: fix up after the row has its final place
         if (!row.custom.empty()) {
-            row.choices[0].ini = row.custom.c_str();
-            row.choices[0].label = row.custom_label.c_str();
+            row.choices[row.custom_at].ini = row.custom.c_str();
+            row.choices[row.custom_at].label = row.custom_label.c_str();
         }
     }
     InterlockedExchange(&g_dirty, 1);

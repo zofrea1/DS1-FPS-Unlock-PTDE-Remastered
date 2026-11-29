@@ -187,7 +187,7 @@ const SettingsMenuRow kPicture[] = {
     {"FoliageSway", L"Swaying foliage", L"Grass, bushes and leaves move in the wind, as in Remastered.", kOnOff,
      _countof(kOnOff), nullptr, false},
     {"FoliageSwayStrength", L"Sway strength", L"With swaying foliage on: how far grass, bushes and leaves move, in "
-     L"percent of Remastered's.", kSway, _countof(kSway), apply_sway_strength, false},
+     L"percent of Remastered's.", kSway, _countof(kSway), apply_sway_strength, false, nullptr, "100"},
     {"FoliageTreeSway", L"Swaying trees", L"With swaying foliage on: the leaves of the trees around Firelink Shrine, in "
      L"the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.", kOnOff,
      _countof(kOnOff), apply_tree_sway, false},

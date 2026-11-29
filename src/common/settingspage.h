@@ -22,6 +22,7 @@ struct SettingsMenuRow {
     void (*apply)(const char* ini_value);
     bool text;  // free text typed on the keyboard (choices unused), e.g. a password
     const wchar_t* when;  // when it applies, if not the usual ("Applies at once" / "after a restart")
+    const char* default_value;  // the choice shown when the INI does not list the key (nullptr: the first choice)
 };
 
 // A picture of the page: 32-bit pixels (B, G, R, A in memory, alpha set), top row first. version changes whenever the
