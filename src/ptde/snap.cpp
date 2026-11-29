@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
@@ -1003,6 +1004,24 @@ void snap_carry_counts(long* landings, long* frames, long* jumps, long* ended, l
 
 bool snap_enabled() {
     return g_enabled != 0;
+}
+
+int snap_debug_state(const void* body, char* out, size_t size) {
+    const size_t start = ((reinterpret_cast<uintptr_t>(body) >> 4) * 2654435761u) & (kGroundSlots - 1);
+    for (size_t n = 0; n < 32; ++n) {
+        const GroundState& s = g_ground[(start + n) & (kGroundSlots - 1)];
+        if (s.body != body) continue;
+        return std::snprintf(out, size,
+                             "clock %.4f tick %d opened %d clocked %d doomed %d carry %d (%.2f %.2f) air %d held %d "
+                             "vel_seen %d vel_carried %d frame_open %d ends %u air_open %d found %d base %.3f written "
+                             "%.3f since %.3f frame_v %.2f %.2f %.2f end_v0 %.2f %.2f %.2f end_v1 %.2f %.2f %.2f age %llu ms",
+                             s.clock, s.tick, s.opened, s.clocked, s.doomed, s.carry, s.carry_v[0], s.carry_v[1], s.air,
+                             s.held, s.vel_seen, s.vel_carried, s.frame_open, s.ends, s.air_open, s.found, s.base,
+                             s.written, s.since_tick, s.frame_v[0], s.frame_v[1], s.frame_v[2], s.end_v[0][0],
+                             s.end_v[0][1], s.end_v[0][2], s.end_v[1][0], s.end_v[1][1], s.end_v[1][2],
+                             static_cast<unsigned long long>(GetTickCount64() - s.last_ms));
+    }
+    return std::snprintf(out, size, "no retail clock record");
 }
 
 bool snap_debug(const void* body, float* dy, float* factor, int* lifted, unsigned* calls) {

@@ -37,3 +37,5 @@ int snap_mode();
 // Last snap call for a body (for the trace): proxy height minus frame-start height, the factor
 // applied, whether the lift ran, and a running call count.
 bool snap_debug(const void* body, float* dy, float* factor, int* lifted, unsigned* calls);
+// The retail clock's record for a body, as text (RemoteControl `gstate`).
+int snap_debug_state(const void* body, char* out, size_t size);

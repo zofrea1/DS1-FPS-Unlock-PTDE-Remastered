@@ -2697,6 +2697,39 @@ bool run_more(const std::vector<std::string>& t) {
             snap_cap_found() ? "unlifted frames on the ground capped too, as up to 3.2.0" : "only put-backs capped");
         return true;
     }
+    if (c == "gstate" && t.size() > 1) {
+        // gstate ENTITY: a character's physics body flags, velocities and FixStepDown's retail clock record.
+        const int id = static_cast<int>(num(1, 0));
+        const uintptr_t chr = entity_lookup(0x00D6C360, id);
+        uint32_t ctrl = 0, body = 0, proxy = 0;
+        if (chr) safe_read(chr + 0x28, &ctrl, 4);
+        if (ctrl) safe_read(ctrl + 0x1C, &body, 4);
+        if (body) safe_read(body + 0x38, &proxy, 4);
+        uint8_t b[0x260] = {};
+        float pv[4] = {}, pp[4] = {};
+        if (!body || !safe_read(body, b, sizeof(b))) {
+            out("gstate %d: character %08X, no body", id, static_cast<unsigned>(chr));
+            return true;
+        }
+        if (proxy) {
+            safe_read(proxy + 0x40, pv, sizeof(pv));
+            safe_read(proxy + 0x20, pp, sizeof(pp));
+        }
+        auto f = [&](unsigned off) {
+            float v = 0.0f;
+            std::memcpy(&v, b + off, 4);
+            return static_cast<double>(v);
+        };
+        out("gstate %d: chr %08X body %08X proxy %08X pos %.3f %.3f %.3f | 32 %u 33 %u 54 %u 55 %u 1CC %u 1CD %u 1CE %u "
+            "1CF %u 1D0 %u 1D4 %u | C0 %.3f %.3f %.3f | proxy v %.3f %.3f %.3f | B4 %.3f D4 %.3f 208 %.3f | 1C4 %.3f",
+            id, static_cast<unsigned>(chr), body, proxy, f(0x10), f(0x14), f(0x18), b[0x32], b[0x33], b[0x54], b[0x55],
+            b[0x1CC], b[0x1CD], b[0x1CE], b[0x1CF], b[0x1D0], b[0x1D4], f(0xC0), f(0xC4), f(0xC8), pv[0], pv[1], pv[2],
+            f(0xB4), f(0xD4), f(0x208), f(0x1C4));
+        char st[700];
+        snap_debug_state(reinterpret_cast<const void*>(body), st, sizeof(st));
+        out("gstate %d: %s", id, st);
+        return true;
+    }
     if (c == "walkvia" && t.size() > 3) {
         std::lock_guard<std::mutex> lock(g_pad_lock);
         const size_t pts = (t.size() - 2) / 2;  // pairs before MS (and MAG when the count is even)
