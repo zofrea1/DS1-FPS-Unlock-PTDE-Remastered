@@ -4,9 +4,14 @@
 param([string]$OutDir = "build\ptde")
 $ErrorActionPreference = 'Stop'
 
-$Version = '3.2'
-$ArchiveSha256 = '17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692'
-$DllSha256 = '6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb'
+# DXVK 3.2 (2026-11-26) was tried for 3.2.0 and left out: on this mod's DXGI presenting it rendered about 7% slower
+# than 3.1.1 (RTX 3090, fixed views in Quelaag's Domain: 287 against 309 FPS at native 4K, 155 against 165.5 with
+# Supersampling 1.5) with the same frame pacing; its present timing needs Gamescope or Wayland. 3.2's SHA-256s:
+# archive 17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692, x32/d3d9.dll
+# 6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb.
+$Version = '3.1.1'
+$ArchiveSha256 = '40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608'
+$DllSha256 = '265888c31ca78dffa290c39cb7e50bfb02762590e41927906e46fb32f01497fa'
 $Url = "https://github.com/doitsujin/dxvk/releases/download/v$Version/dxvk-$Version.tar.gz"
 
 # Not Get-FileHash: it can fail to load when Windows PowerShell is started from PowerShell 7.
