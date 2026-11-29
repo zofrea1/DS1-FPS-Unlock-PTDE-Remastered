@@ -14,8 +14,8 @@
 //    Ctrl+Shift+H turns the scRGB swap chain on and off. dxgipresent.cpp shows the mode in the top right corner for
 //    a few seconds after each change.
 void scanwatch_start(bool monitor);
-// A flip (or a Present on the system Direct3D 9) was asked for at `qpc`.
-void scanwatch_note_flip(long long qpc);
+// A flip (or a Present on the system Direct3D 9) was asked for at `qpc`, for the picture of frame boundary `boundary`.
+void scanwatch_note_flip(long long qpc, long long boundary);
 // The game presents a picture at `qpc` that belongs to the frame boundary `boundary` (any renderer).
 void scanwatch_note_present(long long qpc, long long boundary);
 // Development (RemoteControl `pacetrace S`): every present (with its frame boundary), flip and vertical blank for S

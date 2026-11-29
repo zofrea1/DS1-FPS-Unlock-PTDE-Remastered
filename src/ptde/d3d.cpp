@@ -77,10 +77,11 @@ HRESULT WINAPI hook_present(IDirect3DDevice9* device, const RECT* src, const REC
     settingsmenu_present(device);
     if (g_present_dxgi) dxgipresent_frame_presented(frame_boundary_qpc());
 #if FPSU_DIAGNOSTICS
+    const long long boundary = frame_boundary_qpc();
     {
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
-        scanwatch_note_present(t.QuadPart, frame_boundary_qpc());
+        scanwatch_note_present(t.QuadPart, boundary);
     }
 #endif
     const HRESULT hr = g_present(device, src, dst, window, dirty);
@@ -88,7 +89,7 @@ HRESULT WINAPI hook_present(IDirect3DDevice9* device, const RECT* src, const REC
     if (g_present_watch) {
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
-        scanwatch_note_flip(t.QuadPart);
+        scanwatch_note_flip(t.QuadPart, boundary);
     }
     if (g_present_log_until) {
         LARGE_INTEGER t;

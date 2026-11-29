@@ -206,9 +206,9 @@ void scanwatch_start(bool monitor) {
              "Ctrl+Shift+H scRGB swap chain");
 }
 
-void scanwatch_note_flip(long long qpc) {
+void scanwatch_note_flip(long long qpc, long long boundary) {
     g_last_flip = qpc;
-    trace('F', qpc, 0);
+    trace('F', qpc, boundary);
 }
 
 void scanwatch_note_present(long long qpc, long long boundary) { trace('P', qpc, boundary); }

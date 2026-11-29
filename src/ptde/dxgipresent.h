@@ -61,7 +61,7 @@ int dxgipresent_hdr_chain();
 // Development (RemoteControl dxgiprecopy): timed presenting puts each frame into the back buffer as soon as the flip
 // before it is done and flips it when that copy is finished (1, the default), or copies it just before its flip (0).
 void dxgipresent_set_precopy(int on);
-void dxgipresent_set_flip_observer(void (*observer)(long long qpc));
+void dxgipresent_set_flip_observer(void (*observer)(long long qpc, long long boundary));
 void dxgipresent_show_mark(double seconds);
 // Development: pace (and count close flips) as if the display refreshed at hz; 0 = the real display again.
 void dxgipresent_test_refresh(int hz);

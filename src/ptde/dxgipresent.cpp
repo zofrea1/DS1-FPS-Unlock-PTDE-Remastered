@@ -280,7 +280,7 @@ uint32_t g_copy_waits = 0;          // flips that had to wait for their copy at 
 std::atomic<int> g_hdr_chain{0};
 
 // Development: scanwatch's flip observer, and the mode mark (until this time).
-std::atomic<void (*)(long long)> g_flip_observer{nullptr};
+std::atomic<void (*)(long long, long long)> g_flip_observer{nullptr};
 std::atomic<LONGLONG> g_mark_until{0};
 
 // The flipping thread's timing.
@@ -506,7 +506,7 @@ void note_flip(LONGLONG flip_t, LONGLONG content, LONGLONG ready_t) {
     g_prev_ready = ready_t;
     g_prev_flip = flip_t;
     g_last_flip = flip_t;
-    if (auto observer = g_flip_observer.load()) observer(flip_t);
+    if (auto observer = g_flip_observer.load()) observer(flip_t, content);
 }
 
 // The NVIDIA driver's word on variable refresh for the display the window is on (NvAPI; nothing on other vendors).
@@ -2345,7 +2345,7 @@ void dxgipresent_set_pacing(int mode, int (*cap_fps)()) {
     g_pacing = mode < 0 ? 0 : (mode > 2 ? 2 : mode);
 }
 
-void dxgipresent_set_flip_observer(void (*observer)(long long qpc)) {
+void dxgipresent_set_flip_observer(void (*observer)(long long qpc, long long boundary)) {
     g_flip_observer = observer;
 }
 
