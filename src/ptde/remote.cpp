@@ -33,6 +33,7 @@
 #include "rendermath.h"
 #include "watch.h"
 #include "log.h"
+#include "scanwatch.h"
 
 #include <d3d9.h>
 
@@ -2887,6 +2888,11 @@ void run(const std::string& line) {
         out("passcull %d (unused for %d frames; read at once: first %ld, in a query %ld, no query %ld; queried reads %ld; "
             "frames visible %ld hidden %ld late %ld)", passcull_mode(), passcull_unused_frames(), c[0], c[1], c[2], c[3],
             c[4], c[5], c[6]);
+    } else if (c == "pacetrace") {
+        // pacetrace S: presents (with their frame boundaries), flips and the display's vertical blanks for S seconds
+        // into pacetrace.csv (ScanWatch must be on for the blanks).
+        scanwatch_trace(static_cast<int>(t.size() > 1 ? num(1, 10) : 10));
+        out("pacetrace: in pacetrace.csv when done");
     } else if (c == "dxgipace") {
         // dxgipace [0|1|2] [HZ]: presenting through DXGI with the GPU flipping each frame when done (0), timed to the
         // game's steps by our presenting thread (1), or that thread flipping each frame as soon as it is ready (2);

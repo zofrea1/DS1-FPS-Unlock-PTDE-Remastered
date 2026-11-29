@@ -31,6 +31,45 @@ uint32_t g_gaps = 0, g_afters = 0;
 uint32_t g_polls = 0;
 char g_display[64] = "";
 
+// pacetrace: events in order of their recording (presents and flips from their threads, blanks from the watch thread).
+struct TraceEv {
+    char kind;          // 'P' present, 'F' flip, 'V' vertical blank
+    LONGLONG t;
+    LONGLONG boundary;  // presents: the frame boundary of the picture
+};
+constexpr long kTraceMax = 1 << 18;
+TraceEv* g_trace = nullptr;
+std::atomic<long> g_trace_n{0};
+std::atomic<LONGLONG> g_trace_until{0};
+
+void trace(char kind, LONGLONG t, LONGLONG boundary) {
+    const LONGLONG until = g_trace_until.load(std::memory_order_acquire);
+    if (!until || t > until || !g_trace) return;
+    const long i = g_trace_n.fetch_add(1);
+    if (i < kTraceMax) g_trace[i] = TraceEv{kind, t, boundary};
+}
+
+DWORD WINAPI trace_writer(void* param) {
+    const DWORD ms = static_cast<DWORD>(reinterpret_cast<uintptr_t>(param));
+    Sleep(ms + 500);
+    g_trace_until.store(0, std::memory_order_release);
+    Sleep(50);
+    const long n = (std::min)(g_trace_n.load(), kTraceMax);
+    FILE* f = nullptr;
+    if (fopen_s(&f, "pacetrace.csv", "w") == 0 && f) {
+        std::fprintf(f, "freq,%lld,0\n", static_cast<long long>(g_freq));
+        for (long i = 0; i < n; ++i) {
+            std::fprintf(f, "%c,%lld,%lld\n", g_trace[i].kind, static_cast<long long>(g_trace[i].t),
+                         static_cast<long long>(g_trace[i].boundary));
+        }
+        std::fclose(f);
+        LOG_INFO("ScanWatch: pacetrace.csv written (%ld events)", n);
+    } else {
+        LOG_ERROR("ScanWatch: pacetrace.csv could not be written");
+    }
+    return 0;
+}
+
 LONGLONG now_qpc() {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
@@ -136,6 +175,7 @@ DWORD WINAPI watch_main(void*) {
             continue;
         }
         const LONGLONG flip = g_last_flip.load();
+        trace('V', now, 0);
         std::lock_guard<std::mutex> g(g_lock);
         if (last && g_gaps < kMax) g_gap_us[g_gaps++] = to_us(now - last);
         if (flip && g_afters < kMax) g_after_flip_us[g_afters++] = to_us(now - flip);
@@ -166,7 +206,27 @@ void scanwatch_start(bool monitor) {
              "Ctrl+Shift+H scRGB swap chain");
 }
 
-void scanwatch_note_flip(long long qpc) { g_last_flip = qpc; }
+void scanwatch_note_flip(long long qpc) {
+    g_last_flip = qpc;
+    trace('F', qpc, 0);
+}
+
+void scanwatch_note_present(long long qpc, long long boundary) { trace('P', qpc, boundary); }
+
+void scanwatch_trace(int seconds) {
+    if (!g_freq || seconds <= 0 || g_trace_until.load()) return;
+    if (!g_trace) {
+        g_trace = static_cast<TraceEv*>(
+            VirtualAlloc(nullptr, kTraceMax * sizeof(TraceEv), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    }
+    if (!g_trace) return;
+    g_trace_n = 0;
+    g_trace_until.store(now_qpc() + g_freq * seconds, std::memory_order_release);
+    LOG_INFO("ScanWatch: tracing presents, flips and vertical blanks for %d s", seconds);
+    HANDLE h = CreateThread(nullptr, 0, &trace_writer, reinterpret_cast<void*>(static_cast<uintptr_t>(seconds * 1000)),
+                            0, nullptr);
+    if (h) CloseHandle(h);
+}
 
 void scanwatch_report() {
     if (!g_monitor || !g_freq) return;

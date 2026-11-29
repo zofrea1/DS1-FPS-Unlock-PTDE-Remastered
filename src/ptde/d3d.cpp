@@ -76,6 +76,13 @@ HRESULT WINAPI hook_present(IDirect3DDevice9* device, const RECT* src, const REC
     atoc_aa_tick();
     settingsmenu_present(device);
     if (g_present_dxgi) dxgipresent_frame_presented(frame_boundary_qpc());
+#if FPSU_DIAGNOSTICS
+    {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        scanwatch_note_present(t.QuadPart, frame_boundary_qpc());
+    }
+#endif
     const HRESULT hr = g_present(device, src, dst, window, dirty);
 #if FPSU_DIAGNOSTICS
     if (g_present_watch) {

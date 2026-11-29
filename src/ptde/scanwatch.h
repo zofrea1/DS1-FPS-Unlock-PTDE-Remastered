@@ -16,4 +16,10 @@
 void scanwatch_start(bool monitor);
 // A flip (or a Present on the system Direct3D 9) was asked for at `qpc`.
 void scanwatch_note_flip(long long qpc);
+// The game presents a picture at `qpc` that belongs to the frame boundary `boundary` (any renderer).
+void scanwatch_note_present(long long qpc, long long boundary);
+// Development (RemoteControl `pacetrace S`): every present (with its frame boundary), flip and vertical blank for S
+// seconds, then pacetrace.csv next to the game (kind, QPC ticks, boundary; the first line holds the QPC frequency).
+// Comparing renderers frame by frame: how far each refresh's spacing is from the game's step for the picture it shows.
+void scanwatch_trace(int seconds);
 void scanwatch_report();
