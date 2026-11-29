@@ -639,6 +639,9 @@ const char* const kHiddenDevice[] = {
     "VK_EXT_present_mode_fifo_latest_ready", "VK_KHR_present_mode_fifo_latest_ready",
     "VK_AMD_display_native_hdr",  "VK_EXT_display_control",
     "VK_NV_present_barrier",      "VK_KHR_display_swapchain",
+    // DXVK 3.2 paces with present timing when the surface reports it (it cannot here: the surface capabilities query
+    // it uses, VK_KHR_get_surface_capabilities2, is hidden above); the swap chain feature goes too.
+    "VK_EXT_present_timing",
 };
 
 template <size_t N, typename Call>

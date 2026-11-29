@@ -4,9 +4,9 @@
 param([string]$OutDir = "build\ptde")
 $ErrorActionPreference = 'Stop'
 
-$Version = '3.1.1'
-$ArchiveSha256 = '40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608'
-$DllSha256 = '265888c31ca78dffa290c39cb7e50bfb02762590e41927906e46fb32f01497fa'
+$Version = '3.2'
+$ArchiveSha256 = '17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692'
+$DllSha256 = '6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb'
 $Url = "https://github.com/doitsujin/dxvk/releases/download/v$Version/dxvk-$Version.tar.gz"
 
 # Not Get-FileHash: it can fail to load when Windows PowerShell is started from PowerShell 7.
