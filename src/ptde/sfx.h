@@ -51,3 +51,5 @@ void sfx_jitter_tick();
 bool sfx_trails_install(bool fix, bool stats);
 void sfx_trails_set(bool fix);
 void sfx_trails_tick();
+// RemoteControl `sfxlive SWAY ACTIONS` (diagnostics): FixSfxSway / FixSfxActions on or off live.
+void sfx_set_live(bool sway, bool actions);

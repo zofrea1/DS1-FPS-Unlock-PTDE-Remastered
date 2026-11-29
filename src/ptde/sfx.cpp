@@ -121,6 +121,10 @@ struct HeldStack {
     int depth;
 };
 DWORD g_held_slot = TLS_OUT_OF_INDEXES;
+// RemoteControl `sfxlive SWAY ACTIONS` (diagnostics): FixSfxSway / FixSfxActions switched off (0) or on (1) live; the
+// patches stay in place and pass everything through as the game had it while off.
+volatile bool g_actions_live = true;
+volatile bool g_sway_live = true;
 
 // This thread's stack, made on its first action call; nullptr only if that allocation failed.
 HeldStack* held_stack() {
@@ -138,7 +142,7 @@ void __stdcall action_begin(uint8_t* node) {
     HeldStack* stack = held_stack();
     if (!stack) return;  // nothing is moved, and action_end then finds an empty stack
     Held h{nullptr, 0.0f, 0.0f};
-    if (node) {
+    if (node && g_actions_live) {
         __try {
             float* clock = reinterpret_cast<float*>(node + 0x7C);
             const float t = *clock;
@@ -353,7 +357,7 @@ double g_sway_clock = 0.0;
 
 void __stdcall sway_step(uint8_t* self) {
     const LONG ticks = g_sway_ticks;
-    if (ticks == 1 || !self) return;
+    if (ticks == 1 || !self || !g_sway_live) return;
     __try {
         *reinterpret_cast<int32_t*>(self + 0x10) += ticks - 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -442,7 +446,7 @@ void __stdcall jitter_step(uint8_t* self) {
     if (!self) return;
     const LONG ticks = g_sway_ticks;
     __try {
-        if (ticks != 1) *reinterpret_cast<int32_t*>(self + 0x58) += ticks - 1;
+        if (ticks != 1 && g_sway_live) *reinterpret_cast<int32_t*>(self + 0x58) += ticks - 1;
         if (g_jitter_stats) {
             InterlockedIncrement(&g_jitter_updates);
             const LONG limit = *reinterpret_cast<const LONG*>(self + 0x54);
@@ -514,6 +518,11 @@ void sfx_jitter_tick() {
     ++g_jitter_lines;
     LOG_INFO("SfxJitter: %.2f s: %ld jittering-follow updates, %ld turns, intervals %ld..%ld", secs, updates, turns,
              high ? low : 0, high);
+}
+
+void sfx_set_live(bool sway, bool actions) {
+    g_sway_live = sway;
+    g_actions_live = actions;
 }
 
 void sfx_sway_frame(double step) {

@@ -2801,6 +2801,17 @@ void run(const std::string& line) {
     if (run_more(t)) return;
     const std::string& c = t[0];
     auto num = [&](size_t k, long dflt) { return k < t.size() ? std::strtol(t[k].c_str(), nullptr, 0) : dflt; };
+    if (c == "sfxlive" && t.size() > 2) {  // outside the chain below (its nesting is at the compiler's limit)
+        sfx_set_live(num(1, 1) != 0, num(2, 1) != 0);
+        out("sfxlive sway %ld actions %ld", num(1, 1), num(2, 1));
+        return;
+    }
+    if (c == "fxalign" && t.size() > 4) {  // outside the chain below (its nesting is at the compiler's limit)
+        resolution_set_fx_align(static_cast<float>(std::atof(t[1].c_str())), static_cast<float>(std::atof(t[2].c_str())),
+                                static_cast<float>(std::atof(t[3].c_str())), static_cast<float>(std::atof(t[4].c_str())));
+        out("fxalign %s %s %s %s", t[1].c_str(), t[2].c_str(), t[3].c_str(), t[4].c_str());
+        return;
+    }
     if (c == "ab" && t.size() > 1) {
         // ab SECONDS ROUNDS A|B, or ab off (see struct Ab).
         Ab r;
