@@ -117,6 +117,7 @@ void apply_draw_pieces(const char* v) {
     drawdist_set_mode(s == "all" ? 2 : s == "adjacent+" ? 3 : s == "adjacent" ? 1 : 0);
 }
 void apply_foot_ik_npcs(const char* v) { footik_set_npcs(lower(v) != "false"); }
+void apply_sway_strength(const char* v) { foliage_set_strength(to_int(v)); }
 void apply_tree_sway(const char* v) { foliage_set_trees(lower(v) == "true"); }
 void apply_draw_objects(const char* v) { drawdist_set_widen(lower(v) == "false" ? 7 : 15); }
 void apply_lod(const char* v) { drawdist_set_lod(to_int(v)); }
@@ -145,6 +146,9 @@ const SettingsMenuChoice kSuper[] = {{"1", L"Off"}, {"1.25", L"1.25x"}, {"1.5", 
 const SettingsMenuChoice kColor[] = {{"true", L"10-bit"}, {"float", L"16-bit float"}, {"false", L"8-bit (the game's)"}};
 const SettingsMenuChoice kPieces[] = {{"adjacent", L"Adjacent rooms"}, {"adjacent+", L"Adjacent+"}, {"all", L"All"},
                                       {"game", L"The game's"}};
+const SettingsMenuChoice kSway[] = {{"25", L"25%"},   {"50", L"50%"},   {"75", L"75%"},
+                                    {"100", L"100% (Remastered's)"}, {"125", L"125%"}, {"150", L"150%"},
+                                    {"200", L"200%"}, {"300", L"300%"}};
 const SettingsMenuChoice kLod[] = {{"100", L"100% (the game's)"}, {"125", L"125%"}, {"150", L"150%"}, {"200", L"200%"},
                                    {"300", L"300%"}, {"400", L"400%"}};
 
@@ -182,6 +186,8 @@ const SettingsMenuRow kPicture[] = {
      L"dither.", kAutoOnOff, _countof(kAutoOnOff), nullptr, false},
     {"FoliageSway", L"Swaying foliage", L"Grass, bushes and leaves move in the wind, as in Remastered.", kOnOff,
      _countof(kOnOff), nullptr, false},
+    {"FoliageSwayStrength", L"Sway strength", L"With swaying foliage on: how far grass, bushes and leaves move, in "
+     L"percent of Remastered's.", kSway, _countof(kSway), apply_sway_strength, false},
     {"FoliageTreeSway", L"Swaying trees", L"With swaying foliage on: the leaves of the trees around Firelink Shrine, in "
      L"the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.", kOnOff,
      _countof(kOnOff), apply_tree_sway, false},

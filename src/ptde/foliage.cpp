@@ -962,7 +962,10 @@ bool foliage_trees() { return g_trees_on; }
 void foliage_set_strength(int percent) {
     if (percent < 0) percent = 0;
     if (percent > 1000) percent = 1000;
-    g_strength = 0.1f * static_cast<float>(percent) / 100.0f;
+    const float strength = 0.1f * static_cast<float>(percent) / 100.0f;
+    if (strength == g_strength) return;
+    g_strength = strength;  // read at each swaying draw (send_wind): applies from the next one
+    LOG_INFO("FoliageSway: strength %d%% of Remastered's", percent);
 }
 
 void foliage_set_speed(int percent) {
