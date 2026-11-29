@@ -557,7 +557,7 @@ void route_to_dxvk() {
     }
     wchar_t path[MAX_PATH];
     _snwprintf_s(path, _TRUNCATE, L"%s%s", dir, kDxvkFileName);
-    dxgipresent_set_pacing(settings().dxvk_paced_present ? 1 : 0, limiter_requested_fps);
+    dxgipresent_set_pacing(settings().dxvk_paced_present, limiter_requested_fps);
     dxgipresent_set_hdr_chain(settings().dxvk_hdr_swap_chain);
     // ReversedDepth: DXVK keeps the game's 24-bit depth buffers in 32-bit float ones (as it always does on GPUs
     // without 24-bit depth, AMD's among them), with stencil and multisampling as before.

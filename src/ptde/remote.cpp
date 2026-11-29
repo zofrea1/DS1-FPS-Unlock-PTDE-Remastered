@@ -2899,7 +2899,7 @@ void run(const std::string& line) {
         // HZ: as if the display refreshed at that rate.
         if (t.size() > 1) dxgipresent_set_pacing(static_cast<int>(num(1, 1)), nullptr);
         if (t.size() > 2) dxgipresent_test_refresh(static_cast<int>(num(2, 0)));
-        out("dxgipace %d", dxgipresent_pacing());
+        out("dxgipace %d%s", dxgipresent_pacing(), dxgipresent_pacing_auto() ? " (auto)" : "");
     } else if (c == "evensteps" && t.size() > 1) {
         // evensteps 0|1: EvenFrameSteps for this session (the cap's schedule as the frames' clock).
         frame_set_even_steps(num(1, 1) != 0);

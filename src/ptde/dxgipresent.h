@@ -46,6 +46,9 @@ void dxgipresent_report();
 // each frame as soon as it is ready (for measuring). cap_fps gives the current cap (0 = none); null keeps the last.
 void dxgipresent_set_pacing(int mode, int (*cap_fps)());
 int dxgipresent_pacing();
+// Mode 3 asked for (DxvkPacedPresent = auto): timed (1) while the game keeps to its cap, the GPU flipping each frame
+// when done (0) while it runs below the cap; dxgipresent_pacing() gives the mode in use.
+bool dxgipresent_pacing_auto();
 // The game presents a picture (its draw thread, before Direct3D 9 sees the Present): boundary_qpc is the frame
 // boundary it belongs to (frame_boundary_qpc), the time the flip is timed from.
 void dxgipresent_frame_presented(long long boundary_qpc);

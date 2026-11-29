@@ -20,6 +20,8 @@ int limiter_requested_fps();
 void limiter_set_point(LimitPoint point);
 LimitPoint limiter_point();
 bool limiter_is_on();
+// Frames that came to the cap on time (it waited for them) and late (the PC was below the cap) since the last call.
+void limiter_take_counts(long* on_time, long* late);
 void limiter_wait_early();
 void limiter_wait_present();
 void limiter_frame_boundary();

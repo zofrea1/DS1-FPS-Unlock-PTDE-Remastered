@@ -11,6 +11,9 @@
 
 namespace {
 
+// Frames on time at the cap and late ones (limiter_take_counts; DxvkPacedPresent = auto).
+volatile LONG g_on_time_count = 0, g_late_count = 0;
+
 // The schedule is origin + index * frequency / fps, so the cap does not drift. g_fps, the schedule and the timer
 // belong to the thread that waits (0 while the limiter is off); another thread only posts a new rate in g_requested,
 // which the waiting thread takes up at its next wait. g_freq is set once, before any hook can wait.
@@ -121,6 +124,7 @@ void wait_for_slot() {
     LONGLONG slack = g_freq / 4000;                                        // 0.25 ms
     if (slack > g_freq / (10 * g_fps)) slack = g_freq / (10 * g_fps);     // or a tenth of a step
     const bool late = now.QuadPart - target > slack;
+    InterlockedIncrement(late ? &g_late_count : &g_on_time_count);
     put_slot(late ? now.QuadPart : target);
     if (now.QuadPart < target) {
         const LONGLONG before = now.QuadPart;
@@ -195,6 +199,11 @@ void limiter_frame_boundary() {
         wait_for_slot();
     }
     g_armed = true;
+}
+
+void limiter_take_counts(long* on_time, long* late) {
+    *on_time = InterlockedExchange(&g_on_time_count, 0);
+    *late = InterlockedExchange(&g_late_count, 0);
 }
 
 bool limiter_take_slot(long long* out) {

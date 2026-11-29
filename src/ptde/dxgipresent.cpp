@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "gamma.h"
+#include "limiter.h"
 #include "log.h"
 #include "shaders/dxgi_hdr10_ps.h"
 #include "shaders/dxgi_scrgb_ps.h"
@@ -215,6 +216,14 @@ bool g_logged_present_error = false;
 // Mode 2: the same thread flips each frame as soon as it is ready (the old timing, measured the same way).
 // Mode 0: no presenting thread; Direct3D 11 waits for the frame on the GPU and flips it when done (before 2.3.0).
 std::atomic<int> g_pacing{0};
+// DxvkPacedPresent = auto (mode 3): g_pacing switches between 1 and 0 by how many recent frames came to the cap late.
+// Measured 2026-11-29 below the cap (the graphics card the limit, 155 FPS at a 200 cap): timed flips 0.28 / 1.07 ms of
+// judder (half / 90%) and pictures 16 ms after their moment; flipped by the GPU when done 0.14 / 0.50 ms and 6.5 ms,
+// with 1.4% of frames replaced before they were shown. At a cap the game holds, timed flips are the even ones.
+std::atomic<bool> g_pacing_auto{false};
+double g_auto_late = 0.0;        // share of recent frames late to the cap (about the last 32 frames)
+LONGLONG g_auto_since = 0;       // when the mode in use last changed
+long g_auto_switches = 0;        // since the last report
 int (*g_cap_fps)() = nullptr;
 std::atomic<int> g_refresh_mhz{0};  // the display under the window, in mHz (0 unknown)
 std::atomic<int> g_test_refresh_mhz{0};  // development: paced as if the display had this rate
@@ -2324,6 +2333,12 @@ void dxgipresent_report() {
                  sorted[count / 2] / 1000.0, sorted[count * 9 / 10] / 1000.0, sorted[count * 99 / 100] / 1000.0,
                  sorted[count - 1] / 1000.0, close_count, count, mhz > 0 ? 1000000.0 / mhz : 0.0, mhz / 1000.0,
                  kModes[pacing >= 0 && pacing <= 2 ? pacing : 0]);
+        if (g_pacing_auto.load()) {
+            LOG_INFO("DXGI present (DxvkPacedPresent = auto): %ld change%s of mode since the last report; %.0f%% of "
+                     "the last frames late to the cap", g_auto_switches, g_auto_switches == 1 ? "" : "s",
+                     g_auto_late * 100.0);
+            g_auto_switches = 0;
+        }
     }
     if (errs >= 8) {
         // How far each flip's spacing is from the game's step for that picture (what judders), and what flipping
@@ -2355,8 +2370,16 @@ void dxgipresent_report() {
 
 void dxgipresent_set_pacing(int mode, int (*cap_fps)()) {
     if (cap_fps) g_cap_fps = cap_fps;
+    g_pacing_auto = mode == 3;
+    if (mode == 3) {
+        g_auto_late = 0.0;
+        g_auto_since = 0;
+        mode = 1;
+    }
     g_pacing = mode < 0 ? 0 : (mode > 2 ? 2 : mode);
 }
+
+bool dxgipresent_pacing_auto() { return g_pacing_auto.load(); }
 
 void dxgipresent_set_flip_observer(void (*observer)(long long qpc, long long boundary)) {
     g_flip_observer = observer;
@@ -2381,7 +2404,37 @@ int dxgipresent_hdr_chain() {
     return g_hdr_chain.load();
 }
 
+// DxvkPacedPresent = auto, once a frame (the game's draw thread): late frames (or no cap) for most of the last 32
+// frames -> the GPU flips each frame when done; nearly all on time again -> timed. A mode is kept at least a second,
+// so a frame rate right at the cap does not flip between them every few frames.
+void auto_pacing_tick() {
+    if (!g_pacing_auto.load()) return;
+    long on_time = 0, late = 0;
+    limiter_take_counts(&on_time, &late);
+    if (!limiter_is_on()) late = 1, on_time = 0;
+    for (long k = 0; k < on_time + late && k < 8; ++k) {
+        const double x = k < late ? 1.0 : 0.0;
+        g_auto_late += (x - g_auto_late) / 32.0;
+    }
+    const LONGLONG now = qpc_now();
+    if (!g_auto_since) g_auto_since = now;
+    if (g_qpc_freq <= 0 || now - g_auto_since < g_qpc_freq) return;
+    const int cur = g_pacing.load();
+    const int want = cur == 1 ? (g_auto_late >= 0.75 ? 0 : 1) : (g_auto_late <= 0.10 ? 1 : 0);
+    if (want == cur) return;
+    g_pacing = want;
+    g_auto_since = now;
+    ++g_auto_switches;
+    static int lines = 0;
+    if (++lines <= 40) {
+        LOG_INFO("DXGI present (DxvkPacedPresent = auto): %s (%.0f%% of the last frames late to the cap)",
+                 want == 0 ? "below the cap, the GPU flips each frame when done" : "at the cap, flips timed to the "
+                 "game's steps", g_auto_late * 100.0);
+    }
+}
+
 void dxgipresent_frame_presented(long long boundary_qpc) {
+    auto_pacing_tick();
 
     push_content(boundary_qpc > 0 ? boundary_qpc : qpc_now());
 }

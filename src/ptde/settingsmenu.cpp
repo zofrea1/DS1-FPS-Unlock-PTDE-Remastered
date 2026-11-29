@@ -14,6 +14,7 @@
 #include "log.h"
 #include "menuscale.h"
 #include "resolution.h"
+#include "dxgipresent.h"
 
 #include <d3d9.h>
 
@@ -112,6 +113,10 @@ void apply_aa(const char* v) {
     const std::string s = lower(v);
     atoc_aa_switch(s == "game" ? 0 : (s == "off" || s == "false" || s == "0" || s == "1") ? 2 : 1);
 }
+void apply_paced(const char* v) {
+    const std::string s = lower(v);
+    dxgipresent_set_pacing(s == "auto" ? 3 : s == "false" ? 0 : 1, nullptr);
+}
 void apply_draw_pieces(const char* v) {
     const std::string s = lower(v);
     drawdist_set_mode(s == "all" ? 2 : s == "adjacent+" ? 3 : s == "adjacent" ? 1 : 0);
@@ -132,6 +137,7 @@ const SettingsMenuChoice kRefresh[] = {{"0", L"PC settings (else highest)"}, {"-
                                        {"165", L"165 Hz"}, {"240", L"240 Hz"}, {"360", L"360 Hz"}};
 const SettingsMenuChoice kAutoOnOff[] = {{"auto", L"Auto"}, {"true", L"On"}, {"false", L"Off"}};
 const SettingsMenuChoice kOnOff[] = {{"true", L"On"}, {"false", L"Off"}};
+const SettingsMenuChoice kPaced[] = {{"true", L"Timed"}, {"auto", L"Auto"}, {"false", L"When done"}};
 const SettingsMenuChoice kPercentUi[] = {{"100", L"100%"}, {"95", L"95%"}, {"90", L"90%"}, {"85", L"85%"},
                                          {"80", L"80%"},   {"75", L"75%"}, {"70", L"70%"}, {"65", L"65%"},
                                          {"60", L"60%"},   {"55", L"55%"}, {"50", L"50%"}};
@@ -155,6 +161,10 @@ const SettingsMenuChoice kLod[] = {{"100", L"100% (the game's)"}, {"125", L"125%
 const SettingsMenuRow kDisplay[] = {
     {"MaxFPS", L"Frame rate cap", L"The highest frame rate the game runs at. Keep it a little below what your PC holds "
      L"in busy places, and below your display's refresh rate.", kFps, _countof(kFps), apply_max_fps, false},
+    {"DxvkPacedPresent", L"DXVK frame timing", L"With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the "
+     L"game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it "
+     L"finishes, less input lag below the cap. Auto: timed at the cap, when done below it.", kPaced, _countof(kPaced),
+     apply_paced, false},
     {"FullscreenRefreshRate", L"Fullscreen refresh rate", L"In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your "
      L"display's fastest rate while that is the game's own 60 Hz.", kRefresh, _countof(kRefresh), nullptr, false},
     {"BorderlessFullscreen", L"Borderless fullscreen", L"With the game set to windowed: the window without its frame, "

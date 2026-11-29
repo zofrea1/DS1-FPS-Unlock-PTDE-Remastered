@@ -421,7 +421,7 @@ Settings settings_load(const wchar_t* dll_path) {
         } else if (key == "dxvkpresentthroughdxgi") {
             s.dxvk_dxgi_present = parse_bool(val);
         } else if (key == "dxvkpacedpresent") {
-            s.dxvk_paced_present = parse_bool(val);
+            s.dxvk_paced_present = lower(trim(val)) == "auto" ? 3 : parse_bool(val) ? 1 : 0;
         } else if (key == "dxvkhdrswapchain") {
             s.dxvk_hdr_swap_chain = lower(trim(val)) == "hdr10" ? 2 : parse_bool(val) ? 1 : 0;
         } else if (key == "scanwatch") {
