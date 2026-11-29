@@ -350,6 +350,7 @@ volatile LONG g_swap_off_mask = 0;            // RemoteControl `swapoff MASK` (d
                                               // bit 10 = every resolve made (none left out as made already)
                                               // bit 17 = the effects' soft edges read with the game's offset
                                               // bit 18 = the half-size depth copy drawn with the game's quad
+                                              // bit 19 = full-size effects against the scene's depth (T52)
 
 int swap_of(const DWORD* code) {
     for (int i = 0; i < kSwapCount; ++i) {
@@ -521,7 +522,11 @@ struct Fx {
     IDirect3DSurface9* surf = nullptr;
     IDirect3DTexture9* hdepth = nullptr;  // mode 3: our half-size depth (D24S8 texture, as the game's 512x360 one)
     IDirect3DSurface9* hdepth_surf = nullptr;
-    bool hdepth_filled = false;           // the depth copy was made into it this frame
+    bool hdepth_filled = false;           // the depth copy was made into it (or into fdepth) this frame
+    // Modes 1 and 2: our depth of the scene's size, the same copy (see fx_effects_depth).
+    IDirect3DTexture9* fdepth = nullptr;
+    IDirect3DSurface9* fdepth_surf = nullptr;
+    bool fdepth_failed = false;
     bool hdepth_quad_logged = false;
     UINT w = 0, h = 0;
     D3DFORMAT format = D3DFMT_UNKNOWN;
@@ -625,6 +630,11 @@ void fx_release_target() {
     g_fx.hdepth_surf = nullptr;
     g_fx.hdepth = nullptr;
     g_fx.hdepth_filled = false;
+    if (g_fx.fdepth_surf) g_fx.fdepth_surf->Release();
+    if (g_fx.fdepth) g_fx.fdepth->Release();
+    g_fx.fdepth_surf = nullptr;
+    g_fx.fdepth = nullptr;
+    g_fx.fdepth_failed = false;
 }
 
 // The water's ripples at the render resolution (WaterResolution). The game draws the water's surface normals into a
@@ -919,8 +929,10 @@ void fx_whole_target(IDirect3DDevice9* dev, const D3DVIEWPORT9& game) {
 // one pixel right of and one below its own, so beside anything nearer than the effect the edge fade took the effect out
 // of the pixels just left of and above it (2026-11-29, grass in front of Firelink's mist: a dark line along the upper
 // left side of each blade, about 4 pixels wide at 4K after the half-size effects' upsample). While the scene's depth
-// stands in, those shaders draw with a copy whose offset is c244 (no shader of the game's uses c242-c245), set to the
-// half texel of the depth's own size, so each pixel reads its own. The game's 512x360 effects draw as before.
+// stands in, those shaders draw with a copy whose offset is c244 (no shader of the game's uses c242-c245): at the
+// scene's size each pixel reads its own; at half size, the right and lower pixel of its 2x2 block, the one the game's
+// own copy reads at its 2x ratio (and our half-size depth copy too, see below), so the edge fade and the depth test
+// agree. The game's 512x360 effects draw as before.
 // RemoteControl `swapoff 0x20000` draws them with the game's offset (comparisons).
 using CreateVSFn = HRESULT(WINAPI*)(IDirect3DDevice9*, const DWORD*, IDirect3DVertexShader9**);
 using SetVSFn = HRESULT(WINAPI*)(IDirect3DDevice9*, IDirect3DVertexShader9*);
@@ -928,6 +940,9 @@ CreateVSFn o_create_vs = nullptr;
 SetVSFn o_set_vs = nullptr;
 constexpr UINT kFeatherConst = 244;
 constexpr DWORD kFeatherOff = 0x20000;  // g_swap_off_mask: the game's offset
+// RemoteControl `fxalign QDX QDY FDX FDY` (diagnostics): extra shifts in the scene's pixels (+x right, +y down) of the
+// half-size depth copy's quad (what lands in each of its pixels moves by that much) and of the soft-edge depth reads.
+volatile float g_align[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 struct Feather {
     IDirect3DDevice9* dev = nullptr;
     std::unordered_map<IDirect3DVertexShader9*, IDirect3DVertexShader9*> copies;  // the game's -> ours (held)
@@ -1023,8 +1038,11 @@ HRESULT WINAPI hk_set_vs(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs) {
 // 3 and the game's next target: the copies' offset set, and the bound shader swapped to match.
 void feather_begin(IDirect3DDevice9* dev) {
     if (!o_set_vs || g_render_w <= 0 || g_render_h <= 0) return;
-    const float c[4] = {0.0f, 0.0f, 0.5f + 0.5f / static_cast<float>(g_render_w),
-                        0.5f + 0.5f / static_cast<float>(g_render_h)};
+    // The last pixel of the block a pixel of ours covers: (scene / ours - 1) pixels on (0 at the scene's size).
+    const float bx = g_fx.w ? static_cast<float>(g_render_w) / static_cast<float>(g_fx.w) - 1.0f : 0.0f;
+    const float by = g_fx.h ? static_cast<float>(g_render_h) / static_cast<float>(g_fx.h) - 1.0f : 0.0f;
+    const float c[4] = {0.0f, 0.0f, 0.5f + (0.5f + bx + g_align[2]) / static_cast<float>(g_render_w),
+                        0.5f + (0.5f + by + g_align[3]) / static_cast<float>(g_render_h)};
     dev->SetVertexShaderConstantF(kFeatherConst, c, 1);
     IDirect3DVertexShader9* ours = feather_of(g_feather.game_vs);
     if (ours) {
@@ -1038,6 +1056,42 @@ void feather_end(IDirect3DDevice9* dev) {
     g_feather.bound = false;
 }
 
+// The depth the effects are drawn against. The game draws them against its copy of the scene's depth (T64, made from
+// T51 by FRPG_Fil_DepthCopy), and so do ours: half size, our half-size copy; full size, our copy of the scene's size
+// (fx_full_depth). The scene's own depth-stencil (T52) is not that depth with the game's anti-aliasing on: its
+// multisampled depth is resolved into T52 by FRPG_Fil_DepthCopy_MSAA, which keeps the nearer of each pixel and the one
+// to its left, so everything in T52 is a pixel wider on its right. Against it the effects stopped a pixel short of
+// the right side of anything in front of them (2026-11-29, a thin dark line on the right of the grass in front of
+// Firelink's mist with EffectsResolution = full; none with the anti-aliasing off). T52 is used only when our copy
+// could not be made this frame, or with RemoteControl `swapoff 0x80000` (comparisons).
+constexpr DWORD kFullDepthOff = 0x80000;
+
+IDirect3DSurface9* fx_effects_depth() {
+    if (g_fx.hdepth) return g_fx.hdepth_surf;
+    if (g_fx.fdepth_surf && g_fx.hdepth_filled && !(g_swap_off_mask & kFullDepthOff)) return g_fx.fdepth_surf;
+    return g_fx.scene_ds;
+}
+
+// Modes 1 and 2: our depth of the scene's size (made on first use), or nullptr.
+IDirect3DSurface9* fx_full_depth(IDirect3DDevice9* dev) {
+    if ((g_swap_off_mask & kFullDepthOff) || g_fx.fdepth_failed) return nullptr;
+    if (!g_fx.fdepth) {
+        if (FAILED(dev->CreateTexture(g_fx.w, g_fx.h, 1, D3DUSAGE_DEPTHSTENCIL, D3DFMT_D24S8, D3DPOOL_DEFAULT,
+                                      &g_fx.fdepth, nullptr)) ||
+            !g_fx.fdepth || FAILED(g_fx.fdepth->GetSurfaceLevel(0, &g_fx.fdepth_surf)) || !g_fx.fdepth_surf) {
+            if (g_fx.fdepth_surf) g_fx.fdepth_surf->Release();
+            if (g_fx.fdepth) g_fx.fdepth->Release();
+            g_fx.fdepth_surf = nullptr;
+            g_fx.fdepth = nullptr;
+            g_fx.fdepth_failed = true;
+            LOG_ERROR("Resolution: no %ux%u depth for the full-resolution effects; they are drawn against the scene's",
+                      g_fx.w, g_fx.h);
+            return nullptr;
+        }
+    }
+    return g_fx.fdepth_surf;
+}
+
 // 3: the game cleared its 512x360 effects target; its effects go into ours from here.
 void fx_begin(IDirect3DDevice9* dev) {
     IDirect3DBaseTexture9* low = container_of(g_fx.rt0);
@@ -1048,7 +1102,7 @@ void fx_begin(IDirect3DDevice9* dev) {
     D3DVIEWPORT9 vp{};
     dev->GetViewport(&vp);
     o_set_rt(dev, 0, g_fx.surf);
-    o_set_ds(dev, half ? g_fx.hdepth_surf : g_fx.scene_ds);
+    o_set_ds(dev, fx_effects_depth());
     fx_whole_target(dev, vp);
     o_clear(dev, 0, nullptr, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
     g_fx.phase = true;
@@ -1144,6 +1198,7 @@ HRESULT fx_composite_half(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT cou
 HRESULT fx_composite(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride) {
     if (g_fx.hdepth) return fx_composite_half(dev, type, count, data, stride);
     g_fx.pending = false;
+    g_fx.hdepth_filled = false;
     IDirect3DPixelShader9* game = nullptr;
     dev->GetPixelShader(&game);
     o_set_ps(dev, g_fx.ps);
@@ -1373,7 +1428,7 @@ HRESULT WINAPI hk_set_ds(IDirect3DDevice9* dev, IDirect3DSurface9* ds) {
     g_fx.ds = ds;
     if (g_water.bound && ds && ds == g_water.game_ds) return o_set_ds(dev, g_water.ds);
     if (g_refl.bound && ds && ds == g_refl.game_ds) return o_set_ds(dev, g_refl.ds);
-    if (g_fx.phase && ds && ds == g_fx.depth_small_ds) return o_set_ds(dev, g_fx.hdepth ? g_fx.hdepth_surf : g_fx.scene_ds);
+    if (g_fx.phase && ds && ds == g_fx.depth_small_ds) return o_set_ds(dev, fx_effects_depth());
     // 2: the scene's colour and depth bound together, both the scene's size and not multisampled.
     if (!g_fx.phase && g_fx_mode && ds && render_size(ds) && render_size(g_fx.rt0)) g_fx.scene_ds = ds;
     return o_set_ds(dev, ds);
@@ -2552,9 +2607,11 @@ HRESULT WINAPI hk_draw_up(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT cou
             g_fx.depth_full = tex;
             g_fx.depth_small = low;
             g_fx.depth_small_ds = g_fx.ds;
-            if (g_fx_mode == 3 && fx_ready(dev)) {
-                // The same copy into our half-size depth (our effects target as its colour target, cleared at 3:
-                // only the depth is written, not 8 bytes of colour a pixel that the clear replaces).
+            IDirect3DSurface9* own = nullptr;
+            if (g_fx_mode && fx_ready(dev)) own = g_fx_mode == 3 ? g_fx.hdepth_surf : fx_full_depth(dev);
+            if (own) {
+                // The same copy into our depth, half size or the scene's (our effects target as its colour target,
+                // cleared at 3: only the depth is written, not 8 bytes of colour a pixel that the clear replaces).
                 const HRESULT hr = o_draw_up(dev, type, count, data, stride);
                 IDirect3DSurface9* rt = g_fx.rt0;
                 IDirect3DSurface9* ds = g_fx.ds;
@@ -2565,7 +2622,7 @@ HRESULT WINAPI hk_draw_up(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT cou
                 DWORD mask = 0xF;
                 dev->GetRenderState(D3DRS_COLORWRITEENABLE, &mask);
                 o_set_rt(dev, 0, g_fx.surf);
-                o_set_ds(dev, g_fx.hdepth_surf);
+                o_set_ds(dev, own);
                 fx_whole_target(dev, vp);
                 if (!(g_swap_off_mask & 0x4000)) dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
                 // The quad where our target's pixels read their own texels. The game's corners are in 512x360 pixels
@@ -2574,7 +2631,12 @@ HRESULT WINAPI hk_draw_up(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT cou
                 // and -1.5 of our pixels, so the half-size depth held the scene's depth from about 2.75 pixels to the
                 // right and 2 below (at 4K): the effects were hidden just left of and above anything nearer than them
                 // and drawn over its right side (2026-11-29, a dark line along the upper left of the grass in front of
-                // Firelink's mist). Here the shift is our own half pixel. RemoteControl `swapoff 0x40000`: the game's.
+                // Firelink's mist). Here each of our pixels reads the centre of one texel of the scene's depth: its own at
+                // the scene's size; at half size the right and lower pixel of its 2x2 block, as the game's own copy does at
+                // its 2x ratio (its corners land on the border between the two, which rounds to the second). Tested at
+                // Firelink (2026-11-29): the left pixel of the block left the mist a pixel or two short of the right side
+                // of the grass, the right one is the closest to the full-size effects on both sides. RemoteControl
+                // `swapoff 0x40000`: the game's quad.
                 float quad[8] = {};
                 const bool shift = !(g_swap_off_mask & 0x40000) && SUCCEEDED(dev->GetVertexShaderConstantF(0, quad, 2)) &&
                                    std::fabs(quad[0] - 2.0f / kSmallW) < 1e-7f &&
@@ -2584,6 +2646,17 @@ HRESULT WINAPI hk_draw_up(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT cou
                     std::memcpy(ours, quad, sizeof(ours));
                     ours[3] += quad[0] * 0.5f - 1.0f / static_cast<float>(g_fx.w);
                     ours[7] += quad[5] * 0.5f + 1.0f / static_cast<float>(g_fx.h);
+                    // The block's last pixel: our pixels read (0.5 - 0.5 * ours / scene) of their own further on.
+                    if (g_render_w > 0 && g_render_h > 0) {
+                        const float sx = 0.5f - 0.5f * static_cast<float>(g_fx.w) / static_cast<float>(g_render_w);
+                        const float sy = 0.5f - 0.5f * static_cast<float>(g_fx.h) / static_cast<float>(g_render_h);
+                        ours[3] -= 2.0f * sx / static_cast<float>(g_fx.w);
+                        ours[7] += 2.0f * sy / static_cast<float>(g_fx.h);
+                    }
+                    if (g_render_w > 0 && g_render_h > 0) {  // fxalign: the content moves right / down
+                        ours[3] += 2.0f * g_align[0] / static_cast<float>(g_render_w);
+                        ours[7] -= 2.0f * g_align[1] / static_cast<float>(g_render_h);
+                    }
                     dev->SetVertexShaderConstantF(0, ours, 2);
                 } else if (!g_fx.hdepth_quad_logged && !(g_swap_off_mask & 0x40000)) {
                     g_fx.hdepth_quad_logged = true;
@@ -3243,6 +3316,13 @@ void resolution_hook_device(IDirect3DDevice9* dev) {
         p = patch_slot(dev, 109, reinterpret_cast<void*>(&hk_set_ps_const_water));
         if (p && !o_set_ps_const_water) o_set_ps_const_water = reinterpret_cast<WaterPsConstFn>(p);
     }
+}
+
+void resolution_set_fx_align(float qdx, float qdy, float fdx, float fdy) {
+    g_align[0] = qdx;
+    g_align[1] = qdy;
+    g_align[2] = fdx;
+    g_align[3] = fdy;
 }
 
 void resolution_set_effects(int mode) {
