@@ -1311,3 +1311,5 @@ void layout_hook_device(IDirect3DDevice9* dev, bool own_scissor) {
     g_shaped = false;
     g_bound = kOther;
 }
+
+bool layout_player_in_world() { return player_in_world(); }

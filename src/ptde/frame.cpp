@@ -210,6 +210,7 @@ void survey_report(LONGLONG now) {
 }
 
 std::atomic<long long> g_boundary_qpc{0};
+std::atomic<bool> g_loading_screen{false};  // the last boundary was a loading screen's (command 5)
 bool g_even_steps = true;  // EvenFrameSteps
 LONGLONG g_last_clock = 0;  // the previous frame's clock (even steps)
 uint32_t g_even = 0, g_uneven = 0;  // frames on the schedule's clock / on the boundary's (for the survey)
@@ -341,6 +342,7 @@ int __fastcall hook_getcmd(void* self, void* edx) {
         ++g_cmd_totals[cmd];
     }
     if (cmd == 2 || cmd == 5) {
+        g_loading_screen.store(cmd == 5, std::memory_order_relaxed);
         frame_boundary();
         if (profile_enabled()) {
             profile_frame_boundary();
@@ -460,6 +462,8 @@ bool apply_vblank_patch() {
 void frame_set_even_steps(bool on) { g_even_steps = on; }
 
 long long frame_boundary_qpc() { return g_boundary_qpc.load(std::memory_order_acquire); }
+
+bool frame_loading_screen() { return g_loading_screen.load(std::memory_order_relaxed); }
 
 void frame_force_step(float seconds) {
     g_forced_step = seconds > 0.0f && seconds <= kMaxStep ? seconds : 0.0f;

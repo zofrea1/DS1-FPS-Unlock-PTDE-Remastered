@@ -20,6 +20,8 @@
 
 #include "gamma.h"
 #include "limiter.h"
+#include "layout.h"
+#include "frame.h"
 #include "log.h"
 #include "shaders/dxgi_hdr10_ps.h"
 #include "shaders/dxgi_scrgb_ps.h"
@@ -223,6 +225,7 @@ std::atomic<int> g_pacing{0};
 std::atomic<bool> g_pacing_auto{false};
 double g_auto_late = 0.0;        // share of recent frames late to the cap (about the last 32 frames)
 LONGLONG g_auto_since = 0;       // when the mode in use last changed
+LONGLONG g_auto_settled = 0;     // since when the player has been in the world with no loading screen (0: not now)
 long g_auto_switches = 0;        // since the last report
 int (*g_cap_fps)() = nullptr;
 std::atomic<int> g_refresh_mhz{0};  // the display under the window, in mHz (0 unknown)
@@ -2406,11 +2409,22 @@ int dxgipresent_hdr_chain() {
 
 // DxvkPacedPresent = auto, once a frame (the game's draw thread): late frames (or no cap) for most of the last 32
 // frames -> the GPU flips each frame when done; nearly all on time again -> timed. A mode is kept at least a second,
-// so a frame rate right at the cap does not flip between them every few frames.
+// so a frame rate right at the cap does not flip between them every few frames. Nothing changes until the player has
+// been in the world for 5 s with no loading screen, at the start (timed until then) and after each load (the mode in
+// use kept through it): twice in seven starts with auto (2026-11-29) the display stayed at a fixed refresh rate for the
+// whole session, never in ten starts with timed flips, and auto had switched in the start's loading frames (all late
+// to the cap). Switched in the world, live, it never lost variable refresh.
 void auto_pacing_tick() {
     if (!g_pacing_auto.load()) return;
     long on_time = 0, late = 0;
     limiter_take_counts(&on_time, &late);
+    const LONGLONG t = qpc_now();
+    if (!layout_player_in_world() || frame_loading_screen()) {
+        g_auto_settled = 0;
+        return;
+    }
+    if (!g_auto_settled) g_auto_settled = t;
+    if (g_qpc_freq <= 0 || t - g_auto_settled < 5 * g_qpc_freq) return;
     if (!limiter_is_on()) late = 1, on_time = 0;
     for (long k = 0; k < on_time + late && k < 8; ++k) {
         const double x = k < late ? 1.0 : 0.0;
