@@ -113,8 +113,15 @@ void wait_for_slot() {
         return;
     }
     const LONGLONG target = g_origin + (g_index * g_freq) / g_fps;
-    // on the schedule, or (more than half a frame late) when it really goes
-    put_slot(now.QuadPart - target > g_freq / (2 * g_fps) ? now.QuadPart : target);
+    // On the schedule only when on time (the game is faster than the cap, give or take a waking thread's slack): a
+    // frame late by more than that goes when it really goes. With up to half a step allowed, a game running below the
+    // cap (153 FPS at a 200 cap, 2026-11-29) had its frames stamped 5 ms apart while they took 6.5 ms, until one was
+    // half a step behind and the next step was 8.5 ms: the steps sawed, and the display followed them (judder 1.5 ms
+    // at the median on Direct3D 9 and DXVK alike; 0.13 ms with the frames' own times on Direct3D 9).
+    LONGLONG slack = g_freq / 4000;                                        // 0.25 ms
+    if (slack > g_freq / (10 * g_fps)) slack = g_freq / (10 * g_fps);     // or a tenth of a step
+    const bool late = now.QuadPart - target > slack;
+    put_slot(late ? now.QuadPart : target);
     if (now.QuadPart < target) {
         const LONGLONG before = now.QuadPart;
         sleep_until(target);
@@ -123,10 +130,10 @@ void wait_for_slot() {
     }
     ++g_index;
     const LONGLONG upcoming = g_origin + (g_index * g_freq) / g_fps;
-    // A frame more than half a step late (or a hitch) leaves the old schedule behind: the following frame starts a
-    // fresh step from now. Kept, the next frame came early to make up the time (a 2.2 ms step after a late one at a
-    // 225 cap), the world moved a short step and the display could not show it any sooner.
-    if (upcoming <= now.QuadPart || now.QuadPart - target > g_freq / (2 * g_fps)) {
+    // A late frame (or a hitch) leaves the old schedule behind: the following frame starts a fresh step from now.
+    // Kept, the next frame came early to make up the time (a 2.2 ms step after a late one at a 225 cap), the world
+    // moved a short step and the display could not show it any sooner.
+    if (upcoming <= now.QuadPart || late) {
         g_origin = now.QuadPart;
         g_index = 1;
     }

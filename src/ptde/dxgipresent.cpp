@@ -286,7 +286,8 @@ std::atomic<LONGLONG> g_mark_until{0};
 // The flipping thread's timing.
 double g_latency = 0.0;             // ticks: a frame flips this long after its boundary
 double g_latency_target = 0.0;
-uint32_t g_late_us[256];            // how long after its boundary each recent steady frame was ready
+uint32_t g_late_us[256];            // how long after its boundary each recent steady frame could go (ready and copied)
+bool g_frame_steady = false;        // the frame flip_target was last asked about had a steady step
 uint32_t g_late_count = 0, g_late_next = 0;
 uint32_t g_steps_us[64];            // the recent steps (for what counts as steady)
 uint32_t g_steps_count = 0, g_steps_next = 0;
@@ -414,6 +415,30 @@ LONGLONG take_content() {
     return t;
 }
 
+// A flipped frame's lateness: how long after its boundary it could first go, `flippable` (its frame ready and its copy
+// into the back buffer done). The delay is the 99th percentile of the recent steady frames' plus 0.25 ms. Learned from
+// the frame's readiness alone, it missed the copy: when the GPU is the limit, the copy waits behind DXVK's next frame,
+// and a third of the flips came 0.5 ms or more past their time (the flips 0.5 ms off the game's steps at the median,
+// 2026-11-29, Quelaag's Domain at 155 FPS).
+void learn_late(LONGLONG content, LONGLONG flippable) {
+    if (content <= 0 || !g_frame_steady) return;
+    // a frame held up on its way (a hitch after its boundary) counts as three steps at most
+    uint32_t late = to_us(flippable - content);
+    if (g_step_median_us && late > 3 * g_step_median_us) late = 3 * g_step_median_us;
+    g_late_us[g_late_next] = late;
+    g_late_next = (g_late_next + 1) & 255;
+    if (g_late_count < 256) ++g_late_count;
+    if ((g_late_next & 7) == 0 || g_late_count < 32) {
+        uint32_t tmp[256];
+        std::memcpy(tmp, g_late_us, g_late_count * sizeof(uint32_t));
+        const uint32_t k = g_late_count * 99 / 100;
+        std::nth_element(tmp, tmp + k, tmp + g_late_count);
+        double cap_us = 3.0 * g_step_median_us + 250.0;
+        if (cap_us > 40000.0 || !g_step_median_us) cap_us = 40000.0;
+        g_latency_target = ((std::min)(tmp[k] + 250.0, cap_us)) * g_qpc_freq / 1e6;
+    }
+}
+
 // When to flip a frame whose boundary was `content` and which was ready at `ready_t` (flipping thread). The delay
 // learns only from steady frames: a step more than 2.5 times the recent median (or over 50 ms: loading screens, hitches)
 // says nothing about how long a frame takes, and once let in it held every later frame back. It stays under three
@@ -435,24 +460,9 @@ LONGLONG flip_target(LONGLONG content, LONGLONG ready_t, int mode) {
                 g_step_median_us = tmp[g_steps_count / 2];
             }
         }
-        const bool steady = step > 0 && step <= 50000 && (!g_step_median_us || step * 2 <= g_step_median_us * 5);
-        if (steady) {
-            // a frame held up on its way (a hitch after its boundary) counts as three steps at most
-            uint32_t late = to_us(ready_t - content);
-            if (g_step_median_us && late > 3 * g_step_median_us) late = 3 * g_step_median_us;
-            g_late_us[g_late_next] = late;
-            g_late_next = (g_late_next + 1) & 255;
-            if (g_late_count < 256) ++g_late_count;
-            if ((g_late_next & 7) == 0 || g_late_count < 32) {
-                uint32_t tmp[256];
-                std::memcpy(tmp, g_late_us, g_late_count * sizeof(uint32_t));
-                const uint32_t k = g_late_count * 99 / 100;
-                std::nth_element(tmp, tmp + k, tmp + g_late_count);
-                double cap_us = 3.0 * g_step_median_us + 250.0;
-                if (cap_us > 40000.0 || !g_step_median_us) cap_us = 40000.0;
-                g_latency_target = ((std::min)(tmp[k] + 250.0, cap_us)) * g_qpc_freq / 1e6;
-            }
-        }
+        // The frame's lateness is learned after its flip (learn_late, from flip_one): when it could first go, its copy
+        // into the back buffer included.
+        g_frame_steady = step > 0 && step <= 50000 && (!g_step_median_us || step * 2 <= g_step_median_us * 5);
         const double up = 0.25e-3 * g_qpc_freq, down = 0.01e-3 * g_qpc_freq;
         if (g_latency_target > g_latency) {
             g_latency = (std::min)(g_latency_target, g_latency + up);
@@ -1876,6 +1886,7 @@ void flip_one(const Flip& f, bool behind) {
     if (behind) target = 0;
     const bool held = target > qpc_now();
     if (held) pace_until(target);
+    LONGLONG copied = 0;  // when a copy we had to wait for was done
     if (!precopy) {
         std::lock_guard<std::mutex> g(g_d3d);
         put_in_back_buffer(f);  // copied now, just before its flip (the GPU does both in turn)
@@ -1884,9 +1895,11 @@ void flip_one(const Flip& f, bool behind) {
         if (d->back_event && SUCCEEDED(d->back_fence->SetEventOnCompletion(g_in_back_value, d->back_event))) {
             WaitForSingleObject(d->back_event, 100);
         }
+        copied = qpc_now();
         std::lock_guard<std::mutex> g(g_spacing_lock);
         ++g_copy_waits;
     }
+    if (g_pacing.load() == 1) learn_late(f.content, copied > f.ready ? copied : f.ready);
     HRESULT hr = S_OK;
     {
         std::lock_guard<std::mutex> g(g_d3d);

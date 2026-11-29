@@ -562,6 +562,33 @@ void route_to_dxvk() {
     // ReversedDepth: DXVK keeps the game's 24-bit depth buffers in 32-bit float ones (as it always does on GPUs
     // without 24-bit depth, AMD's among them), with stencil and multisampling as before.
     if (settings().reversed_depth) dxvk_add_option("d3d9.useD32forD24", "True");  // only read when DXVK loads
+    // DxvkMaxFrameLatency: unless the player's dxvk.conf next to the game says otherwise (DXVK_CONFIG is checked by
+    // dxvk_add_option itself).
+    const int latency = settings().dxvk_max_frame_latency;
+    if (latency > 0 && latency <= 16) {
+        bool in_conf = false;
+        FILE* conf = nullptr;
+        wchar_t conf_path[MAX_PATH];
+        _snwprintf_s(conf_path, _TRUNCATE, L"%sdxvk.conf", dir);
+        if (_wfopen_s(&conf, conf_path, L"r") == 0 && conf) {
+            char line[512];
+            while (fgets(line, sizeof(line), conf)) {
+                const char* p = line;
+                while (*p == ' ' || *p == '\t') ++p;
+                if (*p != '#' && std::strstr(p, "d3d9.maxFrameLatency")) in_conf = true;
+            }
+            fclose(conf);
+        }
+        if (in_conf) {
+            LOG_INFO("DXVK: dxvk.conf sets d3d9.maxFrameLatency; DxvkMaxFrameLatency = %d left out", latency);
+        } else {
+            char v[8];
+            std::snprintf(v, sizeof(v), "%d", latency);
+            dxvk_add_option("d3d9.maxFrameLatency", v);
+            LOG_INFO("DXVK: the game may queue %d frame%s ahead of the graphics card (DxvkMaxFrameLatency)", latency,
+                     latency == 1 ? "" : "s");
+        }
+    }
     g_dxvk_active = dxvk_route(path, settings().dxvk_exclusive_fullscreen, settings().dxvk_dxgi_present);
 }
 
