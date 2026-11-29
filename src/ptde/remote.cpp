@@ -2697,6 +2697,14 @@ bool run_more(const std::vector<std::string>& t) {
             snap_cap_found() ? "unlifted frames on the ground capped too, as up to 3.2.0" : "only put-backs capped");
         return true;
     }
+    if (c == "npcvel") {
+        // npcvel 0|2: FixStepDown's velocity rules for bodies other than the local player's (0 none, 2 all as in the
+        // 3.2.0 test builds).
+        if (t.size() > 1) snap_set_other_bodies(static_cast<int>(num(1, 0)));
+        out("npcvel %d (velocity rules for other bodies: %s)", snap_other_bodies(),
+            snap_other_bodies() == 2 ? "all" : "none, the game's own");
+        return true;
+    }
     if (c == "gstate" && t.size() > 1) {
         // gstate ENTITY: a character's physics body flags, velocities and FixStepDown's retail clock record.
         const int id = static_cast<int>(num(1, 0));

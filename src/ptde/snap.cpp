@@ -263,6 +263,34 @@ bool carried_velocity(const uint8_t* body) {
     return body[0x1CC] == 1 || body[0x1CF] != 0 || (body[0x55] != 0 && body[0x32] == 0);
 }
 
+// The local player's physics body ([[[[WorldChrMan] + 4]] + 0x28] + 0x1C), or nullptr.
+const void* local_player_body() {
+    __try {
+        const uint32_t wcm = *reinterpret_cast<const uint32_t*>(0x0137DC70);
+        if (!wcm) return nullptr;
+        const uint32_t first = *reinterpret_cast<const uint32_t*>(wcm + 4);
+        if (!first) return nullptr;
+        const uint32_t chr = *reinterpret_cast<const uint32_t*>(first);
+        if (!chr) return nullptr;
+        const uint32_t ctrl = *reinterpret_cast<const uint32_t*>(chr + 0x28);
+        if (!ctrl) return nullptr;
+        return reinterpret_cast<const void*>(*reinterpret_cast<const uint32_t*>(ctrl + 0x1C));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// The velocity rules below (the retail frame's gravity and per-frame terms, the air and the jump on the retail
+// clock, the held velocity's chains, the landing carry) are for the local player's body. Every other body works its
+// velocity out as the game does, each frame for itself (as up to 3.1.0), and keeps the ledge rules. The chains
+// replace the velocity the game keeps at [+0xC0], which it takes as the body's velocity while [+0x1CF] is set. The
+// game sets that flag for a jump, and also for a character another game moves (0xE69970: [chr+0x1FD] bit 0x40):
+// every enemy in a co-op session has it at some point, and it stays set until the body lands (0xEC037E). For such a
+// body the chains held the velocity of a copy that stood still, zero, and fed it back each frame, so the enemy never
+// moved again in either game (its animations played on the spot; user report 2026-11-28, Prepare to Co-op 2.8.0
+// test builds; the solo game was not affected). 2 (RemoteControl `npcvel`): every body as before (comparisons).
+volatile long g_other_bodies = 0;
+
 // Before a body's velocity is worked out (the stub in front of the call at 0xEC3B92).
 void __cdecl velocity_begin(const uint8_t* body, const uint8_t* info) {
     float dt = 0.0f;
@@ -274,6 +302,13 @@ void __cdecl velocity_begin(const uint8_t* body, const uint8_t* info) {
     }
     GroundState* st = ground_slot(body, GetTickCount64());
     if (!st) {
+        fixes_velocity_step(0);
+        return;
+    }
+    if (g_other_bodies != 2 && body != local_player_body()) {
+        st->vel_seen = false;
+        st->carry = false;
+        st->air = false;
         fixes_velocity_step(0);
         return;
     }
@@ -837,7 +872,12 @@ void snap_frame_begin(const void* body, float dt, const float* pos) {
         *reach = st->written;
         return;
     }
-    {
+    if (g_other_bodies != 2 && body != local_player_body()) {
+        // Not the local player's body: no landing carry (see velocity_begin).
+        st->carry = false;
+        st->air = false;
+        st->vel_seen = false;
+    } else {
         // The landing carry: the speed over the ground this frame moves with (the velocity function has set it).
         const auto* b = static_cast<const uint8_t*>(body);
         uint8_t* proxy = *reinterpret_cast<uint8_t* const*>(b + 0x38);
@@ -991,6 +1031,10 @@ void snap_clock_counts(long* lookaheads, long* dooms, long* held) {
 void snap_set_carry(bool on) { g_carry = on ? 1 : 0; }
 
 void snap_set_cap_found(bool on) { g_cap_found = on ? 1 : 0; }
+
+void snap_set_other_bodies(int mode) { g_other_bodies = mode; }
+
+int snap_other_bodies() { return static_cast<int>(g_other_bodies); }
 
 bool snap_cap_found() { return g_cap_found != 0; }
 

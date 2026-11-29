@@ -28,6 +28,10 @@ void snap_clock_counts(long* lookaheads, long* dooms, long* held);
 void snap_set_carry(bool on);
 // The ladder-exit cap also on unlifted frames that found ground (the rule up to 3.2.0; comparisons only).
 void snap_set_cap_found(bool on);
+// The retail clock's velocity rules for bodies other than the local player's: 0 none (the default), 2 all (the rule
+// of the 3.2.0 test builds; comparisons only).
+void snap_set_other_bodies(int mode);
+int snap_other_bodies();
 bool snap_cap_found();
 void snap_carry_counts(long* landings, long* frames, long* jumps, long* ended, long* deferred);
 // Comparisons (RemoteControl `stepdown N`): 0 off, 1 the retail clock (the default), 2 the rule of 2.0.0 to 3.1.0,

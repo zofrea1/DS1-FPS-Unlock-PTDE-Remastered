@@ -2157,6 +2157,30 @@ VelocityFn g_velocity_fn = nullptr;
 std::atomic_flag g_velocity_lock = ATOMIC_FLAG_INIT;
 std::atomic<int> g_velocity_state{0};
 
+// The local player's physics body ([[[WorldChrMan] + 0x68] + 0x68] + 0x28), or nullptr.
+const uint8_t* local_player_body() {
+    __try {
+        const uintptr_t world = *reinterpret_cast<const uintptr_t*>(image_rva(0x1C77E50));
+        if (!world) return nullptr;
+        const uintptr_t chr = *reinterpret_cast<const uintptr_t*>(world + 0x68);
+        if (!chr) return nullptr;
+        const uintptr_t ctrl = *reinterpret_cast<const uintptr_t*>(chr + 0x68);
+        if (!ctrl) return nullptr;
+        return *reinterpret_cast<const uint8_t* const*>(ctrl + 0x28);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// The velocity rules (the retail frame's gravity, the air and the jump on the retail clock, the held velocity's
+// chains, the landing carry) are for the local player's body; every other body works its velocity out as the game
+// does, each frame for itself, and keeps the ledge rules. The chains replace the velocity the game keeps at [+0xD0],
+// which it takes as the body's velocity while [+0x1F3] is set: for a jump, and also for a character another game
+// moves. In Prepare to Die Edition's co-op that froze every enemy in place (the chains held a standing copy's zero
+// and fed it back each frame; 2026-11-28); Remastered's own online play has such characters too. 2 (`npcvel`): every
+// body as before (comparisons).
+std::atomic<int> g_other_bodies{0};
+
 void velocity_call(uint8_t* body, float* out, void* movement, uint8_t* info) {
     float dt = 0.0f;
     if (info) {
@@ -2168,6 +2192,12 @@ void velocity_call(uint8_t* body, float* out, void* movement, uint8_t* info) {
         g_step_down_mode.load(std::memory_order_relaxed) == 1 &&
         g_step_wrapped.load(std::memory_order_relaxed) != 0 && dt > 0.0f && dt < frame * 0.999f) {
         st = ground_slot(body, GetTickCount64());
+    }
+    if (st && g_other_bodies.load(std::memory_order_relaxed) != 2 && body != local_player_body()) {
+        st->vel_seen = false;
+        st->carry = false;
+        st->air = false;
+        st = nullptr;
     }
     if (!st) {
         g_velocity_fn(body, out, movement, info);
@@ -2323,7 +2353,12 @@ void ground_frame_begin(uint8_t* body, float dt, const float* pos) {
         *reach = st->written;
         return;
     }
-    {
+    if (g_other_bodies.load(std::memory_order_relaxed) != 2 && body != local_player_body()) {
+        // Not the local player's body: no landing carry (see velocity_call).
+        st->carry = false;
+        st->air = false;
+        st->vel_seen = false;
+    } else {
         // The landing carry: the speed over the ground this frame moves with (the velocity function has set it).
         const bool carry_on = g_land_carry.load(std::memory_order_relaxed) != 0;
         uint8_t* proxy = *reinterpret_cast<uint8_t* const*>(body + 0x38);
