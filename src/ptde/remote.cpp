@@ -2806,6 +2806,20 @@ void run(const std::string& line) {
         out("sfxlive sway %ld actions %ld", num(1, 1), num(2, 1));
         return;
     }
+    if (c == "camrec" && t.size() > 2) {  // outside the chain below (its nesting is at the compiler's limit)
+        // camrec SECONDS NAME: the follow camera after each update to fpsu-camrec-NAME.csv (yaw, recentre, boost ...).
+        camera_record(std::atof(t[1].c_str()), t[2].c_str());
+        out("camrec %s %s", t[1].c_str(), t[2].c_str());
+        return;
+    }
+    if (c == "camfix" || c == "camsettle") {  // outside the chain below
+        // camfix 0|1: the follow camera's frame-time fix off (the game's per-frame weights) or on.
+        // camsettle 0|1: the yaw settle scaled as a blend weight (up to 3.2.0) or as the kept share it is.
+        if (c == "camfix") camera_set_enabled(num(1, 1) != 0);
+        if (c == "camsettle") camera_set_settle_kept(num(1, 1) != 0);
+        out("%s %ld", c.c_str(), num(1, 1));
+        return;
+    }
     if (c == "fxalign" && t.size() > 4) {  // outside the chain below (its nesting is at the compiler's limit)
         resolution_set_fx_align(static_cast<float>(std::atof(t[1].c_str())), static_cast<float>(std::atof(t[2].c_str())),
                                 static_cast<float>(std::atof(t[3].c_str())), static_cast<float>(std::atof(t[4].c_str())));

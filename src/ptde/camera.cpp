@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -124,6 +125,13 @@ void scale_camera(void* object, float dt) {
 float g_gain_n = 1.0f;      // dt * 30 of the update in flight
 float g_fmul_tmp = 0.0f;    // operand for the redirected fmul
 alignas(8) double g_dist_k = 0.1;
+// The yaw settle [+0x1A0] is not a blend weight but the share of the gap it keeps: the update sets the yaw to
+// ref + (yaw - ref) * [+0x1A0] (0xF079D3, after the camera recentre and between stick turns). A kept share k over n
+// frames is k^n. Up to 3.2.0 it went through gain_thunk as a weight, 1 - (1 - k)^n, which at n = 1 (30 FPS) is the
+// same and above it keeps far less: at 60 FPS 0.16 a frame instead of 0.55, at 240 FPS 0.04 instead of 0.86, so the
+// yaw snapped to its reference several times faster than the game's own 30 FPS settle. 0: the old way (diagnostics,
+// RemoteControl `camsettle 0`).
+volatile long g_settle_kept = 1;
 
 // stdcall(raw weight bits) -> eax = scaled weight bits. Preserves every other register and the flags.
 __declspec(naked) void gain_thunk() {
@@ -161,14 +169,56 @@ __declspec(naked) void gain_thunk() {
     }
 }
 
+// stdcall(raw kept-share bits) -> eax = k^n. Preserves every other register and the flags.
+__declspec(naked) void kept_thunk() {
+    __asm {
+        mov eax, [esp + 4]
+        pushfd
+        cmp dword ptr [g_enabled], 0
+        je done
+        cmp dword ptr [g_settle_kept], 0
+        je as_weight
+        test eax, eax
+        jle done                 // k <= 0: unchanged
+        cmp eax, 0x3F800000
+        jge done                 // k >= 1: unchanged
+        sub esp, 4
+        fld dword ptr [g_gain_n] // n
+        fld dword ptr [esp + 12] // k, n
+        fyl2x                    // y = n * log2(k)
+        fld st(0)                // y, y
+        frndint                  // i, y
+        fsub st(1), st           // i, f = y - i
+        fxch st(1)               // f, i
+        f2xm1                    // 2^f - 1, i
+        fld1
+        faddp st(1), st          // 2^f, i
+        fscale                   // 2^y, i
+        fstp st(1)               // k^n
+        fstp dword ptr [esp]
+        mov eax, [esp]
+        add esp, 4
+        jmp done
+    as_weight:
+        popfd
+        push eax
+        call gain_thunk          // the old treatment (diagnostics)
+        ret 4
+    done:
+        popfd
+        ret 4
+    }
+}
+
 struct GainSite {
     uint32_t va;
     uint32_t offset;  // camera field
     int xmm;          // destination register of `movss xmmN, [ebx+offset]`, or -1 for `fmul dword ptr [ebx+offset]`
+    bool kept = false;  // a kept share of the gap (k^n), not a blend weight
 };
 const GainSite kGainSites[] = {
     {0x00F0B5F3, 0x1A4, 0}, {0x00F0B5FD, 0x1C0, 0}, {0x00F0B61A, 0x1B0, 1}, {0x00F0B624, 0x1C4, 1},
-    {0x00F04FA5, 0x190, 0}, {0x00F079D3, 0x1A0, -1}, {0x00F075D2, 0x234, 2}, {0x00F076CA, 0x234, 2},
+    {0x00F04FA5, 0x190, 0}, {0x00F079D3, 0x1A0, -1, true}, {0x00F075D2, 0x234, 2}, {0x00F076CA, 0x234, 2},
     {0x00F06EEB, 0x288, 2}, {0x00F06F31, 0x288, 2}, {0x00F02814, 0x320, 2}, {0x00F02859, 0x320, 2},
     {0x00F02892, 0x320, 2}, {0x00F028D1, 0x320, 2}, {0x00F0297B, 0x320, 2}, {0x00F0C64C, 0x130, 0},
 };
@@ -229,8 +279,8 @@ bool install_gain_sites() {
         emit({0x50});                                   // push eax
         emit({0xFF, 0xB3});                             // push dword ptr [ebx+offset]
         emit32(g.offset);
-        emit({0xE8});                                   // call gain_thunk
-        emit_rel(reinterpret_cast<uint32_t>(&gain_thunk));
+        emit({0xE8});                                   // call gain_thunk (kept_thunk for a kept share)
+        emit_rel(reinterpret_cast<uint32_t>(g.kept ? &kept_thunk : &gain_thunk));
         if (g.xmm < 0) {
             emit({0xA3});                               // mov [g_fmul_tmp], eax
             emit32(reinterpret_cast<uint32_t>(&g_fmul_tmp));
@@ -287,6 +337,81 @@ void spin_held(void* camera) {
     }
 }
 
+// Diagnostics (RemoteControl `camrec SECONDS NAME`): the follow camera after each update, to fpsu-camrec-NAME.csv.
+struct CamRow {
+    double t;
+    float dt, yaw, pitch, ref, timer, target, boost, hold, settle, fwd[3], pos[3];
+    uint8_t locked, request, recentring;
+};
+CamRow* g_rec = nullptr;
+volatile long g_rec_n = 0;
+long g_rec_cap = 0;
+double g_rec_until = 0;
+char g_rec_name[64] = "";
+LARGE_INTEGER g_rec_freq{};
+
+double rec_now() {
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return static_cast<double>(c.QuadPart) / static_cast<double>(g_rec_freq.QuadPart);
+}
+
+void rec_flush() {
+    char path[MAX_PATH];
+    GetModuleFileNameA(nullptr, path, MAX_PATH);
+    char* slash = std::strrchr(path, '\\');
+    if (slash) slash[1] = 0;
+    strncat_s(path, "fpsu-camrec-", _TRUNCATE);
+    strncat_s(path, g_rec_name, _TRUNCATE);
+    strncat_s(path, ".csv", _TRUNCATE);
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "w") == 0 && f) {
+        std::fprintf(f, "t,dt,yaw,pitch,ref,timer,target,boost,hold,settle,fx,fy,fz,px,py,pz,locked,request,recentring\n");
+        const double t0 = g_rec_n ? g_rec[0].t : 0.0;
+        for (long i = 0; i < g_rec_n; ++i) {
+            const CamRow& r = g_rec[i];
+            std::fprintf(f, "%.5f,%.5f,%.5f,%.5f,%.5f,%.4f,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%u,%u,%u\n",
+                         r.t - t0, r.dt, r.yaw, r.pitch, r.ref, r.timer, r.target, r.boost, r.hold, r.settle, r.fwd[0],
+                         r.fwd[1], r.fwd[2], r.pos[0], r.pos[1], r.pos[2], r.locked, r.request, r.recentring);
+        }
+        std::fclose(f);
+    }
+    LOG_INFO("camrec %s: %ld updates to %s", g_rec_name, g_rec_n, path);
+    g_rec_until = 0;
+}
+
+void rec_row(void* camera, float dt) {
+    if (g_rec_until == 0 || !g_rec) return;
+    const double t = rec_now();
+    if (t > g_rec_until || g_rec_n >= g_rec_cap) {
+        rec_flush();
+        return;
+    }
+    __try {
+        const uint8_t* c = static_cast<const uint8_t*>(camera);
+        CamRow& r = g_rec[g_rec_n];
+        r.t = t;
+        r.dt = dt;
+        r.yaw = *reinterpret_cast<const float*>(c + 0x140);
+        r.pitch = *reinterpret_cast<const float*>(c + 0x144);
+        r.ref = *reinterpret_cast<const float*>(c + 0x150);
+        r.timer = *reinterpret_cast<const float*>(c + 0x264);
+        r.target = *reinterpret_cast<const float*>(c + 0x26C);
+        r.boost = *reinterpret_cast<const float*>(c + 0x130);
+        r.hold = *reinterpret_cast<const float*>(c + 0x134);
+        r.settle = *reinterpret_cast<const float*>(c + 0x1A0);
+        for (int k = 0; k < 3; ++k) {
+            r.fwd[k] = *reinterpret_cast<const float*>(c + 0x30 + 4 * k);
+            r.pos[k] = *reinterpret_cast<const float*>(c + 0x40 + 4 * k);
+        }
+        r.locked = c[0x260];
+        r.request = c[0x262];
+        r.recentring = c[0x263];
+        ++g_rec_n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 void __stdcall follow_stub(void* camera, float dt, void* chr, void* extra) {
     g_follow_cam = reinterpret_cast<uint32_t>(camera);
     if (g_hold) {
@@ -304,11 +429,23 @@ void __stdcall follow_stub(void* camera, float dt, void* chr, void* extra) {
     g_dist_k = g_enabled ? 1.0 - std::pow(1.0 - 0.1, n) : 0.1;
     scale_camera(camera, dt);
     g_orig(camera, dt, chr, extra);
+    rec_row(camera, dt);
 }
 
 }  // namespace
 
 void camera_set_hold(bool on) { g_hold = on ? 1 : 0; }
+void camera_set_settle_kept(bool on) { g_settle_kept = on ? 1 : 0; }
+void camera_record(double seconds, const char* name) {
+    if (!g_rec) {
+        g_rec_cap = 20000;
+        g_rec = new CamRow[g_rec_cap];
+        QueryPerformanceFrequency(&g_rec_freq);
+    }
+    g_rec_n = 0;
+    strncpy_s(g_rec_name, name && *name ? name : "x", _TRUNCATE);
+    g_rec_until = rec_now() + seconds;
+}
 uint32_t camera_follow_ptr() { return g_follow_cam; }
 void camera_set_spin(float deg_per_frame, float dx, float dy, float dz) {
     g_spin = deg_per_frame;

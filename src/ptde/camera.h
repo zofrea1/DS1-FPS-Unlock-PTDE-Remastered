@@ -17,3 +17,7 @@ void camera_set_hold(bool on);  // diagnostics: the follow camera left where it 
 uint32_t camera_follow_ptr();
 void camera_set_spin(float deg_per_frame, float dx = 0.0f, float dy = 0.0f, float dz = 0.0f);  // diagnostics: the held camera turned about the vertical each frame   // diagnostics: the follow camera object last updated
 bool camera_enabled();
+// Diagnostics (RemoteControl): the yaw settle as a kept share (fixed, 1) or as a blend weight (up to 3.2.0, 0); the
+// follow camera after each update recorded for `seconds` to fpsu-camrec-NAME.csv in the game folder.
+void camera_set_settle_kept(bool on);
+void camera_record(double seconds, const char* name);
