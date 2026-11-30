@@ -25,6 +25,8 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <mutex>
+#include <string>
 
 #pragma comment(lib, "user32.lib")
 
@@ -3389,6 +3391,82 @@ bool copy_camera_trace(const uint8_t* cam, float step, CameraTrace* out) {
     }
 }
 
+// Diagnostics (harness `camrec SECONDS NAME`): the follow camera after each update, to fpsu-camrec-NAME.csv next to
+// the DLL (the same columns as PTDE's; Remastered's yaw weight is +0x23C).
+struct CamRow {
+    double t;
+    float dt, yaw, pitch, ref, timer, target, boost, hold, settle, fwd[3], pos[3];
+    uint8_t locked, request, recentring;
+};
+CamRow* g_camrec = nullptr;
+long g_camrec_n = 0;
+long g_camrec_cap = 0;
+std::atomic<double> g_camrec_until{0.0};
+std::wstring g_camrec_path;
+std::mutex g_camrec_mu;
+
+double camrec_now() {
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart);
+}
+
+void camrec_flush() {
+    FILE* f = _wfopen(g_camrec_path.c_str(), L"w");
+    if (f) {
+        std::fprintf(f, "t,dt,yaw,pitch,ref,timer,target,boost,hold,settle,fx,fy,fz,px,py,pz,locked,request,recentring\n");
+        const double t0 = g_camrec_n ? g_camrec[0].t : 0.0;
+        for (long i = 0; i < g_camrec_n; ++i) {
+            const CamRow& r = g_camrec[i];
+            std::fprintf(f, "%.5f,%.5f,%.5f,%.5f,%.5f,%.4f,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%u,%u,%u\n",
+                         r.t - t0, r.dt, r.yaw, r.pitch, r.ref, r.timer, r.target, r.boost, r.hold, r.settle, r.fwd[0],
+                         r.fwd[1], r.fwd[2], r.pos[0], r.pos[1], r.pos[2], r.locked, r.request, r.recentring);
+        }
+        std::fclose(f);
+    }
+    LOG_INFO("[cmd] camrec: %ld updates written", g_camrec_n);
+    g_camrec_until.store(0.0);
+}
+
+bool camrec_copy(const uint8_t* c, float step, CamRow* r) {
+    __try {
+        auto f = [c](uint32_t o) { return *reinterpret_cast<const volatile float*>(c + o); };
+        r->dt = step;
+        r->yaw = f(0x140);
+        r->pitch = f(0x144);
+        r->ref = f(0x150);
+        r->timer = f(0x264);
+        r->target = f(0x26C);
+        r->boost = f(0x130);
+        r->hold = f(0x134);
+        r->settle = f(0x1A0);
+        for (int k = 0; k < 3; ++k) {
+            r->fwd[k] = f(0x30 + 4 * k);
+            r->pos[k] = f(0x40 + 4 * k);
+        }
+        r->locked = c[0x260];
+        r->request = c[0x262];
+        r->recentring = c[0x263];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void camrec_row(void* camera, float step) {
+    if (g_camrec_until.load(std::memory_order_relaxed) == 0.0 || !camera) return;
+    std::lock_guard<std::mutex> lock(g_camrec_mu);
+    const double t = camrec_now();
+    if (t > g_camrec_until.load() || g_camrec_n >= g_camrec_cap) {
+        camrec_flush();
+        return;
+    }
+    CamRow& r = g_camrec[g_camrec_n];
+    r.t = t;
+    if (camrec_copy(static_cast<const uint8_t*>(camera), step, &r)) ++g_camrec_n;
+}
+
 void hook_follow(void* camera, float step, void* chr, void* extra) {
     if (g_cam_gain_n && g_cam_dist_k) {
         const double rate = g_camera_ptde_speed.load(std::memory_order_relaxed) != 0 ? 30.0 : 60.0;
@@ -3399,6 +3477,7 @@ void hook_follow(void* camera, float step, void* chr, void* extra) {
     }
     scale_follow_camera(camera, step);
     g_follow(camera, step, chr, extra);
+    camrec_row(camera, step);
     if (trace_active() && camera) {
         g_cam_trace.chr = chr;
         g_cam_trace_valid.store(copy_camera_trace(static_cast<const uint8_t*>(camera), step, &g_cam_trace) ? 1 : 0,
@@ -3829,7 +3908,11 @@ bool patch_turn() {
 //   [+0x1C0] / [+0x1C4]  look-at point toward its target while locked on (0.4 / 0.3)
 //   [+0x1A4] / [+0x1B0]  the same with no lock-on (0.1 / 0.03; +0x1A4 itself eases toward +0x1A8)
 //   [+0x190]             pivot following the character (0.1; eases toward +0x194)
-//   [+0x1A0]             yaw settling back to the reference yaw (0.3)
+//   [+0x1A0]             yaw settling back to the reference yaw (0.3): not a weight but the share of the gap it
+//                        keeps, yaw = ref + (yaw - ref) * [+0x1A0] (0x238A42). A kept share k over n frames is
+//                        k^n; up to 3.2.0 it got 1 - (1 - k)^n like the weights, the same at n = 1 and far less
+//                        kept above it (at 240 FPS 0.09 a frame instead of 0.74), so the settle ran several times
+//                        faster than the game's own. PTDE has the same (src/ptde/camera.cpp, kept_thunk).
 //   [+0x238]             automatic turn toward the walking direction (0.06)
 //   [+0x288]             stick input smoothing
 //   [+0x320]             camera parameter changes: distance, height, look-at offset, FOV (0.05)
@@ -3848,6 +3931,7 @@ bool patch_turn() {
 constexpr uint32_t kCamGainSites[] = {0x2396B7, 0x2396C1, 0x2396D5, 0x2396DF, 0x237708, 0x238A42, 0x238894, 0x238982,
                                       0x238316, 0x238341, 0x236DF3, 0x236E1C, 0x236E41, 0x236E89, 0x236EEA, 0x239943};
 constexpr uint32_t kCamDistSite = 0x236F10;  // mulss xmm1, dword ptr [rip+disp] (0.1)
+constexpr uint32_t kCamKeptShare = 0x1A0;    // the yaw settle: a kept share of the gap, scaled as k^n
 
 // Decodes `F3 [REX] 0F 10|59 modrm(10 reg 110) disp32` (movss/mulss xmmN, [rsi+disp32]).
 bool decode_cam_gain_load(const uint8_t* p, size_t* size, uint8_t* op, int* reg, uint32_t* disp) {
@@ -3940,12 +4024,18 @@ bool patch_camera_gains() {
         emit32(0x3F800000);
         emit({0x7D, 0x00});                                  // jge raw (patched below)
         uint8_t* jge = p - 1;
+        const bool kept = s.disp == kCamKeptShare;           // k^n instead of 1 - (1 - w)^n
         emit({0xD9, 0x05});                                  // fld dword ptr [n]
         emit_rel(n_slot);
-        emit({0xD9, 0xE8});                                  // fld1
-        emit({0xD8, 0xA6});                                  // fsub dword ptr [rsi+disp]   1 - w, n
-        emit32(s.disp);
-        emit({0xD9, 0xF1});                                  // fyl2x                      y = n log2(1 - w)
+        if (kept) {
+            emit({0xD9, 0x86});                              // fld dword ptr [rsi+disp]    k, n
+            emit32(s.disp);
+        } else {
+            emit({0xD9, 0xE8});                              // fld1
+            emit({0xD8, 0xA6});                              // fsub dword ptr [rsi+disp]   1 - w, n
+            emit32(s.disp);
+        }
+        emit({0xD9, 0xF1});                                  // fyl2x                      y = n log2(1 - w) (or k)
         emit({0xD9, 0xC0});                                  // fld st(0)
         emit({0xD9, 0xFC});                                  // frndint                    i, y
         emit({0xD9, 0xC9});                                  // fxch st(1)                 y, i
@@ -3954,10 +4044,12 @@ bool patch_camera_gains() {
         emit({0xD9, 0xE8});                                  // fld1
         emit({0xDE, 0xC1});                                  // faddp st(1), st(0)         2^f, i
         emit({0xD9, 0xFD});                                  // fscale                     2^y, i
-        emit({0xDD, 0xD9});                                  // fstp st(1)                 (1 - w)^n
-        emit({0xD9, 0xE0});                                  // fchs
-        emit({0xD9, 0xE8});                                  // fld1
-        emit({0xDE, 0xC1});                                  // faddp st(1), st(0)         1 - (1 - w)^n
+        emit({0xDD, 0xD9});                                  // fstp st(1)                 (1 - w)^n (or k^n)
+        if (!kept) {
+            emit({0xD9, 0xE0});                              // fchs
+            emit({0xD9, 0xE8});                              // fld1
+            emit({0xDE, 0xC1});                              // faddp st(1), st(0)         1 - (1 - w)^n
+        }
         emit({0xD9, 0x1D});                                  // fstp dword ptr [value]
         emit_rel(value_slot);
         emit({0x9D});                                        // popfq
@@ -6729,6 +6821,17 @@ bool graze_trace_take(const void* mc, GrazeTrace* out) {
     *out = slot.data;
     slot.data = GrazeTrace();
     return true;
+}
+
+void camera_record(double seconds, const std::wstring& path) {
+    std::lock_guard<std::mutex> lock(g_camrec_mu);
+    if (!g_camrec) {
+        g_camrec_cap = 40000;
+        g_camrec = new CamRow[g_camrec_cap];
+    }
+    g_camrec_n = 0;
+    g_camrec_path = path;
+    g_camrec_until.store(camrec_now() + seconds);
 }
 
 bool camera_trace(CameraTrace* out) {

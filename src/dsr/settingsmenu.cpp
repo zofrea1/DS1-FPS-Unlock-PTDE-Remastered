@@ -619,6 +619,19 @@ int g_shots_left = 0, g_shots_index = 0, g_shots_ms = 100;
 unsigned g_sfx_group = 0;
 ULONGLONG g_shots_next = 0;
 
+// camrec SECONDS NAME: the follow camera after each update to fpsu-camrec-NAME.csv (yaw, recentre, boost ...). Apart
+// from harness_command, whose __try allows no objects.
+bool camrec_command(const std::string& cmd) {
+    if (cmd.rfind("camrec ", 0) != 0) return false;
+    double secs = 3.0;
+    char nm[64] = "x";
+    sscanf_s(cmd.c_str() + 7, "%lf %63s", &secs, nm, static_cast<unsigned>(sizeof(nm)));
+    const std::string n(nm);
+    camera_record(secs, g_dir + L"fpsu-camrec-" + std::wstring(n.begin(), n.end()) + L".csv");
+    LOG_INFO("[cmd] camrec %.1f s %s", secs, nm);
+    return true;
+}
+
 bool harness_command(const std::string& cmd) {
     if (!FPSU_DIAGNOSTICS) return false;
     if (cmd == "fakefocus 1" || cmd == "fakefocus 0") {
@@ -636,6 +649,7 @@ bool harness_command(const std::string& cmd) {
         LOG_INFO("[cmd] fakefocus %c (game window %p)", cmd.back(), static_cast<void*>(harness_game_window()));
         return true;
     }
+    if (camrec_command(cmd)) return true;
     float v[4] = {};
     int ms = 0;
     char name[64] = {};

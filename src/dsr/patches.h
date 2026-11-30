@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 // Installs the framerate patches. The game executable on disk is not modified.
 // Returns false when this executable is not the supported build.
 bool patches_apply();
@@ -43,6 +45,8 @@ struct CameraTrace {
     const void* chr = nullptr;  // the character the camera follows (the update's third argument)
 };
 bool camera_trace(CameraTrace* out);
+// Diagnostics (harness `camrec SECONDS NAME`): the follow camera after each update for `seconds`, to `path` (CSV).
+void camera_record(double seconds, const std::wstring& path);
 
 // The sprint graze check (fn 0x379B10) as seen since the last call for this move control (for the trace):
 // how many times it ran, and for the first two runs the caller (RVA of the return address), the thread,
