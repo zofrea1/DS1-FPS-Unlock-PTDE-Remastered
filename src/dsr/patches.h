@@ -18,6 +18,8 @@ int step_down_mode(int set, long counts[3]);
 // air from a retail frame's start) off (0) / on (1), any other value only reports; counts: landings carried,
 // frames moved at a landing's speed, jumps that started a retail frame, frames kept out of the air.
 int land_carry(int set, long counts[4]);
+// Diagnostics: how many sprint stamina ticks FixStaminaTick has carried the leftover of.
+long stamina_tick_count();
 // Diagnostics: FixStepDown's ladder-exit cap also on flagged frames that found ground (1, the rule up to 3.2.0) or
 // only on put-backs (0, the default); any other value only reads.
 int snap_cap_found(int set);

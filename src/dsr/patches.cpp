@@ -969,22 +969,86 @@ bool patch_objgauge_log() {
     return true;
 }
 
-// Sprint stamina drain. The character update (fn 0x31FCA0) keeps a timer at [chr+0x1F0]: while the
-// character is spending stamina it adds the frame time, and when the sum reaches the interval
-// (0.1 s) it takes one tick off the stamina and then SETS THE TIMER TO ZERO. The leftover of the last
-// frame is thrown away, so the real interval is 0.1 s rounded up to a whole number of frames: 115 ms
-// at 61 FPS (8.7 ticks a second), 108 ms at 120, 104 ms at 240 and exactly 100 ms at 60. The store
-// that zeroes the timer becomes a call that subtracts the interval from the timer instead, which makes
-// the drain 10 ticks a second at any frame rate.
-constexpr uint32_t kTickCompareRva = 0x31FD6B;  // comiss xmm0, [rip + interval]
-constexpr uint32_t kTickResetRva = 0x31FD7F;    // mov [rsi + 0x1F0], r13d
+// Sprint stamina drain. The character update (fn 0x31FCA0; rcx = character, xmm1 = step) keeps a
+// timer at [chr+0x1F0]: while the character is spending stamina it adds the frame time ([chr+0x458], kept at
+// [chr+0x160]), and when the sum reaches the interval (0.1 s) it takes one tick off the stamina and then SETS THE
+// TIMER TO ZERO. The leftover of the last frame is thrown away, so the real interval is 0.1 s rounded up to a whole
+// number of frames: 115 ms at 61 FPS (8.7 ticks a second), 108 ms at 120, 104 ms at 240 and exactly 100 ms at 60.
+// Up to 3.2.0 the store that zeroes the timer (0x31FD7F) was a call that subtracted the interval instead, but that
+// function is one Remastered's protection (Arxan) checks: it put the store back about 20 seconds into play and the
+// fix stopped (found 2026-12-01). Now the update is wrapped where it is called (its three callers: a call at
+// 0x357258, a tail jump at 0x34A5E9 and the vtable slot 0x131E0A0) and nothing inside it changes: after the update,
+// a timer that went from T to zero while T + step reached the interval was a tick, and it is set to
+// T + step - interval, what the old call left there. A timer that was exactly zero before the update (only a step
+// of 0.1 s or more could tick it) is left as the game left it. The same drain, 10 ticks a second at any frame rate.
+constexpr uint32_t kStaminaUpdate = 0x31FCA0;
+constexpr uint32_t kTickCompareRva = 0x31FD6B;      // comiss xmm0, [rip + interval]
+constexpr uint32_t kTickResetRva = 0x31FD7F;        // mov [rsi + 0x1F0], r13d (checked, not changed)
+constexpr uint32_t kStaminaUpdateCall = 0x357258;    // call 0x31FCA0
+constexpr uint32_t kStaminaUpdateJump = 0x34A5E9;    // jmp 0x31FCA0 (a tail call)
+constexpr uint32_t kStaminaUpdateSlot = 0x131E0A0;   // vtable slot holding 0x31FCA0
+constexpr uint32_t kStaminaTimer = 0x1F0;
+constexpr uint32_t kStaminaStep = 0x160;
 std::atomic<int> g_stamina_tick_state{0};
+
+using ChrUpdateFn = void (*)(void*, float);
+ChrUpdateFn g_chr_update = nullptr;
+float g_stamina_interval = 0.1f;
+std::atomic<long> g_stamina_carried{0};
+
+bool chr_float(void* chr, uint32_t offset, float* out) {
+    __try {
+        *out = *reinterpret_cast<volatile float*>(static_cast<uint8_t*>(chr) + offset);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void chr_set_float(void* chr, uint32_t offset, float value) {
+    __try {
+        *reinterpret_cast<volatile float*>(static_cast<uint8_t*>(chr) + offset) = value;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void hook_chr_update(void* chr, float step) {
+    float before = 0.0f;
+    const bool have = chr && chr_float(chr, kStaminaTimer, &before);
+    g_chr_update(chr, step);
+    if (!have || before == 0.0f || g_fix_stamina_tick.load(std::memory_order_relaxed) == 0) {
+        return;
+    }
+    float after = 0.0f, used = 0.0f;
+    if (!chr_float(chr, kStaminaTimer, &after) || after != 0.0f || !chr_float(chr, kStaminaStep, &used)) {
+        return;
+    }
+    const float sum = used + before;  // the game's addss: step + timer
+    if (sum >= g_stamina_interval) {
+        chr_set_float(chr, kStaminaTimer, sum - g_stamina_interval);
+        g_stamina_carried.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+long stamina_ticks_carried() {
+    return g_stamina_carried.load(std::memory_order_relaxed);
+}
 
 bool patch_stamina_tick() {
     static const uint8_t kReset[7] = {0x44, 0x89, 0xAE, 0xF0, 0x01, 0x00, 0x00};
     uint8_t* compare = image_rva(kTickCompareRva);
-    uint8_t* site = image_rva(kTickResetRva);
-    if (compare[0] != 0x0F || compare[1] != 0x2F || compare[2] != 0x05 || std::memcmp(site, kReset, sizeof(kReset)) != 0) {
+    uint8_t* reset = image_rva(kTickResetRva);
+    uint8_t* call = image_rva(kStaminaUpdateCall);
+    uint8_t* jump = image_rva(kStaminaUpdateJump);
+    auto** slot = reinterpret_cast<void**>(image_rva(kStaminaUpdateSlot));
+    uint8_t* update = image_rva(kStaminaUpdate);
+    auto lands_on = [&](const uint8_t* site, uint8_t op) {
+        int32_t disp = 0;
+        std::memcpy(&disp, site + 1, sizeof(disp));
+        return site[0] == op && site + 5 + disp == update;
+    };
+    if (compare[0] != 0x0F || compare[1] != 0x2F || compare[2] != 0x05 || std::memcmp(reset, kReset, sizeof(kReset)) != 0 ||
+        !lands_on(call, 0xE8) || !lands_on(jump, 0xE9) || *slot != update) {
         LOG_ERROR("Sprint stamina tick does not match this build");
         return false;
     }
@@ -995,48 +1059,31 @@ bool patch_stamina_tick() {
         LOG_ERROR("Sprint stamina tick interval is %.4f, not what was expected", *interval);
         return false;
     }
-    auto* page = static_cast<uint8_t*>(alloc_near(site));
+    g_stamina_interval = *interval;
+    auto* page = static_cast<uint8_t*>(alloc_near(call));
     if (!page) {
         LOG_ERROR("Could not allocate the stamina tick stub (Win32=%lu)", GetLastError());
         return false;
     }
-    size_t n = 0;
-    auto emit = [&](std::initializer_list<uint8_t> bytes) {
-        for (uint8_t b : bytes) {
-            page[n++] = b;
-        }
-    };
-    emit({0xF3, 0x0F, 0x10, 0x86, 0xF0, 0x01, 0x00, 0x00});  // movss xmm0, [rsi + 1F0h]
-    emit({0x48, 0xB8});                                      // mov rax, &interval
-    const uint64_t address = reinterpret_cast<uint64_t>(interval);
-    std::memcpy(page + n, &address, 8);
-    n += 8;
-    emit({0xF3, 0x0F, 0x5C, 0x00});                          // subss xmm0, [rax]
-    emit({0xF3, 0x0F, 0x11, 0x86, 0xF0, 0x01, 0x00, 0x00});  // movss [rsi + 1F0h], xmm0
-    emit({0xC3});                                            // ret
+    // jmp [rip+0] ; the address of hook_chr_update (the two code sites reach it through this, the slot directly)
+    const uint8_t far_jump[6] = {0xFF, 0x25, 0, 0, 0, 0};
+    void* hook = reinterpret_cast<void*>(hook_chr_update);
+    std::memcpy(page, far_jump, sizeof(far_jump));
+    std::memcpy(page + sizeof(far_jump), &hook, sizeof(hook));
     DWORD old = 0;
     if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &old)) {
         LOG_ERROR("Could not make the stamina tick stub executable (Win32=%lu)", GetLastError());
         return false;
     }
-    const intptr_t rel = reinterpret_cast<intptr_t>(page) - reinterpret_cast<intptr_t>(site + 5);
-    if (rel < static_cast<intptr_t>(INT32_MIN) || rel > static_cast<intptr_t>(INT32_MAX)) {
-        LOG_ERROR("Stamina tick stub is out of range");
+    FlushInstructionCache(GetCurrentProcess(), page, 16);
+    g_chr_update = reinterpret_cast<ChrUpdateFn>(update);
+    if (!write_disp32(call + 1, call + 5, page) || !write_disp32(jump + 1, jump + 5, page) ||
+        !patch_pointer(slot, hook)) {
+        LOG_ERROR("Could not route the character update through the stamina tick hook");
         return false;
     }
-    if (!VirtualProtect(site, sizeof(kReset), PAGE_EXECUTE_READWRITE, &old)) {
-        LOG_ERROR("Could not unprotect the stamina tick (Win32=%lu)", GetLastError());
-        return false;
-    }
-    site[0] = 0xE8;
-    const int32_t value = static_cast<int32_t>(rel);
-    std::memcpy(site + 1, &value, 4);
-    site[5] = 0x90;
-    site[6] = 0x90;
-    FlushInstructionCache(GetCurrentProcess(), site, sizeof(kReset));
-    FlushInstructionCache(GetCurrentProcess(), page, 64);
-    VirtualProtect(site, sizeof(kReset), old, &old);
-    LOG_INFO("Sprint stamina drain keeps the leftover of each tick (interval %.3f s)", *interval);
+    LOG_INFO("Sprint stamina drain keeps the leftover of each tick (interval %.3f s; the character update's three "
+             "callers)", *interval);
     return true;
 }
 
@@ -3262,7 +3309,7 @@ bool patch_trace() {
 // remaining weights are handled by patch_camera_gains. At a higher frame rate the same per-frame weights finish
 // a pan in a fraction of the time, so switching targets snaps. The weights are replaced before
 // every update by the equivalent for this frame's step: k applied n = step * 60 times is
-// 1 - (1 - k)^n. Two call sites, both retargeted at a stub that does this and forwards.
+// 1 - (1 - k)^n. The update's entry jumps to a hook that does this and forwards (see patch_camera).
 constexpr uint32_t kFollowUpdate = 0x236C60;
 constexpr uint32_t kFollowCallSites[] = {0x23518C, 0x23527A};
 constexpr uint32_t kFollowFields[] = {0x23C, 0x1BC};
@@ -3507,32 +3554,62 @@ bool patch_camera() {
             return false;
         }
     }
-    auto* page = static_cast<uint8_t*>(alloc_near(image_rva(kFollowCallSites[0])));
+    // The two calls sit in the camera manager's update, which Remastered's protection (Arxan) checks: it put the
+    // original calls back about half a minute into play, and the fix stopped (found 2026-12-01). The update itself
+    // is not checked (patch_camera_gains' sites inside it stay), and these are its only callers, so its first
+    // instructions jump to hook_follow instead, and hook_follow calls a copy of them that jumps back.
+    auto* entry = image_rva(kFollowUpdate);
+    static const uint8_t kPrologue[6] = {0x40, 0x55, 0x53, 0x56, 0x41, 0x54};  // push rbp, rbx, rsi, r12
+    if (std::memcmp(entry, kPrologue, sizeof(kPrologue)) != 0 || (reinterpret_cast<uintptr_t>(entry) & 7) != 0) {
+        LOG_ERROR("Follow camera update at 0x%08X does not start as expected", kFollowUpdate);
+        return false;
+    }
+    auto* page = static_cast<uint8_t*>(alloc_near(entry));
     if (!page) {
         LOG_ERROR("Could not allocate the follow camera stub (Win32=%lu)", GetLastError());
         return false;
     }
-    // jmp [rip+0] ; the address of hook_follow
+    // page + 0: jmp [rip+0] ; the address of hook_follow
+    // page + 16: the update's first instructions ; jmp [rip+0] ; the address after them (g_follow)
     const uint8_t jump[6] = {0xFF, 0x25, 0, 0, 0, 0};
     void* target = reinterpret_cast<void*>(hook_follow);
     std::memcpy(page, jump, sizeof(jump));
     std::memcpy(page + sizeof(jump), &target, sizeof(target));
+    std::memcpy(page + 16, kPrologue, sizeof(kPrologue));
+    std::memcpy(page + 16 + sizeof(kPrologue), jump, sizeof(jump));
+    void* resume = entry + sizeof(kPrologue);
+    std::memcpy(page + 16 + sizeof(kPrologue) + sizeof(jump), &resume, sizeof(resume));
     DWORD protect = 0;
     if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &protect)) {
         VirtualFree(page, 0, MEM_RELEASE);
         LOG_ERROR("Could not protect the follow camera stub (Win32=%lu)", GetLastError());
         return false;
     }
-    FlushInstructionCache(GetCurrentProcess(), page, sizeof(jump) + sizeof(target));
-    g_follow = reinterpret_cast<FollowFn>(image_rva(kFollowUpdate));
-    for (uint32_t rva : kFollowCallSites) {
-        auto* site = image_rva(rva);
-        if (!write_disp32(site + 1, site + 5, page)) {
-            LOG_ERROR("Could not retarget the follow camera call at 0x%08X", rva);
-            return false;
-        }
+    FlushInstructionCache(GetCurrentProcess(), page, 64);
+    const intptr_t rel = reinterpret_cast<intptr_t>(page) - reinterpret_cast<intptr_t>(entry + 5);
+    if (rel < static_cast<intptr_t>(INT32_MIN) || rel > static_cast<intptr_t>(INT32_MAX)) {
+        LOG_ERROR("Follow camera stub is out of range");
+        return false;
     }
-    LOG_INFO("Lock-on camera smoothing follows the frame time (2 call sites)");
+    g_follow = reinterpret_cast<FollowFn>(page + 16);
+    // jmp page ; nop, then the two bytes that were there, as one aligned 8-byte store (the update may be running).
+    uint8_t head[8];
+    std::memcpy(head, entry, sizeof(head));
+    head[0] = 0xE9;
+    const int32_t value = static_cast<int32_t>(rel);
+    std::memcpy(head + 1, &value, sizeof(value));
+    head[5] = 0x90;
+    LONG64 word = 0;
+    std::memcpy(&word, head, sizeof(word));
+    DWORD old = 0;
+    if (!VirtualProtect(entry, sizeof(head), PAGE_EXECUTE_READWRITE, &old)) {
+        LOG_ERROR("Could not unprotect the follow camera update (Win32=%lu)", GetLastError());
+        return false;
+    }
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(entry), word);
+    FlushInstructionCache(GetCurrentProcess(), entry, sizeof(head));
+    VirtualProtect(entry, sizeof(head), old, &old);
+    LOG_INFO("Lock-on camera smoothing follows the frame time (the follow camera update's entry)");
     return true;
 }
 
@@ -6796,6 +6873,10 @@ int step_down_mode(int set, long counts[3]) {
 int snap_cap_found(int set) {
     if (set == 0 || set == 1) g_snap_cap_found.store(set, std::memory_order_relaxed);
     return g_snap_cap_found.load(std::memory_order_relaxed);
+}
+
+long stamina_tick_count() {
+    return stamina_ticks_carried();
 }
 
 int land_carry(int set, long counts[4]) {

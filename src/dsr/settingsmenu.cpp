@@ -1,4 +1,5 @@
 #include "settingsmenu.h"
+#include "patchwatch.h"
 
 #include "fpsu_buildcfg.h"
 #include "log.h"
@@ -650,6 +651,11 @@ bool harness_command(const std::string& cmd) {
         return true;
     }
     if (camrec_command(cmd)) return true;
+    if (patchwatch_command(cmd)) return true;
+    if (cmd == "stamtick") {
+        LOG_INFO("[cmd] stamtick: %ld sprint stamina ticks carried their leftover", stamina_tick_count());
+        return true;
+    }
     float v[4] = {};
     int ms = 0;
     char name[64] = {};
