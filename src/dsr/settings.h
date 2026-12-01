@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <functional>
+#include <string>
+
 // MaxFPS range. A value outside it is clamped to the nearest end.
 constexpr int kMinMaxFps = 10;
 constexpr int kMaxMaxFps = 1000;
@@ -182,8 +186,19 @@ struct Settings {
 // effect archives replaced): what auto means for SfxDistortionPtdeSpeed, SfxSwayPtdeSpeed and SfxTrailsPtdeSpeed.
 bool settings_effects_mod_installed(const wchar_t* dir);
 
-// Reads DSR-FPS-Unlock.ini from the same directory as the DLL.
+// Reads DSR-FPS-Unlock.ini from the same directory as the DLL (a build that bundles another mod: DSR-Coop-FPS-Unlock.ini,
+// else DSR-FPS-Unlock.ini; see extension.h).
 Settings settings_load(const wchar_t* dll_path);
+// The INI file settings_load reads (beside the DLL).
+void settings_ini_path(const wchar_t* dll_path, wchar_t* full, size_t size);
+
+// Every key of the INI in file order (key in lower case, value trimmed, # comments cut; section headers carry no
+// meaning). A mod built into this DLL keeps its own keys in the same file (see extension.h). false when the file cannot
+// be read.
+bool settings_read_keys(const wchar_t* dll_path,
+                        const std::function<void(const std::string& key, const std::string& value)>& fn);
+// true for 1, true, yes or on (any case).
+bool settings_parse_bool(const std::string& value);
 
 // DllMain, before the log is open: whether FPS Unlock Settings will be wanted (FPSUnlock and SettingsMenu both on), so
 // the watch on the game's DXGI factory and swap chain goes in only then. Reads the INI with Win32 calls only, logs

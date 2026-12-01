@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include "extension.h"
 #include "log.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -8,6 +9,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <string>
 
 namespace {
@@ -123,18 +125,61 @@ int parse_max_fps(const std::string& v, int fallback) {
     return static_cast<int>(clamped);
 }
 
-}  // namespace
-
-Settings settings_read(const wchar_t* dll_path) {
-    Settings s;
+// The INI beside the DLL. On its own the FPS Unlock reads DSR-FPS-Unlock.ini. A build that bundles another mod
+// (extension.h; Prepare to Co-op Edition) reads DSR-Coop-FPS-Unlock.ini and falls back to DSR-FPS-Unlock.ini, as the
+// PTDE build does with its two names; when neither exists the first name is returned, the one a fresh install has.
+void ini_path(const wchar_t* dll_path, wchar_t* full, size_t size) {
     wchar_t path[MAX_PATH];
     lstrcpynW(path, dll_path, MAX_PATH);
     wchar_t* slash = wcsrchr(path, L'\\');
     if (slash) {
         slash[1] = 0;
     }
+    if (!dsr_extension()) {
+        _snwprintf_s(full, size, _TRUNCATE, L"%sDSR-FPS-Unlock.ini", path);
+        return;
+    }
+    static const wchar_t* const kNames[] = {L"DSR-Coop-FPS-Unlock.ini", L"DSR-FPS-Unlock.ini"};
+    for (const wchar_t* name : kNames) {
+        _snwprintf_s(full, size, _TRUNCATE, L"%s%s", path, name);
+        if (GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES) return;
+    }
+    _snwprintf_s(full, size, _TRUNCATE, L"%s%s", path, kNames[0]);
+}
+
+}  // namespace
+
+bool settings_parse_bool(const std::string& value) { return parse_bool(value); }
+
+void settings_ini_path(const wchar_t* dll_path, wchar_t* full, size_t size) { ini_path(dll_path, full, size); }
+
+bool settings_read_keys(const wchar_t* dll_path,
+                        const std::function<void(const std::string& key, const std::string& value)>& fn) {
     wchar_t full[MAX_PATH];
-    _snwprintf_s(full, _TRUNCATE, L"%sDSR-FPS-Unlock.ini", path);
+    ini_path(dll_path, full, MAX_PATH);
+    std::ifstream in(full);
+    if (!in) {
+        return false;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) {
+            line.resize(hash);
+        }
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+        fn(lower(trim(line.substr(0, eq))), trim(line.substr(eq + 1)));
+    }
+    return true;
+}
+
+Settings settings_read(const wchar_t* dll_path) {
+    Settings s;
+    wchar_t full[MAX_PATH];
+    ini_path(dll_path, full, MAX_PATH);
 
     char narrow[MAX_PATH];
     WideCharToMultiByte(CP_UTF8, 0, full, -1, narrow, MAX_PATH, nullptr, nullptr);
@@ -309,10 +354,7 @@ bool settings_overlay_wanted(const wchar_t* dll_path) {
     bool menu = defaults.settings_menu;
     int exposure = defaults.sfx_exposure_ptde;
     wchar_t full[MAX_PATH];
-    lstrcpynW(full, dll_path, MAX_PATH);
-    wchar_t* slash = wcsrchr(full, L'\\');
-    if (slash) slash[1] = 0;
-    wcsncat_s(full, L"DSR-FPS-Unlock.ini", _TRUNCATE);
+    ini_path(dll_path, full, MAX_PATH);
     const HANDLE f = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                                  FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return fps_unlock && menu;

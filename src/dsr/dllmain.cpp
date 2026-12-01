@@ -1,6 +1,7 @@
 #include "bonfire.h"
 #include "fpsu_buildcfg.h"
 #include "diag.h"
+#include "extension.h"
 #include "log.h"
 #include "patches.h"
 #include "settings.h"
@@ -32,6 +33,8 @@ DWORD WINAPI worker(void*) {
     log_init(dll_path, L"DSR-FPS-Unlock.log");
     diag_install(dll_path, L"DSR-FPS-Unlock-crash.dmp");
     LOG_INFO("DS1 Remastered FPS Unlock v" FPSU_DSR_VERSION_STR "%s", FPSU_DIAGNOSTICS ? " (diagnostics build)" : "");
+    const DsrExtension* ext = dsr_extension();
+    if (ext) LOG_INFO("Built together with %s", ext->name);
 
     wchar_t exe_path[MAX_PATH];
     GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
@@ -53,9 +56,16 @@ DWORD WINAPI worker(void*) {
     g_skip_intro.store(settings.skip_intro ? 1 : 0, std::memory_order_relaxed);
     LOG_INFO("StartOffline: %s, SkipIntro: %s", settings.start_offline ? "true" : "false",
              settings.skip_intro ? "true" : "false");
+    // A mod built into this DLL (extension.h) may hold this mod's changes to the game until it allows them (Prepare
+    // to Co-op neuters Arxan first).
+    if (ext && ext->wait_patching) {
+        const bool neutered = ext->wait_patching();
+        LOG_INFO("Arxan: %s", neutered ? "neutered (the patches below stay in)" : "as the game has it");
+    }
     // FPSUnlock is the master switch: nothing below, diagnostics included, runs without it. StartOffline and
-    // SkipIntro have their own switches.
+    // SkipIntro have their own switches. A bundled mod does not depend on it.
     if (!settings.fps_unlock) {
+        if (ext && ext->start) ext->start(g_self);
         if (settings.start_offline || settings.skip_intro) {
             LOG_INFO("FPSUnlock is false. Only StartOffline and SkipIntro apply.");
             boot_flow_apply();
@@ -157,6 +167,8 @@ DWORD WINAPI worker(void*) {
              settings.fix_smoothing ? "true" : "false", settings.fix_velocity ? "true" : "false",
              settings.fix_script_memory ? "true" : "false");
     settingsmenu_install(dll_path, settings);
+    // A bundled mod, after FPS Unlock Settings so that it can add its page.
+    if (ext && ext->start) ext->start(g_self);
     if (!patches_apply()) {
         LOG_ERROR("FPS unlock was not installed.");
     } else if (settings.bonfire_unstick) {
@@ -165,7 +177,20 @@ DWORD WINAPI worker(void*) {
     return 0;
 }
 
+// This mod's DllMain changes to the game: FPS Unlock Settings draws in the game's swap chain, so its DXGI factory is
+// watched from the start (the game makes it early; only that import is changed here, and what it leads to passes
+// straight on unless the page is on). With SettingsMenu or FPSUnlock off nothing of it goes in, so a player whose
+// overlay does not get on with it has a way out. A bundled mod that draws in the frame asks for it too.
+void early() {
+    wchar_t dll_path[MAX_PATH];
+    GetModuleFileNameW(g_self, dll_path, MAX_PATH);
+    const DsrExtension* ext = dsr_extension();
+    if (settings_overlay_wanted(dll_path) || (ext && ext->wants_present && ext->wants_present())) overlay_early();
+}
+
 }  // namespace
+
+const char* dsr_fps_unlock_version() { return FPSU_DSR_VERSION_STR; }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
@@ -177,13 +202,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
             return TRUE;
         }
         g_is_game.store(1, std::memory_order_release);
-        // FPS Unlock Settings draws in the game's swap chain: its DXGI factory is watched from the start (the
-        // game makes it early; only that import is changed here, and what it leads to passes straight on unless
-        // the page is on). With SettingsMenu or FPSUnlock off nothing of it goes in, so a player whose overlay
-        // does not get on with it has a way out.
-        wchar_t dll_path[MAX_PATH];
-        GetModuleFileNameW(instance, dll_path, MAX_PATH);
-        if (settings_overlay_wanted(dll_path)) overlay_early();
+        // A bundled mod (extension.h) first: it may run `early` itself, once the game may be changed.
+        const DsrExtension* ext = dsr_extension();
+        if (!(ext && ext->attach && ext->attach(instance, &early))) early();
         HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
         if (thread) {
             CloseHandle(thread);

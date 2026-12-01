@@ -997,7 +997,9 @@ void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
     if (slash) slash[1] = 0;
     g_dir = dir;
     g_effects_mod = settings_effects_mod_installed(dir);
-    settingspage_init((g_dir + L"DSR-FPS-Unlock.ini").c_str(), settings.settings_menu_key, blank);
+    wchar_t ini[MAX_PATH];
+    settings_ini_path(dll_path, ini, MAX_PATH);
+    settingspage_init(ini, settings.settings_menu_key, blank);
     settingspage_add_page(L"Frame rate", kFrame, _countof(kFrame));
     settingspage_add_page(L"Movement", kMovement, _countof(kMovement));
     settingspage_add_page(L"Timing", kTiming, _countof(kTiming));
@@ -1013,4 +1015,8 @@ void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
              !pad ? " (the controller's import was not found: keyboard only)"
              : !pc ? " (the System menu's screens were not found: the key only)"
                    : "");
+}
+
+void settingsmenu_add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
+    settingspage_add_page(title, rows, count);
 }

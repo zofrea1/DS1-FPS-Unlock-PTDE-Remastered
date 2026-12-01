@@ -1,0 +1,21 @@
+# The Remastered mod's sources (dinput8.dll), relative to the repository root. build_dsr.bat compiles these plus
+# src\dsr\extension_none.cpp; a build that bundles another mod (see src\dsr\extension.h) compiles these plus its own
+# sources, so new files only need adding here.
+src\dsr\dllmain.cpp
+src\dsr\proxy.cpp
+src\common\log.cpp
+src\common\diag.cpp
+src\common\stickflick.cpp
+src\common\rollhistory.cpp
+src\common\turnhistory.cpp
+src\dsr\settings.cpp
+src\dsr\bonfire.cpp
+src\dsr\patches.cpp
+src\dsr\trace.cpp
+src\dsr\watch.cpp
+src\dsr\inputdump.cpp
+src\dsr\ladder.cpp
+src\dsr\sfxexposure.cpp
+src\dsr\settingsmenu.cpp
+src\dsr\overlay.cpp
+src\common\settingspage.cpp

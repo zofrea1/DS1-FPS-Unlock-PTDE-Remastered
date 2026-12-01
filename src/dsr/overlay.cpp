@@ -1,5 +1,6 @@
 #include "overlay.h"
 
+#include "extension.h"
 #include "fpsu_buildcfg.h"
 #include "log.h"
 
@@ -454,9 +455,23 @@ void on_present(IDXGISwapChain* sc) {
     dev->Release();
 }
 
+// A bundled mod's own drawing in the frame (extension.h), before this mod's pictures.
+void extension_present(IDXGISwapChain* sc) {
+    const DsrExtension* ext = dsr_extension();
+    if (ext && ext->present) ext->present(sc);
+}
+
+bool extension_wants_present() {
+    const DsrExtension* ext = dsr_extension();
+    return ext && ext->wants_present && ext->wants_present();
+}
+
 HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* sc, UINT sync, UINT flags) {
     const bool outer = InterlockedCompareExchange(&g_busy, 1, 0) == 0;
-    if (outer && !(flags & DXGI_PRESENT_TEST)) on_present(sc);
+    if (outer && !(flags & DXGI_PRESENT_TEST)) {
+        extension_present(sc);
+        if (g_frame) on_present(sc);
+    }
     const HRESULT r = g_present(sc, sync, flags);
     if (outer) InterlockedExchange(&g_busy, 0);
     return r;
@@ -464,7 +479,10 @@ HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* sc, UINT sync, UINT flags) 
 
 HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) {
     const bool outer = InterlockedCompareExchange(&g_busy, 1, 0) == 0;
-    if (outer && !(flags & DXGI_PRESENT_TEST)) on_present(sc);
+    if (outer && !(flags & DXGI_PRESENT_TEST)) {
+        extension_present(sc);
+        if (g_frame) on_present(sc);
+    }
     const HRESULT r = g_present1(sc, sync, flags, p);
     if (outer) InterlockedExchange(&g_busy, 0);
     return r;
@@ -487,7 +505,7 @@ bool g_present_hooked = false;
 
 void hook_present(void** vtable, IDXGISwapChain* sc) {
     std::lock_guard<std::mutex> lock(g_hook_lock);
-    if (g_present_hooked || !vtable || !g_frame) return;
+    if (g_present_hooked || !vtable || (!g_frame && !extension_wants_present())) return;
     void* original = nullptr;
     if (!patch_slot(vtable + 8, reinterpret_cast<void*>(&hk_present), &original)) {
         LOG_ERROR("FPS Unlock Settings: could not hook the swap chain's Present; the page is not drawn");
@@ -505,7 +523,11 @@ void hook_present(void** vtable, IDXGISwapChain* sc) {
         sc1->Release();
     }
     g_present_hooked = true;
-    LOG_INFO("FPS Unlock Settings: drawn in the swap chain's Present%s", present1 ? " (and Present1)" : "");
+    if (g_frame) {
+        LOG_INFO("FPS Unlock Settings: drawn in the swap chain's Present%s", present1 ? " (and Present1)" : "");
+    } else {
+        LOG_INFO("The swap chain's Present%s is hooked for %s", present1 ? " (and Present1)" : "", dsr_extension()->name);
+    }
 }
 
 // The game makes its swap chain through a DXGI factory (CreateDXGIFactory, imported): the factory's CreateSwapChain
@@ -524,6 +546,9 @@ void** g_factory_vtable = nullptr;
 
 void note_swap_chain(IDXGISwapChain* sc) {
     if (!sc) return;
+    if (const DsrExtension* ext = dsr_extension()) {
+        if (ext->swap_chain_created) ext->swap_chain_created(sc);
+    }
     void** vt = *reinterpret_cast<void***>(sc);
     g_sc_vtable = vt;
     hook_present(vt, sc);
