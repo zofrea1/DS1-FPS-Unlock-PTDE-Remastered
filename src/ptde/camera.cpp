@@ -343,8 +343,14 @@ struct CamRow {
     float dt, yaw, pitch, ref, timer, target, boost, hold, settle, fwd[3], pos[3];
     uint8_t locked, request, recentring;
 };
+// camera_record runs on RemoteControl's poll thread, rec_row and rec_flush on the game thread after each follow-camera
+// update: the take's deadline (a double, two stores on this 32-bit build), its rows and its name are all behind
+// g_rec_lock, and g_rec_on is the update's quick test (Grok review 58c9269b: a torn deadline could look already past
+// and flush an empty file, and a second camrec could mix two takes).
 CamRow* g_rec = nullptr;
-volatile long g_rec_n = 0;
+SRWLOCK g_rec_lock = SRWLOCK_INIT;
+volatile long g_rec_on = 0;
+long g_rec_n = 0;
 long g_rec_cap = 0;
 double g_rec_until = 0;
 char g_rec_name[64] = "";
@@ -378,18 +384,29 @@ void rec_flush() {
     }
     LOG_INFO("camrec %s: %ld updates to %s", g_rec_name, g_rec_n, path);
     g_rec_until = 0;
+    InterlockedExchange(&g_rec_on, 0);
 }
 
+bool rec_copy(const void* camera, float dt, double t, CamRow& r);
+
+// Under g_rec_lock (taken here).
 void rec_row(void* camera, float dt) {
-    if (g_rec_until == 0 || !g_rec) return;
-    const double t = rec_now();
-    if (t > g_rec_until || g_rec_n >= g_rec_cap) {
-        rec_flush();
-        return;
+    if (!g_rec_on) return;
+    AcquireSRWLockExclusive(&g_rec_lock);
+    if (g_rec_on && g_rec) {
+        const double t = rec_now();
+        if (t > g_rec_until || g_rec_n >= g_rec_cap) {
+            rec_flush();
+        } else if (rec_copy(camera, dt, t, g_rec[g_rec_n])) {
+            ++g_rec_n;
+        }
     }
+    ReleaseSRWLockExclusive(&g_rec_lock);
+}
+
+bool rec_copy(const void* camera, float dt, double t, CamRow& r) {
     __try {
         const uint8_t* c = static_cast<const uint8_t*>(camera);
-        CamRow& r = g_rec[g_rec_n];
         r.t = t;
         r.dt = dt;
         r.yaw = *reinterpret_cast<const float*>(c + 0x140);
@@ -407,8 +424,9 @@ void rec_row(void* camera, float dt) {
         r.locked = c[0x260];
         r.request = c[0x262];
         r.recentring = c[0x263];
-        ++g_rec_n;
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
@@ -437,14 +455,18 @@ void __stdcall follow_stub(void* camera, float dt, void* chr, void* extra) {
 void camera_set_hold(bool on) { g_hold = on ? 1 : 0; }
 void camera_set_settle_kept(bool on) { g_settle_kept = on ? 1 : 0; }
 void camera_record(double seconds, const char* name) {
+    AcquireSRWLockExclusive(&g_rec_lock);
     if (!g_rec) {
         g_rec_cap = 20000;
         g_rec = new CamRow[g_rec_cap];
         QueryPerformanceFrequency(&g_rec_freq);
     }
+    // A take still running is dropped (its rows unwritten): one take at a time.
     g_rec_n = 0;
     strncpy_s(g_rec_name, name && *name ? name : "x", _TRUNCATE);
     g_rec_until = rec_now() + seconds;
+    InterlockedExchange(&g_rec_on, 1);
+    ReleaseSRWLockExclusive(&g_rec_lock);
 }
 uint32_t camera_follow_ptr() { return g_follow_cam; }
 void camera_set_spin(float deg_per_frame, float dx, float dy, float dz) {

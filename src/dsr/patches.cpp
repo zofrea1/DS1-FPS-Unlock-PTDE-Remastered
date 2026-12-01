@@ -3392,10 +3392,14 @@ bool copy_camera_trace(const uint8_t* cam, float step, CameraTrace* out) {
 }
 
 // Diagnostics (harness `camrec SECONDS NAME`): the follow camera after each update, to fpsu-camrec-NAME.csv next to
-// the DLL (the same columns as PTDE's; Remastered's yaw weight is +0x23C).
+// the DLL (PTDE's columns, then cx,cy,cz; Remastered's yaw weight is +0x23C). fx..fz and px..pz are +0x30 and +0x40
+// as in PTDE, where they are the camera matrix's forward row and position; here the forward row's heading gave the
+// same recentre timing as PTDE's (2026-11-30), and +0x40 read a point beside the player at Firelink. cx..cz are
+// +0x100, the point copy_camera_trace (CameraTrace::pos) calls the camera position; which of the two is the eye is
+// not settled (Grok review 58c9269b), so both are written.
 struct CamRow {
     double t;
-    float dt, yaw, pitch, ref, timer, target, boost, hold, settle, fwd[3], pos[3];
+    float dt, yaw, pitch, ref, timer, target, boost, hold, settle, fwd[3], pos[3], cam[3];
     uint8_t locked, request, recentring;
 };
 CamRow* g_camrec = nullptr;
@@ -3415,13 +3419,16 @@ double camrec_now() {
 void camrec_flush() {
     FILE* f = _wfopen(g_camrec_path.c_str(), L"w");
     if (f) {
-        std::fprintf(f, "t,dt,yaw,pitch,ref,timer,target,boost,hold,settle,fx,fy,fz,px,py,pz,locked,request,recentring\n");
+        std::fprintf(f, "t,dt,yaw,pitch,ref,timer,target,boost,hold,settle,fx,fy,fz,px,py,pz,locked,request,recentring,"
+                        "cx,cy,cz\n");
         const double t0 = g_camrec_n ? g_camrec[0].t : 0.0;
         for (long i = 0; i < g_camrec_n; ++i) {
             const CamRow& r = g_camrec[i];
-            std::fprintf(f, "%.5f,%.5f,%.5f,%.5f,%.5f,%.4f,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%u,%u,%u\n",
+            std::fprintf(f, "%.5f,%.5f,%.5f,%.5f,%.5f,%.4f,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%u,%u,%u,"
+                            "%.3f,%.3f,%.3f\n",
                          r.t - t0, r.dt, r.yaw, r.pitch, r.ref, r.timer, r.target, r.boost, r.hold, r.settle, r.fwd[0],
-                         r.fwd[1], r.fwd[2], r.pos[0], r.pos[1], r.pos[2], r.locked, r.request, r.recentring);
+                         r.fwd[1], r.fwd[2], r.pos[0], r.pos[1], r.pos[2], r.locked, r.request, r.recentring, r.cam[0],
+                         r.cam[1], r.cam[2]);
         }
         std::fclose(f);
     }
@@ -3444,6 +3451,7 @@ bool camrec_copy(const uint8_t* c, float step, CamRow* r) {
         for (int k = 0; k < 3; ++k) {
             r->fwd[k] = f(0x30 + 4 * k);
             r->pos[k] = f(0x40 + 4 * k);
+            r->cam[k] = f(0x100 + 4 * k);
         }
         r->locked = c[0x260];
         r->request = c[0x262];
