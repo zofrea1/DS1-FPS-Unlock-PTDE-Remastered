@@ -234,8 +234,8 @@ struct Settings {
     // and variable refresh works without exclusive fullscreen. DxvkExclusiveFullscreen then has nothing to do.
     bool dxvk_dxgi_present = true;
     // DxvkPacedPresent: 1 flips timed to the game's steps, 0 the GPU flips each frame when done, 3 auto (timed at the
-    // cap, when done below it; dxgipresent.h)
-    int dxvk_paced_present = 1;
+    // cap, when done below it; dxgipresent.h). Default auto since 3.2.0 (timed before).
+    int dxvk_paced_present = 3;
     // DxvkMaxFrameLatency: frames the game may have queued ahead of the GPU under DXVK (d3d9.maxFrameLatency); 0 =
     // DXVK's own (the game's 3). Default 1: where the graphics card is the limit, the game ran three frames ahead and
     // its pictures reached the display 22 ms after their time instead of 16 (2026-11-29), with the same frame rate.

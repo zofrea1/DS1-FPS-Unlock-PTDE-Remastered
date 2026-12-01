@@ -40,7 +40,7 @@ bool dxgipresent_install(HMODULE dxvk);
 // far apart the flips were, and on NVIDIA whether the display is following the frames (G-SYNC).
 void dxgipresent_report();
 
-// Timed presenting (INI DxvkPacedPresent, default true): a presenting thread of ours flips each frame a steady delay
+// Timed presenting (INI DxvkPacedPresent: true always, auto (the default since 3.2.0) at the cap): a presenting thread of ours flips each frame a steady delay
 // after the game's frame boundary for it, so the flips are spaced like the game's time steps (dxgipresent.cpp has the
 // rule). mode 0 = off (Direct3D 11 flips each frame when the GPU is done), 1 = timed, 2 = the presenting thread flips
 // each frame as soon as it is ready (for measuring). cap_fps gives the current cap (0 = none); null keeps the last.

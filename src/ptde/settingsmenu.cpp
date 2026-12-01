@@ -164,7 +164,7 @@ const SettingsMenuRow kDisplay[] = {
     {"DxvkPacedPresent", L"DXVK frame timing", L"With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the "
      L"game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it "
      L"finishes, less input lag below the cap. Auto: timed at the cap, when done below it.", kPaced, _countof(kPaced),
-     apply_paced, false},
+     apply_paced, false, nullptr, "auto"},
     {"FullscreenRefreshRate", L"Fullscreen refresh rate", L"In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your "
      L"display's fastest rate while that is the game's own 60 Hz.", kRefresh, _countof(kRefresh), nullptr, false},
     {"BorderlessFullscreen", L"Borderless fullscreen", L"With the game set to windowed: the window without its frame, "
