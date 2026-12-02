@@ -171,17 +171,31 @@ HWND harness_game_window();
 // so the pad's bindings are never made; a button prompt then looks up a pad binding in an empty list and the game
 // crashes (0x54C4C9, xplay8 dump 50980, map-feat.md 10). WM_DEVICECHANGE / DBT_DEVICEARRIVAL with a device interface
 // header (type 5) makes the game's own handler re-probe the pads and raise the flag, so the bindings follow.
-void announce_fake_pad() {
-    static DEV_BROADCAST_DEVICEINTERFACE_W arrival = {sizeof(DEV_BROADCAST_DEVICEINTERFACE_W),
+// A message below WM_USER with a pointer cannot be posted (ERROR_MESSAGE_SYNC_ONLY), and the XInput hook may run on
+// the window's own thread, so a helper thread sends it: the game's pump handles it in its own time.
+DEV_BROADCAST_DEVICEINTERFACE_W g_fake_pad_arrival = {sizeof(DEV_BROADCAST_DEVICEINTERFACE_W),
                                                       DBT_DEVTYP_DEVICEINTERFACE, 0, {}, {0}};
+
+DWORD WINAPI announce_fake_pad_thread(void* window) {
+    DWORD_PTR answer = 0;
+    const LRESULT sent = SendMessageTimeoutW(static_cast<HWND>(window), WM_DEVICECHANGE, DBT_DEVICEARRIVAL,
+                                             reinterpret_cast<LPARAM>(&g_fake_pad_arrival), SMTO_ABORTIFHUNG, 10000,
+                                             &answer);
+    LOG_INFO("[cmd] fake pad 0: device arrival %s to the game window %p (error %lu; its bindings are made then)",
+             sent ? "handled" : "NOT handled", window, sent ? 0ul : GetLastError());
+    return 0;
+}
+
+void announce_fake_pad() {
     if (g_fake_pad_announced) return;
     HWND window = harness_game_window();
     if (!window) return;
-    if (InterlockedCompareExchange(&g_fake_pad_announced, 1, 0) != 0) return;
-    const bool posted = PostMessageW(window, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, reinterpret_cast<LPARAM>(&arrival));
-    LOG_INFO("[cmd] fake pad 0: device arrival %s to the game window %p (its bindings are made then)",
-             posted ? "posted" : "NOT posted", static_cast<void*>(window));
-    if (!posted) InterlockedExchange(&g_fake_pad_announced, 0);
+    if (InterlockedCompareExchange(&g_fake_pad_announced, 1, 0) != 0) return;  // once, sent or not
+    if (HANDLE t = CreateThread(nullptr, 0, &announce_fake_pad_thread, window, 0, nullptr)) {
+        CloseHandle(t);
+    } else {
+        LOG_INFO("[cmd] fake pad 0: no thread for the device arrival (error %lu)", GetLastError());
+    }
 }
 
 DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
