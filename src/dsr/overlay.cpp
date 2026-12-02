@@ -3,6 +3,7 @@
 #include "extension.h"
 #include "fpsu_buildcfg.h"
 #include "log.h"
+#include "remote.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -409,6 +410,8 @@ void dump(ID3D11Device* dev, ID3D11Texture2D* bb, const D3D11_TEXTURE2D_DESC& bd
                 delete[] line;
                 std::fclose(out);
                 LOG_INFO("[overlay] shot: %dx%d (format %d) written", w, h, static_cast<int>(bd.Format));
+                const size_t slash = file.find_last_of(L'\\');
+                remote_note("shot %ls: saved", file.c_str() + (slash == std::wstring::npos ? 0 : slash + 1));
             }
             ctx->Unmap(staging, 0);
         }

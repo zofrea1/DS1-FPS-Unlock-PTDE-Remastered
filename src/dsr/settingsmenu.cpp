@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 // FPS Unlock Settings in Remastered. The page, the INI and the controls are src/common/settingspage.cpp; here are
@@ -155,6 +156,8 @@ volatile LONG g_blank = 0;          // the page has the controls
 // count), also with no controller connected.
 volatile LONG g_inject_buttons = 0;
 volatile LONG g_inject_stick = 0;   // as g_pad_stick
+volatile LONG g_inject_right = 0;   // the right stick, as g_pad_stick (rx low, ry high)
+volatile LONG g_inject_triggers = 0;  // left trigger in the low byte, right in the next
 volatile LONG64 g_inject_until = 0;
 DWORD g_inject_packet = 0;
 DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
@@ -170,11 +173,18 @@ DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
         const DWORD packet = ++g_inject_packet;
         const WORD buttons = now ? static_cast<WORD>(g_inject_buttons) : 0;
         const LONG st = now ? g_inject_stick : 0;
+        const LONG rs = now ? g_inject_right : 0;
+        const LONG tr = now ? g_inject_triggers : 0;
         const int16_t lx = static_cast<int16_t>(st & 0xFFFF), ly = static_cast<int16_t>((st >> 16) & 0xFFFF);
+        const int16_t rx = static_cast<int16_t>(rs & 0xFFFF), ry = static_cast<int16_t>((rs >> 16) & 0xFFFF);
         std::memcpy(b, &packet, 4);
         std::memcpy(b + 4, &buttons, 2);
+        b[6] = static_cast<uint8_t>(tr & 0xFF);
+        b[7] = static_cast<uint8_t>((tr >> 8) & 0xFF);
         std::memcpy(b + 8, &lx, 2);
         std::memcpy(b + 10, &ly, 2);
+        std::memcpy(b + 12, &rx, 2);
+        std::memcpy(b + 14, &ry, 2);
         result = 0;
     }
     if (index < 4) {
@@ -547,10 +557,24 @@ void harness_inject(WORD buttons, float lx, float ly, int ms) {
     };
     InterlockedExchange(&g_inject_buttons, buttons);
     InterlockedExchange(&g_inject_stick, static_cast<LONG>((static_cast<uint32_t>(axis(ly)) << 16) | axis(lx)));
+    InterlockedExchange(&g_inject_right, 0);
+    InterlockedExchange(&g_inject_triggers, 0);
     InterlockedExchange64(&g_inject_until, static_cast<LONG64>(GetTickCount64() + (ms > 0 ? ms : 0)));
 }
 
-WORD harness_buttons(const char* list) {
+}  // namespace
+
+void settingsmenu_inject(unsigned short buttons, int lx, int ly, int rx, int ry, int lt, int rt, int ms) {
+    auto axis = [](int v) { return static_cast<uint16_t>(static_cast<int16_t>(v < -32768 ? -32768 : (v > 32767 ? 32767 : v))); };
+    auto trig = [](int v) { return static_cast<uint32_t>(v < 0 ? 0 : (v > 255 ? 255 : v)); };
+    InterlockedExchange(&g_inject_buttons, buttons);
+    InterlockedExchange(&g_inject_stick, static_cast<LONG>((static_cast<uint32_t>(axis(ly)) << 16) | axis(lx)));
+    InterlockedExchange(&g_inject_right, static_cast<LONG>((static_cast<uint32_t>(axis(ry)) << 16) | axis(rx)));
+    InterlockedExchange(&g_inject_triggers, static_cast<LONG>(trig(lt) | (trig(rt) << 8)));
+    InterlockedExchange64(&g_inject_until, static_cast<LONG64>(GetTickCount64() + (ms > 0 ? ms : 0)));
+}
+
+unsigned short settingsmenu_buttons(const char* list) {
     static const struct {
         const char* name;
         WORD bit;
@@ -571,6 +595,10 @@ WORD harness_buttons(const char* list) {
     }
     return bits;
 }
+
+namespace {
+
+WORD harness_buttons(const char* list) { return settingsmenu_buttons(list); }
 
 // fakefocus 1: the game reads its input only while GetForegroundWindow (and GetActiveWindow) answer its own window;
 // its imports of both answer with the game's window, so the harness's input works while another window is in front.
@@ -614,8 +642,10 @@ HWND WINAPI hk_active() {
 
 bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* hook, void** original);
 
+std::mutex g_shots_lock;
 std::string g_shots_name;
 int g_shots_left = 0, g_shots_index = 0, g_shots_ms = 100;
+volatile LONG g_open_request = 0;  // `open 1` / `open 0` from the remote control: 2 open, 1 close, for frame()
 unsigned g_sfx_group = 0;
 ULONGLONG g_shots_next = 0;
 
@@ -629,6 +659,22 @@ bool camrec_command(const std::string& cmd) {
     const std::string n(nm);
     camera_record(secs, g_dir + L"fpsu-camrec-" + std::wstring(n.begin(), n.end()) + L".csv");
     LOG_INFO("[cmd] camrec %.1f s %s", secs, nm);
+    return true;
+}
+
+// shots NAME N MS: N back-buffer shots NAME_00.bmp.. MS ms apart (the first on the next frame). Set here on the remote
+// control's thread, taken by frame() on the render thread. Apart from harness_command, whose __try allows no objects.
+bool shots_command(const std::string& cmd) {
+    char name[64] = {};
+    int n = 0, every = 0;
+    if (std::sscanf(cmd.c_str(), "shots %63s %d %d", name, &n, &every) != 3) return false;
+    std::lock_guard<std::mutex> lock(g_shots_lock);
+    g_shots_name = name;
+    g_shots_ms = every;
+    g_shots_left = n;
+    g_shots_index = 0;
+    g_shots_next = 0;
+    LOG_INFO("[cmd] shots %s %d every %d ms", name, n, every);
     return true;
 }
 
@@ -650,6 +696,7 @@ bool harness_command(const std::string& cmd) {
         return true;
     }
     if (camrec_command(cmd)) return true;
+    if (shots_command(cmd)) return true;
     float v[4] = {};
     int ms = 0;
     char name[64] = {};
@@ -832,15 +879,6 @@ bool harness_command(const std::string& cmd) {
         LOG_INFO("[cmd] warp m%02d_%02d point %d: %s", area, block, point, ok ? "kicked" : "exception");
         return true;
     }
-    if (std::sscanf(cmd.c_str(), "shots %63s %d %d", name, &ms, &g_shots_ms) == 3) {
-        // shots NAME N MS: N back-buffer shots NAME_00.bmp.. MS ms apart (the first on the next frame).
-        g_shots_name = name;
-        g_shots_left = ms;
-        g_shots_index = 0;
-        g_shots_next = 0;
-        LOG_INFO("[cmd] shots %s %d every %d ms", name, ms, g_shots_ms);
-        return true;
-    }
     if (cmd.rfind("sfxexp", 0) == 0) {
         // sfxexp: the effect exposure's readings; sfxexp NAME VALUE changes the rule (mode, scale, power, gain,
         // calib, fixed: see src/dsr/sfxexposure.cpp).
@@ -878,70 +916,57 @@ bool harness_command(const std::string& cmd) {
     return false;
 }
 
-// ---------------------------------------------------------------- diagnostics: commands in fpsu-dsr-cmd.txt
-// One per line, read and deleted every quarter second: shot NAME (NAME.bmp in the game folder), open 0|1, rate.
-ULONGLONG g_cmd_at = 0;
-void poll_commands() {
-    const ULONGLONG now = GetTickCount64();
-    if (now < g_cmd_at) return;
-    g_cmd_at = now + 250;
-    const std::wstring file = g_dir + L"fpsu-dsr-cmd.txt";
-    // Taken by renaming it first: a line appended between a read and a delete would be lost.
-    const std::wstring taken = g_dir + L"fpsu-dsr-cmd.taken";
-    if (!MoveFileExW(file.c_str(), taken.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
-    FILE* f = _wfopen(taken.c_str(), L"rb");
-    if (!f) return;
-    char line[256];
-    std::string all;
-    while (std::fgets(line, sizeof(line), f)) all += line;
-    std::fclose(f);
-    DeleteFileW(taken.c_str());
-    size_t at = 0;
-    while (at < all.size()) {
-        size_t end = all.find('\n', at);
-        if (end == std::string::npos) end = all.size();
-        std::string cmd = all.substr(at, end - at);
-        while (!cmd.empty() && (cmd.back() == '\r' || cmd.back() == ' ')) cmd.pop_back();
-        at = end + 1;
-        if (cmd.rfind("shot ", 0) == 0) {
-            const std::string name = cmd.substr(5);
-            overlay_request_shot((g_dir + std::wstring(name.begin(), name.end()) + L".bmp").c_str());
-            LOG_INFO("[cmd] shot %s", name.c_str());
-        } else if (cmd == "open 1" || cmd == "open 0") {
-            settingspage_set_open(cmd == "open 1");
-        } else if (cmd == "pcprobe") {
-            probe_install();
-        } else if (cmd == "pcreport") {
-            probe_report();
-        } else if (cmd == "screens") {
-            screens_report();
-        } else if (cmd == "footik npcs 1" || cmd == "footik npcs 0") {
-            g_foot_ik_npcs.store(cmd.back() == '1' ? 1 : 0, std::memory_order_relaxed);
-            LOG_INFO("[cmd] FootIkNpcs %c", cmd.back());
-        } else if (cmd == "footik") {
-            LOG_INFO("[cmd] FootIkNpcs %d: %lld calls placed another character's feet, %lld left to the game (another "
-                     "player's character)", g_foot_ik_npcs.load(), g_foot_ik_npcs_placed.load(),
-                     g_foot_ik_npcs_players.load());
-        } else if (harness_command(cmd)) {
-        } else if (cmd == "rate") {
-            LOG_INFO("[cmd] rate %.1f presents a second (cap %u)", overlay_present_rate(), g_target_fps.load());
-        } else if (!cmd.empty()) {
-            LOG_INFO("[cmd] unknown: %s", cmd.c_str());
+// ---------------------------------------------------------------- diagnostics: one remote control command
+// From the remote control's thread (remote.cpp, which reads fpsu-cmd.txt): this file's commands. shot NAME (NAME.bmp
+// in the game folder), open 0|1, rate, the harness's (harness_command) and the probes'.
+bool command(const std::string& cmd) {
+    if (cmd.rfind("shot ", 0) == 0) {
+        const std::string name = cmd.substr(5);
+        if (g_dir.empty()) {
+            LOG_INFO("[cmd] shot %s: FPS Unlock Settings is off (SettingsMenu = false), so nothing draws pictures",
+                     name.c_str());
+            return true;
         }
+        overlay_request_shot((g_dir + std::wstring(name.begin(), name.end()) + L".bmp").c_str());
+        LOG_INFO("[cmd] shot %s", name.c_str());
+    } else if (cmd == "open 1" || cmd == "open 0") {
+        InterlockedExchange(&g_open_request, cmd == "open 1" ? 2 : 1);
+    } else if (cmd == "pcprobe") {
+        probe_install();
+    } else if (cmd == "pcreport") {
+        probe_report();
+    } else if (cmd == "screens") {
+        screens_report();
+    } else if (cmd == "footik npcs 1" || cmd == "footik npcs 0") {
+        g_foot_ik_npcs.store(cmd.back() == '1' ? 1 : 0, std::memory_order_relaxed);
+        LOG_INFO("[cmd] FootIkNpcs %c", cmd.back());
+    } else if (cmd == "footik") {
+        LOG_INFO("[cmd] FootIkNpcs %d: %lld calls placed another character's feet, %lld left to the game (another "
+                 "player's character)", g_foot_ik_npcs.load(), g_foot_ik_npcs_placed.load(),
+                 g_foot_ik_npcs_players.load());
+    } else if (harness_command(cmd)) {
+    } else if (cmd == "rate") {
+        LOG_INFO("[cmd] rate %.1f presents a second (cap %u)", overlay_present_rate(), g_target_fps.load());
+    } else {
+        return false;
     }
+    return true;
 }
 
 // ---------------------------------------------------------------- every frame (the game's render thread)
 void frame(int width, int height) {
     sfx_exposure_present();
-    if (FPSU_DIAGNOSTICS) poll_commands();
-    if (FPSU_DIAGNOSTICS && g_shots_left > 0 && GetTickCount64() >= g_shots_next) {
-        char n[16];
-        std::snprintf(n, sizeof(n), "_%02d", g_shots_index++);
-        const std::string name = g_shots_name + n;
-        overlay_request_shot((g_dir + std::wstring(name.begin(), name.end()) + L".bmp").c_str());
-        --g_shots_left;
-        g_shots_next = GetTickCount64() + static_cast<ULONGLONG>(g_shots_ms);
+    if (FPSU_DIAGNOSTICS) {
+        if (const LONG open = InterlockedExchange(&g_open_request, 0)) settingspage_set_open(open == 2);
+        std::lock_guard<std::mutex> lock(g_shots_lock);
+        if (g_shots_left > 0 && GetTickCount64() >= g_shots_next) {
+            char n[16];
+            std::snprintf(n, sizeof(n), "_%02d", g_shots_index++);
+            const std::string name = g_shots_name + n;
+            overlay_request_shot((g_dir + std::wstring(name.begin(), name.end()) + L".bmp").c_str());
+            --g_shots_left;
+            g_shots_next = GetTickCount64() + static_cast<ULONGLONG>(g_shots_ms);
+        }
     }
     const ULONGLONG now = GetTickCount64();
     for (int i = 0; i < kScreenCount && g_screen_counts; ++i) {
@@ -1020,3 +1045,5 @@ void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
 void settingsmenu_add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
     settingspage_add_page(title, rows, count);
 }
+
+bool settingsmenu_command(const std::string& line) { return FPSU_DIAGNOSTICS && command(line); }

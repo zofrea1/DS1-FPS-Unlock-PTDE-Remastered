@@ -6,6 +6,7 @@
 #include "effectlife.h"
 #include "eventwait.h"
 #include "extension.h"
+#include "remote.h"
 #include "ladder.h"
 #include "sfxexposure.h"
 #include "fpsu_buildcfg.h"
@@ -6155,6 +6156,7 @@ void note_presses(void* detector, void* input_state, void* resolved, size_t stri
 void try_install_hold_state();
 
 void hook_sim(void* step, float frame_time) {
+    remote_game_frame();
     if (g_scheduler_active.load(std::memory_order_acquire) == 0) {
         g_sim(step, frame_time);
         return;

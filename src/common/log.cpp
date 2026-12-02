@@ -67,7 +67,22 @@ void log_init(const wchar_t* dll_path, const wchar_t* file_name) {
     g_file = _wfsopen(full, L"w", _SH_DENYNO);
 }
 
+namespace {
+thread_local std::string* t_capture = nullptr;
+}
+
+void log_capture(std::string* to) { t_capture = to; }
+
 void log_write(const char* level, const char* fmt, ...) {
+    if (t_capture) {
+        char line[2048];
+        va_list cap;
+        va_start(cap, fmt);
+        const int m = std::vsnprintf(line, sizeof(line), fmt, cap);
+        va_end(cap);
+        if (m > 0) t_capture->append(line, static_cast<size_t>(m) < sizeof(line) ? static_cast<size_t>(m) : sizeof(line) - 1);
+        t_capture->push_back('\n');
+    }
     SYSTEMTIME st;
     GetLocalTime(&st);
     if (g_buffered && std::strcmp(level, "error") != 0) {

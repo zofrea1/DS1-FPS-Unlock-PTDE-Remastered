@@ -8,5 +8,10 @@ void log_write(const char* level, const char* fmt, ...);
 void log_set_buffered(bool on);
 void log_close();
 
+#include <string>
+// Diagnostics (the remote control): while set, every line this thread logs is also appended to `to` (without its time
+// and level), so a command's answer can be written where the script reads it. nullptr ends it.
+void log_capture(std::string* to);
+
 #define LOG_INFO(...) log_write("info", __VA_ARGS__)
 #define LOG_ERROR(...) log_write("error", __VA_ARGS__)

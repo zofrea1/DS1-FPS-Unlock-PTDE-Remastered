@@ -5,6 +5,7 @@
 #include "log.h"
 #include "patches.h"
 #include "settings.h"
+#include "remote.h"
 #include "settingsmenu.h"
 #include "overlay.h"
 #include "state.h"
@@ -167,6 +168,7 @@ DWORD WINAPI worker(void*) {
              settings.fix_smoothing ? "true" : "false", settings.fix_velocity ? "true" : "false",
              settings.fix_script_memory ? "true" : "false");
     settingsmenu_install(dll_path, settings);
+    remote_start(dll_path);
     // A bundled mod, after FPS Unlock Settings so that it can add its page.
     if (ext && ext->start) ext->start(g_self);
     if (!patches_apply()) {
