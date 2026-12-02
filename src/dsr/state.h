@@ -83,6 +83,8 @@ inline std::atomic<int> g_bullet_ptde_speed{1};
 inline std::atomic<int> g_start_offline{1};
 // 1 = the start-up logos are skipped (INI SkipIntro).
 inline std::atomic<int> g_skip_intro{1};
+// 1 = the game's 30-second frame rate check is left out (INI FixFramerateKick, framekick.h).
+inline std::atomic<int> g_fix_framerate_kick{1};
 inline std::atomic<int> g_fix_lock_on_turn{1};
 // Foot IK follows the frame time (INI FixFootIk), at the original game's speed with FootIkPtdeSpeed.
 inline std::atomic<int> g_fix_foot_ik{1};

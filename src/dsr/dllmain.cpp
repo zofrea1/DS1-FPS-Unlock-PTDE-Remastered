@@ -55,6 +55,7 @@ DWORD WINAPI worker(void*) {
     LOG_INFO("BonfireFix: %s", settings.bonfire_unstick ? "true" : "false");
     g_start_offline.store(settings.start_offline ? 1 : 0, std::memory_order_relaxed);
     g_skip_intro.store(settings.skip_intro ? 1 : 0, std::memory_order_relaxed);
+    g_fix_framerate_kick.store(settings.fix_framerate_kick ? 1 : 0, std::memory_order_relaxed);
     LOG_INFO("StartOffline: %s, SkipIntro: %s", settings.start_offline ? "true" : "false",
              settings.skip_intro ? "true" : "false");
     // A mod built into this DLL (extension.h) may hold this mod's changes to the game until it allows them (Prepare
@@ -63,12 +64,12 @@ DWORD WINAPI worker(void*) {
         const bool neutered = ext->wait_patching();
         LOG_INFO("Arxan: %s", neutered ? "neutered (the patches below stay in)" : "as the game has it");
     }
-    // FPSUnlock is the master switch: nothing below, diagnostics included, runs without it. StartOffline and
-    // SkipIntro have their own switches. A bundled mod does not depend on it.
+    // FPSUnlock is the master switch: nothing below, diagnostics included, runs without it. StartOffline, SkipIntro
+    // and FixFramerateKick have their own switches. A bundled mod does not depend on it.
     if (!settings.fps_unlock) {
         if (ext && ext->start) ext->start(g_self);
-        if (settings.start_offline || settings.skip_intro) {
-            LOG_INFO("FPSUnlock is false. Only StartOffline and SkipIntro apply.");
+        if (settings.start_offline || settings.skip_intro || settings.fix_framerate_kick) {
+            LOG_INFO("FPSUnlock is false. Only StartOffline, SkipIntro and FixFramerateKick apply.");
             boot_flow_apply();
         } else {
             LOG_INFO("FPSUnlock is false. The game is unchanged.");

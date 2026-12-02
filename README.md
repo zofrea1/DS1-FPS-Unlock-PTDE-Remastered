@@ -61,7 +61,7 @@ Everything below is on by default and has an INI switch.
 | Lingering attacks (Poison Mist, Toxic Mist, Acid Surge, Chaos Storm) | A target standing in one was hit again sooner, by up to 17% more hits a second | `FixBulletHitTiming` (`BulletPtdeSpeed`) | `FixBulletHitTiming` |
 | Scripted sequences (event script waits) | The waits in the game's event scripts (a trap's rhythm, a door, an enemy's scripted attack, a boss's entrance) are counted down by whole frames, so they ended up to a frame of the original (33 ms) sooner and long ones drifted; in Prepare to Die Edition the Undead Burg's barrel thrower was hit by his own barrel | `FixEventWaits` (`EventWaitPtdeSpeed`) | `FixEventWaits` |
 | Bonfire softlock | After resting, the character could stay seated with no menu open | `BonfireFix` | `BonfireUnstick` |
-| Frame rate kick | Not a frame-rate bug: when the last 30 seconds averaged 15 FPS or less, the game ended online play ("Framerate is insufficient for Online play") and kept itself offline until a restart. One pause of about 20 seconds was enough (a stuck driver, a debugger, a phone app that pauses the game while another app is in front). The check is left out | n/a | `FixFramerateKick` |
+| Frame rate kick | Not a frame-rate bug: when the last 30 seconds averaged 15 FPS or less, the game ended online play ("Framerate is insufficient for Online play") and kept itself offline until a restart. One pause of about 20 seconds was enough (a stuck driver, a debugger, a phone app that pauses the game while another app is in front). The check is left out | `FixFramerateKick` | `FixFramerateKick` |
 | Timers | Per-frame fades and countdowns ran too fast: weapon buff glow, ragdoll blend-in, the glow on dropped items | `FixTimers` | `FixTimers` |
 | Smoothing | The follow camera's pivot and look-at point eased toward their targets by a fixed fraction per frame | `FixSmoothing` | `FixSmoothing` |
 | Velocities | The Doppler pitch of moving sounds was worked out from one frame's movement; the ragdoll's pull toward its pose keeps the game's own strength per second (since 2.3.0; 2.1.0 kept it per update, still several times too strong at a high frame rate), so bodies and enemies loading in are no longer flung, nor characters standing on them | `FixVelocity` | `FixVelocity` |
@@ -342,7 +342,7 @@ RTX Remix replaces the game's renderer with a path tracer (for example the Dark 
 
 ## Install
 
-Copy the files from the release for your game next to the game's exe (see the table above; PTDE's `dxvk_d3d9.dll` is DXVK, which `DXVK = true` uses). To uninstall, delete them. `FPSUnlock` is the master switch: `false` turns every part of the mod off and leaves the game unchanged, except `SkipIntro` and Remastered's `StartOffline`, which have their own switches.
+Copy the files from the release for your game next to the game's exe (see the table above; PTDE's `dxvk_d3d9.dll` is DXVK, which `DXVK = true` uses). To uninstall, delete them. `FPSUnlock` is the master switch: `false` turns every part of the mod off and leaves the game unchanged, except `SkipIntro`, `FixFramerateKick` and Remastered's `StartOffline`, which have their own switches.
 
 **Remastered.** The game imports `dinput8.dll`, so that file name has to stay. Another mod that also installs `dinput8.dll` needs a chain loader before the two can load together. In `System -> PC Settings -> Display`, set Frequency to the monitor refresh rate and Vertical sync to off, then restart the game after changing `MaxFPS`.
 

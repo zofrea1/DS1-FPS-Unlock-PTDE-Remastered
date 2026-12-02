@@ -224,6 +224,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.start_offline = parse_bool(val);
         } else if (key == "skipintro" || key == "introskip") {
             s.skip_intro = parse_bool(val);
+        } else if (key == "fixframeratekick") {
+            s.fix_framerate_kick = parse_bool(val);
         } else if (key == "trace") {
             s.trace = parse_bool(val);
         } else if (key == "fixstepup") {

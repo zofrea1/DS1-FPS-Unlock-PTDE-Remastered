@@ -34,6 +34,9 @@ struct Settings {
     // Skip the start-up logos (INI SkipIntro, IntroSkip accepted): the logo dialog is never opened and the game
     // goes straight on to the title screen. Applies whether or not FPSUnlock is on.
     bool skip_intro = true;
+    // The game's own frame rate check ends online play after 30 seconds that averaged 15 FPS or less, which one
+    // long pause is enough for (see framekick.h). true leaves the check out. Independent of FPSUnlock.
+    bool fix_framerate_kick = true;
     // Writes DSR-FPS-Unlock-trace.csv with per-character update samples. Off by
     // default: the file is large and the hook costs a little per update.
     bool trace = false;
