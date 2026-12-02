@@ -545,6 +545,9 @@ struct Held {
     ULONGLONG since = 0, next = 0;
 };
 Held g_held[16];
+// The page's key went down while Ctrl was held: ignored until it is let go (Prepare to Co-op's keys are Ctrl+F1 to
+// Ctrl+F4, and F1 is this page's key by default: Ctrl+F1, hosting, opened the page too).
+bool g_key_with_ctrl = false;
 
 // True on the press and then on repeats (after 0.38 s, every 0.11 s) for the arrows.
 bool pressed(int i, bool down, bool repeats, ULONGLONG now) {
@@ -582,8 +585,14 @@ void update_input(const SettingsPageInput& in) {
     const bool kb = in.keyboard && in.key;
     auto key = [&in](int vk) { return in.key(vk); };
     const bool open = g_open != 0;
-    // Opening and closing.
-    const bool open_key = kb && g_key != 0 && key(g_key);
+    // Opening and closing (not with Ctrl: g_key_with_ctrl).
+    const bool page_key = kb && g_key != 0 && key(g_key);
+    if (!page_key) {
+        g_key_with_ctrl = false;
+    } else if (key(VK_CONTROL)) {
+        g_key_with_ctrl = true;
+    }
+    const bool open_key = page_key && !g_key_with_ctrl;
     if (pressed(0, open_key, false, now)) {
         open_page(!open);
         return;

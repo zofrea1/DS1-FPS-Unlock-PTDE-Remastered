@@ -38,7 +38,8 @@ struct SettingsPageInput {
     uint16_t pad = 0;           // XInput buttons of every controller together
     int lx = 0, ly = 0;         // the left stick furthest from the middle
     bool keyboard = false;      // the game window has the focus (its keyboard counts)
-    bool (*key)(int vk) = nullptr;  // a key down, as the game reads its keyboard (virtual key codes)
+    bool (*key)(int vk) = nullptr;  // a key down, as the game reads its keyboard (virtual key codes; VK_SHIFT and
+                                    // VK_CONTROL: either side)
     bool pad_opens = false;     // Y opens the page now (the game's PC settings screen is up)
 };
 

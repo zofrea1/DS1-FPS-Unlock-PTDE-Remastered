@@ -512,6 +512,7 @@ int dik_of(int vk) {
 
 bool key(int vk) {
     if (vk == VK_SHIFT) return proxy_key(0x2A) || proxy_key(0x36);
+    if (vk == VK_CONTROL) return proxy_key(0x1D) || proxy_key(0x9D);
     if (vk == VK_RETURN && proxy_key(0x9C)) return true;  // the keypad's Enter
     return proxy_key(dik_of(vk));
 }
