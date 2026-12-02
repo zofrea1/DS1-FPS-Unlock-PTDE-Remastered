@@ -8,6 +8,7 @@
 #include "extension.h"
 #include "footik.h"
 #include "framekick.h"
+#include "netsample.h"
 #include "remote.h"
 #include "ladder.h"
 #include "sfxexposure.h"
@@ -3615,6 +3616,127 @@ bool reload_to_add(uint8_t* site, int32_t frames) {
     return write_code(site, bytes, sizeof(bytes));
 }
 
+// The player's network sample (netsample.h, D6): the reload's one writer, and the send test's stub.
+constexpr uint32_t kNetSendTest = 0x3978D8;  // cmp dword ptr [rsi+238h], r13d (7 bytes; r13d = 0 from 0x39772E), jg
+constexpr int kNetGameRate = 6;               // the game's own: 10 frames at 60 FPS
+SRWLOCK g_net_lock = SRWLOCK_INIT;
+int g_net_asked = 0;                          // the rate asked for (0: none), under g_net_lock
+std::atomic<int> g_net_written{0};            // the rate the reload holds through netsample_set_rate
+std::atomic<int> g_net_real_time{0};          // the reload is FixGhosts' `add`
+std::atomic<int> g_net_test_state{0};         // the send test's stub: 0 not asked, 1 going in, 2 in, -1 failed
+volatile LONG* g_net_floor = nullptr;         // in the stub's page: the counter's floor, minus one reload
+volatile LONG* g_net_sends = nullptr;         // in the stub's page: the sends counted
+bool g_net_bad_told = false;
+
+// Under g_net_lock. The reload's value for `rate`, written in the form the instruction has (the game's `mov` in
+// frames, FixGhosts' `add` in units), and the stub's floor to match. False when it is neither form.
+bool net_write_reload_locked(int rate) {
+    static const uint8_t kOperand[5] = {0x86, 0x38, 0x02, 0x00, 0x00};  // [rsi+238h]
+    uint8_t* site = image_rva(kGhostNetReload);
+    if ((site[0] != 0xC7 && site[0] != 0x81) || std::memcmp(site + 1, kOperand, sizeof(kOperand)) != 0) {
+        if (!g_net_bad_told) {
+            g_net_bad_told = true;
+            LOG_ERROR("The player's network sample reload (0x%08X) is not the game's nor FixGhosts' (left as it is)",
+                      kGhostNetReload);
+        }
+        return false;
+    }
+    const bool add = site[0] == 0x81;
+    if (rate < kNetGameRate) rate = kNetGameRate;
+    int32_t value = static_cast<int32_t>(std::lround(add ? 60.0 * kGhostUnit / rate : 60.0 / rate));
+    if (value < 1) value = 1;
+    int32_t old = 0;
+    std::memcpy(&old, site + 6, sizeof(old));
+    if (old != value && !write_code(site + 6, reinterpret_cast<const uint8_t*>(&value), sizeof(value))) return false;
+    if (g_net_floor) InterlockedExchange(g_net_floor, -value);
+    g_net_real_time.store(add ? 1 : 0);
+    g_net_written.store(rate);
+    return true;
+}
+
+// FixGhosts' conversion of the reload (patch_ghosts): the rate asked for before it is carried over into units.
+bool net_reload_to_add() {
+    AcquireSRWLockExclusive(&g_net_lock);
+    bool ok = reload_to_add(image_rva(kGhostNetReload), 10);
+    if (ok) {
+        g_net_real_time.store(1);
+        if (g_net_asked > 0) {
+            ok = net_write_reload_locked(g_net_asked);
+        } else if (g_net_floor) {
+            InterlockedExchange(g_net_floor, -10 * kGhostUnit);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+    return ok;
+}
+
+bool net_install_send_test() {
+    static const uint8_t kTest[9] = {0x44, 0x39, 0xAE, 0x38, 0x02, 0x00, 0x00, 0x0F, 0x8F};  // ... ; jg rel32
+    uint8_t* site = image_rva(kNetSendTest);
+    if (std::memcmp(site, kTest, sizeof(kTest)) != 0) {
+        LOG_ERROR("The player's network sample test (0x%08X) does not match this build", kNetSendTest);
+        return false;
+    }
+    auto* page = static_cast<uint8_t*>(alloc_near(site));
+    if (!page) {
+        LOG_ERROR("Could not allocate the network sample stub (Win32=%lu)", GetLastError());
+        return false;
+    }
+    auto* floor = reinterpret_cast<volatile LONG*>(page + 0x800);
+    auto* sends = reinterpret_cast<volatile LONG*>(page + 0x804);
+    *floor = INT32_MIN;  // none until the reload is known
+    *sends = 0;
+    uint8_t* p = page;
+    auto emit = [&](std::initializer_list<uint8_t> bytes) {
+        for (uint8_t b : bytes) *p++ = b;
+    };
+    auto emit_rel = [&](const volatile void* data) {  // rip-relative disp32 (the instruction's last field)
+        const auto value = static_cast<int32_t>(static_cast<const volatile uint8_t*>(data) - (p + 4));
+        std::memcpy(p, &value, 4);
+        p += 4;
+    };
+    // rsi = the manipulator. The counter is raised to the floor when below it, then compared with 0 for the game's
+    // `jg`; a send (0 or below) is counted first, and the comparison made again for the flags.
+    emit({0x50});                                            // push rax
+    emit({0x8B, 0x05});                                      // mov eax, [floor]
+    emit_rel(floor);
+    emit({0x39, 0x86, 0x38, 0x02, 0x00, 0x00});              // cmp [rsi+238h], eax
+    emit({0x7D, 0x06});                                      // jge keep
+    emit({0x89, 0x86, 0x38, 0x02, 0x00, 0x00});              // mov [rsi+238h], eax
+    emit({0x58});                                            // keep: pop rax
+    emit({0x83, 0xBE, 0x38, 0x02, 0x00, 0x00, 0x00});        // cmp dword ptr [rsi+238h], 0
+    emit({0x7F, 0x0E});                                      // jg done
+    emit({0xF0, 0xFF, 0x05});                                // lock inc dword ptr [sends]
+    emit_rel(sends);
+    emit({0x83, 0xBE, 0x38, 0x02, 0x00, 0x00, 0x00});        // cmp dword ptr [rsi+238h], 0
+    emit({0xC3});                                            // done: ret
+    DWORD old = 0;
+    if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READWRITE, &old)) {
+        LOG_ERROR("Could not make the network sample stub executable (Win32=%lu)", GetLastError());
+        return false;
+    }
+    FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+    AcquireSRWLockExclusive(&g_net_lock);
+    g_net_floor = floor;
+    g_net_sends = sends;
+    // The floor for the reload as it is now: minus its value, in whichever form.
+    const uint8_t* reload = image_rva(kGhostNetReload);
+    if (reload[0] == 0xC7 || reload[0] == 0x81) {
+        int32_t value = 0;
+        std::memcpy(&value, reload + 6, sizeof(value));
+        if (value > 0) InterlockedExchange(floor, -value);
+    }
+    const bool ok = write_near_call(site, 7, page);
+    ReleaseSRWLockExclusive(&g_net_lock);
+    if (!ok) {
+        LOG_ERROR("Could not patch the player's network sample test (0x%08X)", kNetSendTest);
+        return false;
+    }
+    LOG_INFO("Network sample: the player's update counter is held at minus one reload or above (a slow frame rate "
+             "sends every frame, with no debt), and its sends are counted (0x%08X)", kNetSendTest);
+    return true;
+}
+
 bool patch_ghosts() {
     static const uint8_t kPlayDec[6] = {0xFF, 0x8B, 0x78, 0x02, 0x00, 0x00};
     static const uint8_t kPlayReload[10] = {0xC7, 0x83, 0x78, 0x02, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00};
@@ -3635,7 +3757,7 @@ bool patch_ghosts() {
                             {kGhostNetDec, kNetDec, sizeof(kNetDec)},
                             {kGhostRecDec, kRecDec, sizeof(kRecDec)},
                             {kGhostRecReload, kRecReload, sizeof(kRecReload)},
-                            {kGhostNetReload, kNetReload, sizeof(kNetReload)},
+                            {kGhostNetReload, kNetReload, 6},  // any value: netsample_set_rate may have set it
                             {kGhostReplayTurn, kReplayTurn, sizeof(kReplayTurn)},
                             {kGhostRemoteTurn, kRemoteTurn, sizeof(kRemoteTurn)},
                             {kGhostReplayMove, kReplayMove, sizeof(kReplayMove)}};
@@ -3726,7 +3848,7 @@ bool patch_ghosts() {
     g_ghost_turn = turn;
     const bool ok = write_near_call(image_rva(kGhostPlayDec), 6, play) && reload_to_add(image_rva(kGhostPlayReload), 20) &&
                     write_near_call(image_rva(kGhostNetDec), 6, net) && write_near_call(image_rva(kGhostRecDec), 6, rec) &&
-                    reload_to_add(image_rva(kGhostRecReload), 20) && reload_to_add(image_rva(kGhostNetReload), 10) &&
+                    reload_to_add(image_rva(kGhostRecReload), 20) && net_reload_to_add() &&
                     write_near_call(image_rva(kGhostReplayTurn), 7, replay_turn) &&
                     write_near_call(image_rva(kGhostRemoteTurn), 7, remote_turn) &&
                     write_near_call(image_rva(kGhostReplayMove), 8, replay_move);
@@ -6800,6 +6922,45 @@ void footik_set_players(bool on) {
 
 bool footik_players() {
     return g_foot_npcs_state.load() == 2 && g_foot_ik_players.load(std::memory_order_relaxed) != 0;
+}
+
+// The image base: the bundled mod asks before this mod's own start-up has recognized the image (recognize_image sets
+// the same value later).
+static void net_image() {
+    if (!g_image) g_image = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+}
+
+bool netsample_install() {
+    net_image();
+    int expected = 0;
+    if (g_net_test_state.compare_exchange_strong(expected, 1)) {
+        g_net_test_state.store(net_install_send_test() ? 2 : -1);
+    }
+    return g_net_test_state.load() == 2;
+}
+
+bool netsample_set_rate(int per_second) {
+    net_image();
+    if (per_second < kNetGameRate) per_second = kNetGameRate;
+    AcquireSRWLockExclusive(&g_net_lock);
+    const int was = g_net_written.load();
+    g_net_asked = per_second;
+    const bool ok = net_write_reload_locked(per_second);
+    ReleaseSRWLockExclusive(&g_net_lock);
+    if (ok && was != per_second) {
+        LOG_INFO("Network sample: the player's update goes %d times a second (%s)", per_second,
+                 g_net_real_time.load() ? "FixGhosts' real time" : "in the game's 60 FPS frames");
+    }
+    return ok;
+}
+
+int netsample_rate() { return g_net_written.load(); }
+
+bool netsample_real_time() { return g_net_real_time.load() != 0; }
+
+unsigned long netsample_sends() {
+    const volatile LONG* sends = g_net_sends;
+    return sends ? static_cast<unsigned long>(*sends) : 0;
 }
 
 void harness_teleport(const void* body, const float* pos, int frames) {
