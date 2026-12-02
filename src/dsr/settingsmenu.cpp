@@ -16,6 +16,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <dbt.h>
 
 #include <cmath>
 #include <cstdint>
@@ -162,6 +163,27 @@ volatile LONG g_inject_right = 0;   // the right stick, as g_pad_stick (rx low, 
 volatile LONG g_inject_triggers = 0;  // left trigger in the low byte, right in the next
 volatile LONG64 g_inject_until = 0;
 DWORD g_inject_packet = 0;
+volatile LONG g_fake_pad_announced = 0;
+HWND harness_game_window();
+
+// The fake pad's arrival, told the way Windows tells a real one (diagnostics). With no controller attached the game
+// sees pad 0 connected only through its 5 s re-probe, which does not raise its input manager's "devices changed" flag,
+// so the pad's bindings are never made; a button prompt then looks up a pad binding in an empty list and the game
+// crashes (0x54C4C9, xplay8 dump 50980, map-feat.md 10). WM_DEVICECHANGE / DBT_DEVICEARRIVAL with a device interface
+// header (type 5) makes the game's own handler re-probe the pads and raise the flag, so the bindings follow.
+void announce_fake_pad() {
+    static DEV_BROADCAST_DEVICEINTERFACE_W arrival = {sizeof(DEV_BROADCAST_DEVICEINTERFACE_W),
+                                                      DBT_DEVTYP_DEVICEINTERFACE, 0, {}, {0}};
+    if (g_fake_pad_announced) return;
+    HWND window = harness_game_window();
+    if (!window) return;
+    if (InterlockedCompareExchange(&g_fake_pad_announced, 1, 0) != 0) return;
+    const bool posted = PostMessageW(window, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, reinterpret_cast<LPARAM>(&arrival));
+    LOG_INFO("[cmd] fake pad 0: device arrival %s to the game window %p (its bindings are made then)",
+             posted ? "posted" : "NOT posted", static_cast<void*>(window));
+    if (!posted) InterlockedExchange(&g_fake_pad_announced, 0);
+}
+
 DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
     DWORD result = g_xinput_get_state(index, state);
     // Once the harness has used it, pad 0 stays connected (neutral between its presses): the game stops reading a pad
@@ -169,6 +191,7 @@ DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
     const LONG64 inject_until = InterlockedCompareExchange64(&g_inject_until, 0, 0);
     if (FPSU_DIAGNOSTICS && index == 0 && state && inject_until != 0 &&
         (result != 0 || static_cast<LONG64>(GetTickCount64()) < inject_until)) {
+        if (result != 0) announce_fake_pad();  // no real pad 0: tell the game one arrived (once)
         const bool now = static_cast<LONG64>(GetTickCount64()) < inject_until;
         auto* b = static_cast<uint8_t*>(state);
         std::memset(b, 0, 16);
