@@ -9,16 +9,13 @@
 // for before FixGhosts' patch goes in is carried over when it does, and FixGhosts' own check takes the reload with any
 // value. They work with FPSUnlock or FixGhosts off as well (the reload then stays in frames).
 //
-// The send test's stub mirrors PTDE's (Prepare to Co-op's src/coop/netrate.cpp, send_test at 0xE1DDE4). It holds the
-// counter at minus one reload or above, so a game drawing fewer frames a second than the rate sends every frame and
-// builds up no debt (with the `add` reload the counter otherwise sinks further below zero at every send). It also
-// counts the sends. The game's own `mov` reload never goes below zero, so there the floor changes nothing.
+// The send test is the bundled mod's, as on PTDE (Prepare to Co-op's netrate.cpp, a hook on 0x3978D8 like PTDE's
+// send_test at 0xE1DDE4): it holds the counter at netsample_floor() or above, so a game drawing fewer frames a second
+// than the rate sends every frame and builds up no debt (with the `add` reload the counter otherwise sinks further
+// below zero at every send).
 //
 // From any thread; quick (one lock, at most four bytes of code written).
 
-// Puts in the send test's stub (once; later calls return the same answer). False when the update's code is not this
-// build's (logged once).
-bool netsample_install();
 // Sends `per_second` updates a second: 6 or less is the game's own (10 frames). False when the reload is neither the
 // game's `mov` nor FixGhosts' `add` (logged once).
 bool netsample_set_rate(int per_second);
@@ -26,5 +23,6 @@ bool netsample_set_rate(int per_second);
 int netsample_rate();
 // True when the counter runs in FixGhosts' units of real time (its `add` reload); false in the game's frames.
 bool netsample_real_time();
-// The sends the stub has counted since it went in (0 without it). Wraps at 2^32.
-unsigned long netsample_sends();
+// The send counter's floor: minus one reload, in the units the reload holds now (INT32_MIN when the reload is neither
+// form). Read it at every test: FixGhosts' patch changes the units.
+int netsample_floor();

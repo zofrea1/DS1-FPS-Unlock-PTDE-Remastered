@@ -968,16 +968,14 @@ bool command(const std::string& cmd) {
                  g_foot_ik_players.load(), g_foot_ik_npcs_placed.load(), g_foot_ik_players_placed.load(),
                  g_foot_ik_npcs_players.load());
     } else if (cmd == "netsample" || cmd.rfind("netsample ", 0) == 0) {
-        // netsample [install | RATE]: the player's network sample (netsample.h, D6).
+        // netsample [RATE]: the player's network sample (netsample.h, D6).
         const std::string arg = cmd.size() > 10 ? cmd.substr(10) : std::string();
-        if (arg == "install") {
-            LOG_INFO("[cmd] netsample install: %s", netsample_install() ? "in" : "failed");
-        } else if (!arg.empty()) {
+        if (!arg.empty()) {
             const int rate = std::atoi(arg.c_str());
             LOG_INFO("[cmd] netsample %d: %s", rate, netsample_set_rate(rate) ? "written" : "failed");
         }
-        LOG_INFO("[cmd] netsample: rate %d (%s), %lu sends counted", netsample_rate(),
-                 netsample_real_time() ? "real time" : "frames", netsample_sends());
+        LOG_INFO("[cmd] netsample: rate %d (%s), floor %d", netsample_rate(),
+                 netsample_real_time() ? "real time" : "frames", netsample_floor());
     } else if (harness_command(cmd)) {
     } else if (cmd == "rate") {
         LOG_INFO("[cmd] rate %.1f presents a second (cap %u)", overlay_present_rate(), g_target_fps.load());
