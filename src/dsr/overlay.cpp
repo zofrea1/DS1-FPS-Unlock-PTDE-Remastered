@@ -38,7 +38,10 @@ struct Item {
     const SettingsPageImage* img = nullptr;
     int slot = 0, x = 0, y = 0;
 };
-Item g_items[4];
+// Slots 0-3 are this mod's, 4-7 a bundled mod's (extension.h: it draws from DsrExtension::present, before this mod's
+// frame, so its pictures lie under the settings page). Cleared before each Present's drawing starts.
+constexpr int kSlots = 8;
+Item g_items[kSlots];
 int g_count = 0;
 
 struct Tex {
@@ -58,7 +61,7 @@ struct Res {
     ID3D11BlendState* blend = nullptr;
     ID3D11RasterizerState* rs = nullptr;
     ID3D11DepthStencilState* dss = nullptr;
-    Tex tex[4];
+    Tex tex[kSlots];
     bool failed = false;
 };
 Res g_res;
@@ -310,7 +313,7 @@ void draw_items(ID3D11Device* dev, ID3D11Texture2D* bb, const D3D11_TEXTURE2D_DE
     const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
     for (int i = 0; i < g_count; ++i) {
         const Item& it = g_items[i];
-        Tex& t = g_res.tex[it.slot & 3];
+        Tex& t = g_res.tex[it.slot & (kSlots - 1)];
         if (!upload(dev, ctx, t, it.img, srgb)) continue;
         D3D11_MAPPED_SUBRESOURCE m{};
         if (FAILED(ctx->Map(g_res.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) continue;
@@ -450,7 +453,6 @@ void on_present(IDXGISwapChain* sc) {
     }
     D3D11_TEXTURE2D_DESC bd{};
     bb->GetDesc(&bd);
-    g_count = 0;
     if (g_frame) g_frame(static_cast<int>(bd.Width), static_cast<int>(bd.Height));
     if (g_count > 0) draw_items(dev, bb, bd);
     if (FPSU_DIAGNOSTICS && g_shot_pending) dump(dev, bb, bd);
@@ -472,8 +474,9 @@ bool extension_wants_present() {
 HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* sc, UINT sync, UINT flags) {
     const bool outer = InterlockedCompareExchange(&g_busy, 1, 0) == 0;
     if (outer && !(flags & DXGI_PRESENT_TEST)) {
+        g_count = 0;
         extension_present(sc);
-        if (g_frame) on_present(sc);
+        if (g_frame || g_count > 0 || (FPSU_DIAGNOSTICS && g_shot_pending)) on_present(sc);
     }
     const HRESULT r = g_present(sc, sync, flags);
     if (outer) InterlockedExchange(&g_busy, 0);
@@ -483,8 +486,9 @@ HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* sc, UINT sync, UINT flags) 
 HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) {
     const bool outer = InterlockedCompareExchange(&g_busy, 1, 0) == 0;
     if (outer && !(flags & DXGI_PRESENT_TEST)) {
+        g_count = 0;
         extension_present(sc);
-        if (g_frame) on_present(sc);
+        if (g_frame || g_count > 0 || (FPSU_DIAGNOSTICS && g_shot_pending)) on_present(sc);
     }
     const HRESULT r = g_present1(sc, sync, flags, p);
     if (outer) InterlockedExchange(&g_busy, 0);
@@ -639,8 +643,8 @@ bool overlay_install(void (*frame)(int width, int height)) {
 }
 
 void overlay_draw(int slot, const SettingsPageImage* img, int x, int y) {
-    if (!img || g_count >= 4) return;
-    g_items[g_count++] = Item{img, slot & 3, x, y};
+    if (!img || g_count >= kSlots) return;
+    g_items[g_count++] = Item{img, slot & (kSlots - 1), x, y};
 }
 
 void overlay_request_shot(const wchar_t* file) {
