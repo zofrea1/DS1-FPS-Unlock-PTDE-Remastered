@@ -73,26 +73,47 @@ bool in_this_module(const void* address) {
            module && module == self;
 }
 
-// The return address of the faulting function's frame. Our guarded reads keep an EBP frame (they use __try), so
-// this names the code that passed the bad address rather than the read helper. 0 where it cannot be told.
-uintptr_t caller_of(const CONTEXT* ctx) {
-#if defined(_M_IX86)
+// Who called the faulting code. x86: the return address of the faulting function's frame; our guarded reads keep an
+// EBP frame (they use __try), so this names the code that passed the bad address rather than the read helper. x64:
+// the first kCallers return addresses, unwound with the modules' unwind data (a function without any is a leaf: its
+// return address is at rsp), as a guarded read is two helper frames deep (memcpy's caller, then the reader's).
+// Returns how many were found (0 where none can be told).
+constexpr int kCallers = 4;
+int callers_of(const CONTEXT* ctx, uintptr_t* out) {
     const NT_TIB* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
-    const uintptr_t ebp = ctx->Ebp;
     const uintptr_t low = reinterpret_cast<uintptr_t>(tib->StackLimit);
     const uintptr_t high = reinterpret_cast<uintptr_t>(tib->StackBase);
+#if defined(_M_IX86)
+    const uintptr_t ebp = ctx->Ebp;
     if (ebp < low || ebp + 8 > high || (ebp & 3) != 0) return 0;
-    return reinterpret_cast<const uintptr_t*>(ebp)[1];
+    out[0] = reinterpret_cast<const uintptr_t*>(ebp)[1];
+    return out[0] ? 1 : 0;
 #else
-    (void)ctx;
-    return 0;
+    CONTEXT c = *ctx;
+    int n = 0;
+    while (n < kCallers) {
+        DWORD64 image_base = 0;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &image_base, nullptr);
+        if (!f) {
+            if (c.Rsp < low || c.Rsp + 8 > high) break;
+            c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp);
+            c.Rsp += 8;
+        } else {
+            void* handler_data = nullptr;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, c.Rip, f, &c, &handler_data, &frame, nullptr);
+        }
+        if (!c.Rip || c.Rsp < low || c.Rsp > high) break;
+        out[n++] = c.Rip;
+    }
+    return n;
 #endif
 }
 
 // Faults inside this DLL are counted per place (fault address and caller): each new place is logged, and again
 // at 10, 100, 1000 and 10000. The game's own faults keep the old limit of 25 lines.
 struct FaultSite {
-    uintptr_t ip = 0, caller = 0;
+    uintptr_t ip = 0, callers[kCallers] = {};
     long count = 0;
 };
 constexpr int kMaxSites = 128;
@@ -108,14 +129,16 @@ LONG CALLBACK vectored_handler(EXCEPTION_POINTERS* info) {
     // The watchpoint tooling raises single-step traps on purpose; those are not in this class.
     const void* ip = info->ExceptionRecord->ExceptionAddress;
     if (in_this_module(ip) && info->ContextRecord) {
-        const uintptr_t caller = caller_of(info->ContextRecord);
+        uintptr_t callers[kCallers] = {};
+        const int depth = callers_of(info->ContextRecord, callers);
         long count = 0;
         bool known = false;
         while (g_site_lock.exchange(1) != 0) {
         }
         const int n = g_site_count.load();
         for (int i = 0; i < n; ++i) {
-            if (g_sites[i].ip == reinterpret_cast<uintptr_t>(ip) && g_sites[i].caller == caller) {
+            if (g_sites[i].ip == reinterpret_cast<uintptr_t>(ip) &&
+                std::memcmp(g_sites[i].callers, callers, sizeof(callers)) == 0) {
                 count = ++g_sites[i].count;
                 known = true;
                 break;
@@ -123,7 +146,9 @@ LONG CALLBACK vectored_handler(EXCEPTION_POINTERS* info) {
         }
         bool full_now = false;
         if (!known && n < kMaxSites) {
-            g_sites[n] = FaultSite{reinterpret_cast<uintptr_t>(ip), caller, 1};
+            g_sites[n].ip = reinterpret_cast<uintptr_t>(ip);
+            std::memcpy(g_sites[n].callers, callers, sizeof(callers));
+            g_sites[n].count = 1;
             g_site_count.store(n + 1);
             count = 1;
         } else if (!known) {
@@ -137,9 +162,14 @@ LONG CALLBACK vectored_handler(EXCEPTION_POINTERS* info) {
             count = 1;
         }
         if (count == 1 || count == 10 || count == 100 || count == 1000 || count == 10000) {
-            char text[512], from[128] = "unknown";
+            char text[512], from[kCallers * 72] = "unknown";
             describe_exception(info, text, sizeof(text));
-            if (caller) describe_address(reinterpret_cast<const void*>(caller), from, sizeof(from));
+            size_t used = 0;
+            for (int i = 0; i < depth && used + 72 <= sizeof(from); ++i) {
+                char one[64];
+                describe_address(reinterpret_cast<const void*>(callers[i]), one, sizeof(one));
+                used += std::snprintf(from + used, sizeof(from) - used, "%s%s", i ? " < " : "", one);
+            }
             LOG_INFO("First-chance %s, called from %s (%ld time(s) here; the game may handle this itself)", text,
                      from, count);
         }
