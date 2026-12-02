@@ -1,5 +1,6 @@
 #include "settingsmenu.h"
 
+#include "extension.h"
 #include "fpsu_buildcfg.h"
 #include "log.h"
 #include "overlay.h"
@@ -206,6 +207,16 @@ DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
             if (g_blank) std::memset(b + 4, 0, 12);
         }
     }
+    // The bundled mod's view (extension.h, D33): its buttons hidden from the game, on every slot.
+    if (result == 0 && state) {
+        if (const DsrInputMask* mask = dsr_input_mask()) {
+            auto* b = static_cast<uint8_t*>(state);
+            WORD buttons = 0;
+            std::memcpy(&buttons, b + 4, 2);
+            buttons = static_cast<WORD>(buttons & ~mask->xinput_buttons);
+            std::memcpy(b + 4, &buttons, 2);
+        }
+    }
     return result;
 }
 
@@ -254,12 +265,21 @@ GetAsyncKeyStateFn g_get_async_key_state = nullptr;
 BOOL WINAPI hk_get_keyboard_state(PBYTE keys) {
     const BOOL ok = g_get_keyboard_state(keys);
     if (ok && keys && g_blank) std::memset(keys, 0, 256);
+    if (ok && keys) {
+        if (const DsrInputMask* mask = dsr_input_mask()) {
+            for (int k = 0; k < 256; ++k) {
+                if (mask->has_vk(k)) keys[k] = 0;
+            }
+        }
+    }
     return ok;
 }
 
 SHORT WINAPI hk_get_async_key_state(int vk) {
     const SHORT state = g_get_async_key_state(vk);
-    return g_blank ? 0 : state;
+    if (g_blank) return 0;
+    const DsrInputMask* mask = dsr_input_mask();
+    return mask && mask->has_vk(vk) ? 0 : state;
 }
 
 bool hook_xinput() {
@@ -1007,6 +1027,13 @@ void frame(int width, int height) {
 static void exposure_frame(int, int) { sfx_exposure_present(); }
 
 void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
+    const DsrExtension* ext = dsr_extension();
+    if (!settings.settings_menu && ext && ext->input_mask) {
+        // The bundled mod hides some input while its own view is open (extension.h, D33): the controller and keyboard
+        // imports are hooked for that alone; with no mask they pass everything through.
+        hook_xinput();
+        hook_user32_keys();
+    }
     if (!settings.settings_menu) {
         if (g_sfx_exposure_ptde.load(std::memory_order_relaxed) != 0 && overlay_install(exposure_frame)) {
             LOG_INFO("FPS Unlock Settings: off (SettingsMenu = false); the swap chain's Present is hooked only for "

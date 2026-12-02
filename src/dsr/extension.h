@@ -16,6 +16,19 @@
 
 struct IDXGISwapChain;
 
+// What the game must not see of the controller and the keyboard while a bundled mod has a view of its own open (Prepare
+// to Co-op's Death Knell view): the bundled mod reads the real state itself. Each is a set of bits; the rest of the
+// input reaches the game as usual.
+struct DsrInputMask {
+    unsigned short xinput_buttons;  // XINPUT_GAMEPAD_* bits, cleared in the game's XInputGetState (every slot)
+    unsigned char vk[32];           // virtual keys (bit vk): GetAsyncKeyState answers 0, GetKeyboardState's byte 0
+    unsigned char dik[32];          // DirectInput key codes (bit dik): the keyboard's GetDeviceState byte 0, and its
+                                    // GetDeviceData events for them dropped
+
+    bool has_vk(int key) const { return key >= 0 && key < 256 && (vk[key >> 3] >> (key & 7)) & 1; }
+    bool has_dik(int key) const { return key >= 0 && key < 256 && (dik[key >> 3] >> (key & 7)) & 1; }
+};
+
 struct DsrExtension {
     // For the log, e.g. "Prepare to Co-op Edition v2.8.0".
     const char* name;
@@ -48,10 +61,21 @@ struct DsrExtension {
     // sessions, with FromSoftware's servers cut off): StartOffline then leaves the launch setting as it is, as it
     // does for Seamless Co-op (ds1sc.dll). Left out (nullptr) or false: StartOffline as on its own.
     bool (*runs_networking)();
+    // Asked on every one of the game's input reads (XInputGetState, GetAsyncKeyState, GetKeyboardState, the DirectInput
+    // keyboard's GetDeviceState and GetDeviceData), from whatever thread reads: what to hide from the game now, or
+    // nullptr for nothing. Must be quick and must not block. While it is set, the controller and user32 keyboard
+    // imports are hooked even with SettingsMenu off. Left out (nullptr): nothing hidden.
+    const DsrInputMask* (*input_mask)();
 };
 
 // nullptr when nothing is bundled.
 const DsrExtension* dsr_extension();
+
+// The bundled mod's input mask now (DsrExtension::input_mask), nullptr when nothing is to be hidden.
+inline const DsrInputMask* dsr_input_mask() {
+    const DsrExtension* ext = dsr_extension();
+    return ext && ext->input_mask ? ext->input_mask() : nullptr;
+}
 
 // This mod's Remastered version, for a bundled mod's log and title.
 const char* dsr_fps_unlock_version();

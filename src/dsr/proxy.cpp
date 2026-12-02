@@ -1,5 +1,6 @@
 #include "proxy.h"
 
+#include "extension.h"
 #include "log.h"
 #include "state.h"
 
@@ -223,6 +224,12 @@ HRESULT WINAPI hook_get_device_state(void* device, DWORD size, void* state) {
         for (int i = 0; i < 256; ++i) g_keys[i] = keys[i];
         if (g_keyboard_logged.exchange(1) == 0) LOG_INFO("FPS Unlock Settings: the game reads its keyboard (state)");
         if (g_blank.load(std::memory_order_acquire) != 0) memset(state, 0, size);
+        if (const DsrInputMask* mask = dsr_input_mask()) {
+            auto* bytes = static_cast<uint8_t*>(state);
+            for (int i = 0; i < 256; ++i) {
+                if (mask->has_dik(i)) bytes[i] = 0;
+            }
+        }
         return result;
     }
     if (SUCCEEDED(result) && state && mouse && g_blank.load(std::memory_order_acquire) != 0) {
@@ -273,6 +280,20 @@ HRESULT WINAPI hook_get_device_data(void* device, DWORD object_size, void* objec
         }
         if (g_keyboard_logged.exchange(1) == 0) LOG_INFO("FPS Unlock Settings: the game reads its keyboard (buffered)");
         if (g_blank.load(std::memory_order_acquire) != 0) *count = 0;
+        // The bundled mod's view (extension.h, D33): events of its keys taken out, the rest moved up.
+        const DsrInputMask* mask = objects && object_size >= 8 ? dsr_input_mask() : nullptr;
+        if (mask && *count > 0) {
+            auto* base = static_cast<uint8_t*>(objects);
+            DWORD kept = 0;
+            for (DWORD i = 0; i < *count; ++i) {
+                uint8_t* object = base + static_cast<size_t>(i) * object_size;
+                const DWORD offset = *reinterpret_cast<const DWORD*>(object);
+                if (offset < 256 && mask->has_dik(static_cast<int>(offset))) continue;
+                if (kept != i) memmove(base + static_cast<size_t>(kept) * object_size, object, object_size);
+                ++kept;
+            }
+            *count = kept;
+        }
         return result;
     }
     if (SUCCEEDED(result) && count && mouse && g_blank.load(std::memory_order_acquire) != 0) {
