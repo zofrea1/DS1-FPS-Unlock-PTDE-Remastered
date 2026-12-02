@@ -2789,6 +2789,33 @@ std::atomic<const uint8_t*> g_tp_body{nullptr};
 std::atomic<int> g_tp_frames{0};
 alignas(16) float g_tp_pos[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 
+// After the harness's `tp`: the action prompt ("Rest at bonfire"). A talk object cancels its prompt itself on the frame
+// the player leaves its range, and a teleport out of range in one frame skips that (PTDE the same; a player cannot do
+// it), so the prompt stayed. Cancelled as Prepare to Co-op does after the Death Knell's warp (knell.cpp): the action
+// manager [0x1C7B658] as the game's inlined cancel at 0x4E0642 (+0x34 a qword -1, +0x3C 0, +0x40 a qword -1, +0x48 0),
+// and MenuMan's prompt [0x1C88D98] as 0x71BC20 (+0x828 text, +0x834 state, -1). Anything in range registers again on
+// the next frame.
+static bool harness_clear_prompt() {
+    if (!g_image) return false;
+    __try {
+        uint8_t* mgr = *reinterpret_cast<uint8_t* const*>(image_rva(0x1C7B658));
+        if (mgr) {
+            *reinterpret_cast<int64_t*>(mgr + 0x34) = -1;
+            *reinterpret_cast<int32_t*>(mgr + 0x3C) = 0;
+            *reinterpret_cast<int64_t*>(mgr + 0x40) = -1;
+            *reinterpret_cast<int32_t*>(mgr + 0x48) = 0;
+        }
+        uint8_t* mm = *reinterpret_cast<uint8_t* const*>(image_rva(0x1C88D98));
+        if (mm) {
+            *reinterpret_cast<int32_t*>(mm + 0x834) = -1;
+            *reinterpret_cast<int32_t*>(mm + 0x828) = -1;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return true;
+}
+
 // The controller's lift-move-snap for one body's frame, wrapped: FixStepDown's reach for the frame from its own
 // time step and the retail clock around it (ground_frame_begin / ground_frame_end), FixStepUp's window inside.
 void step_up_call(uint8_t* body, uint8_t* info, void* out) {
@@ -2800,11 +2827,15 @@ void step_up_call(uint8_t* body, uint8_t* info, void* out) {
     std::memcpy(&dt, info + 8, sizeof(dt));
     auto* proxy = *reinterpret_cast<uint8_t* const*>(body + 0x38);
     if (g_tp_frames.load(std::memory_order_relaxed) > 0 && g_tp_body.load(std::memory_order_relaxed) == body) {
-        g_tp_frames.fetch_sub(1, std::memory_order_relaxed);
+        const int left = g_tp_frames.fetch_sub(1, std::memory_order_relaxed) - 1;
         std::memcpy(body + 0x10, g_tp_pos, sizeof(float) * 3);
         std::memcpy(body + 0x20, g_tp_pos, sizeof(float) * 3);
         if (proxy && g_proxy_set_position) {
             g_proxy_set_position(proxy, g_tp_pos);
+        }
+        // The teleport's last frame: the player is at the new place, so the prompt of the place left goes.
+        if (left == 0) {
+            LOG_INFO("[cmd] tp: action prompt %s", harness_clear_prompt() ? "cleared" : "not cleared (fault)");
         }
     }
     ground_frame_begin(body, dt, proxy ? proxy_position(proxy) : nullptr);

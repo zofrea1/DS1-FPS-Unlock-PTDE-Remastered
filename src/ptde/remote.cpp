@@ -1743,6 +1743,34 @@ std::vector<std::vector<std::string>> g_game_cmds;
 volatile bool g_god = false;
 float g_hold_pos[3] = {};
 ULONGLONG g_hold_until = 0;
+int g_tp_prompt_frames = 0;
+
+// After `tp`: the action prompt ("Rest at bonfire"). A talk object cancels its prompt itself (0x456C40, from 0xD4E04B)
+// on the frame the player leaves its range, and a teleport out of range in one frame skips that (Remastered the same;
+// a player cannot do it), so the prompt stayed. Cancelled as Prepare to Co-op does after the Death Knell's warp
+// (knell.cpp): the action manager [0x137D7CC] through the game's cancel (eax = the manager), and MenuMan's prompt
+// [0x13786D0] as 0xC2A010 does (+0x814 text, +0x820 state, -1). Anything in range registers again on the next frame.
+static bool tp_clear_prompt() {
+    __try {
+        const uint32_t mgr = *reinterpret_cast<const uint32_t*>(0x0137D7CC);
+        if (mgr) {
+            const uint32_t fn = 0x00456C40;
+            __asm {
+                mov eax, mgr
+                mov ecx, fn
+                call ecx
+            }
+        }
+        const uint32_t mm = *reinterpret_cast<const uint32_t*>(0x013786D0);
+        if (mm) {
+            *reinterpret_cast<int32_t*>(mm + 0x820) = -1;
+            *reinterpret_cast<int32_t*>(mm + 0x814) = -1;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return true;
+}
 
 // The game's own lookups of a map entity (an MSB entity id): a character (0xD6C360) or a map object (0xD6B830), eax =
 // the entity; 0 when it is not loaded.
@@ -2550,6 +2578,7 @@ void run_game(const std::vector<std::string>& t) {
         // tp X Y Z MS: keep the player there for MS ms (the ground there may still be loading).
         std::memcpy(g_hold_pos, p, sizeof(p));
         g_hold_until = GetTickCount64() + static_cast<ULONGLONG>(num(4, 0));
+        g_tp_prompt_frames = 2;  // the prompt of the place left: cleared two game frames on (remote_game_frame)
         out("tp %.2f %.2f %.2f (held %ld ms)", p[0], p[1], p[2], num(4, 0));
     } else if (c == "warpchr") {
         // warpchr ENTITY REGION: the event command Warp Character to a region (2004[41], target type 1: eax = the
@@ -3830,6 +3859,9 @@ void remote_game_frame() {
     if (g_hold_until && GetTickCount64() < g_hold_until) {
         const uintptr_t phys = player_physics();
         if (phys) std::memcpy(reinterpret_cast<void*>(phys + 0x10), g_hold_pos, sizeof(g_hold_pos));
+    }
+    if (g_tp_prompt_frames > 0 && --g_tp_prompt_frames == 0) {
+        LOG_INFO("[cmd] tp: action prompt %s", tp_clear_prompt() ? "cleared" : "not cleared (fault)");
     }
     std::vector<std::vector<std::string>> cmds;
     {
