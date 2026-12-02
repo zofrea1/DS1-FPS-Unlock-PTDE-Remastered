@@ -6,6 +6,7 @@
 #include "effectlife.h"
 #include "eventwait.h"
 #include "extension.h"
+#include "footik.h"
 #include "framekick.h"
 #include "remote.h"
 #include "ladder.h"
@@ -4601,9 +4602,10 @@ bool patch_foot_ik() {
 // above (0x382500, a method of the human characters' controller, rbx = the controller, its character at +0x10) asks
 // the character's vt+0x150 (our player) at 0x382584 and leaves anyone else's feet as the animation has them (flat
 // ground), so on stairs and slopes an NPC's feet floated or sank. The question now also says yes for a character
-// whose controller has what the method reads past it with no check (+0x28, +0x48) and a leg (+0x318 or +0x320), unless
-// it is another player's character (WorldChrMan's player set past its first entry, ours): those are left as the game
-// has them. Human NPCs are of our class (PlayerIns) too, so the set decides, as in Prepare to Die Edition.
+// whose controller has what the method reads past it with no check (+0x28, +0x48) and a leg (+0x318 or +0x320). Another
+// player's character (WorldChrMan's player set past its first entry, ours) is placed only with FootIkPlayers (a bundled
+// Prepare to Co-op's switch, footik.h) and otherwise left as the game has it. Human NPCs are of our class (PlayerIns)
+// too, so the set decides, as in Prepare to Die Edition.
 constexpr uint32_t kFootOthersSite = 0x382584;  // call qword ptr [rax+0x150] (rcx = the character)
 constexpr uint32_t kWorldChrManRva = 0x1C77E50;  // WorldChrMan: +0x38 the player set's entries (6), +0x40 the set
 constexpr uintptr_t kPlayerEntry = 0x38;         // one entry of the set, its character first (entry 0 = ours)
@@ -4627,7 +4629,9 @@ bool other_player(uintptr_t world, uintptr_t chr) {
 
 // After the game said no (rcx = the character, rdx = its controller): place this character's feet too.
 extern "C" int foot_npcs_wanted(uintptr_t chr, uintptr_t ctrl) {
-    if (!g_foot_ik_npcs.load(std::memory_order_relaxed)) return 0;
+    const int npcs = g_foot_ik_npcs.load(std::memory_order_relaxed);
+    const int players = g_foot_ik_players.load(std::memory_order_relaxed);
+    if (!npcs && !players) return 0;
     int yes = 0;
     __try {
         if (chr && read_q(ctrl + 0x28) && read_q(ctrl + 0x48) && (read_q(ctrl + 0x318) || read_q(ctrl + 0x320))) {
@@ -4635,8 +4639,13 @@ extern "C" int foot_npcs_wanted(uintptr_t chr, uintptr_t ctrl) {
             if (!world) {
                 yes = 0;
             } else if (other_player(world, chr)) {
-                g_foot_ik_npcs_players.fetch_add(1, std::memory_order_relaxed);
-            } else {
+                if (players) {
+                    yes = 1;
+                    g_foot_ik_players_placed.fetch_add(1, std::memory_order_relaxed);
+                } else {
+                    g_foot_ik_npcs_players.fetch_add(1, std::memory_order_relaxed);
+                }
+            } else if (npcs) {
                 yes = 1;
                 g_foot_ik_npcs_placed.fetch_add(1, std::memory_order_relaxed);
                 int expected = 0;
@@ -4700,8 +4709,10 @@ bool patch_foot_ik_npcs() {
         LOG_ERROR("FootIkNpcs: could not patch");
         return false;
     }
-    LOG_INFO("FootIkNpcs: human NPCs and summoned phantoms place their feet on stairs and slopes (%s now)",
-             g_foot_ik_npcs.load(std::memory_order_relaxed) ? "on" : "off");
+    LOG_INFO("FootIkNpcs: human NPCs and summoned phantoms place their feet on stairs and slopes (%s now); the other "
+             "players' characters %s (FootIkPlayers)",
+             g_foot_ik_npcs.load(std::memory_order_relaxed) ? "on" : "off",
+             g_foot_ik_players.load(std::memory_order_relaxed) ? "too" : "not");
     return true;
 }
 
@@ -6777,6 +6788,19 @@ bool activate_scheduler() {
 }
 
 }  // namespace
+
+void footik_set_players(bool on) {
+    const int was = g_foot_ik_players.exchange(on ? 1 : 0);
+    if (g_foot_npcs_state.load() == 2 && was != (on ? 1 : 0)) {
+        LOG_INFO("FootIkPlayers = %s: %s", on ? "true" : "false",
+                 on ? "the other players' characters place their feet on stairs and slopes"
+                    : "the other players' characters keep their animation's feet (the game's own)");
+    }
+}
+
+bool footik_players() {
+    return g_foot_npcs_state.load() == 2 && g_foot_ik_players.load(std::memory_order_relaxed) != 0;
+}
 
 void harness_teleport(const void* body, const float* pos, int frames) {
     std::memcpy(g_tp_pos, pos, sizeof(float) * 3);

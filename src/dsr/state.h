@@ -93,6 +93,10 @@ inline std::atomic<int> g_foot_ik_ptde_speed{1};
 inline std::atomic<int> g_foot_ik_npcs{1};
 inline std::atomic<long long> g_foot_ik_npcs_placed{0};  // calls that placed an NPC's feet (diagnostics)
 inline std::atomic<long long> g_foot_ik_npcs_players{0};  // calls left to the game: another player's character
+// The other players' characters place their feet too (Prepare to Co-op's FootIkPlayers through footik.h; off in the
+// FPS Unlock alone, as on PTDE). Live; the same patch.
+inline std::atomic<int> g_foot_ik_players{0};
+inline std::atomic<long long> g_foot_ik_players_placed{0};  // calls that placed another player's feet (diagnostics)
 inline std::atomic<int> g_fix_ghosts{1};
 // 1 = the game's step is the measured frame time (TargetFPS only caps the frame rate);
 // 0 = the game's step is a fixed 1/TargetFPS (the game slows down when the rate is not held).

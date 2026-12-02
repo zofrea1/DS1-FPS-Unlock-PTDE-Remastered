@@ -962,8 +962,9 @@ bool command(const std::string& cmd) {
         g_foot_ik_npcs.store(cmd.back() == '1' ? 1 : 0, std::memory_order_relaxed);
         LOG_INFO("[cmd] FootIkNpcs %c", cmd.back());
     } else if (cmd == "footik") {
-        LOG_INFO("[cmd] FootIkNpcs %d: %lld calls placed another character's feet, %lld left to the game (another "
-                 "player's character)", g_foot_ik_npcs.load(), g_foot_ik_npcs_placed.load(),
+        LOG_INFO("[cmd] FootIkNpcs %d, FootIkPlayers %d: %lld calls placed an NPC's feet, %lld another player's, "
+                 "%lld left to the game (another player's character)", g_foot_ik_npcs.load(),
+                 g_foot_ik_players.load(), g_foot_ik_npcs_placed.load(), g_foot_ik_players_placed.load(),
                  g_foot_ik_npcs_players.load());
     } else if (harness_command(cmd)) {
     } else if (cmd == "rate") {
