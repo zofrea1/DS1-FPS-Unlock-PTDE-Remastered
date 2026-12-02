@@ -37,6 +37,10 @@ struct Settings {
     // The game's own frame rate check ends online play after 30 seconds that averaged 15 FPS or less, which one
     // long pause is enough for (see framekick.h). true leaves the check out. Independent of FPSUnlock.
     bool fix_framerate_kick = true;
+    // The game frees the physics world's constraint collision filter before the world when it closes, and the world
+    // then calls the freed filter, which now and then crashes the game on its way out (see exitcrash.h). true takes
+    // the filter out of the world's listeners first. Independent of FPSUnlock.
+    bool fix_exit_crash = true;
     // Writes DSR-FPS-Unlock-trace.csv with per-character update samples. Off by
     // default: the file is large and the hook costs a little per update.
     bool trace = false;

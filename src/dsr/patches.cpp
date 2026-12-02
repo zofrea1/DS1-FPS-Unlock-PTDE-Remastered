@@ -7,6 +7,7 @@
 #include "eventwait.h"
 #include "extension.h"
 #include "footik.h"
+#include "exitcrash.h"
 #include "framekick.h"
 #include "netsample.h"
 #include "remote.h"
@@ -7119,8 +7120,8 @@ bool install_skip_intro() {
 }
 
 // The boot flow's table swaps (SkipIntro, StartOffline), once the game window is up: the table is filled
-// before the window exists and is first read after it. FixFramerateKick goes in here too: like them it applies
-// whether or not FPSUnlock is on.
+// before the window exists and is first read after it. FixFramerateKick and FixExitCrash go in here too: like them
+// they apply whether or not FPSUnlock is on.
 void install_boot_flow() {
     static std::atomic<int> done{0};
     if (done.exchange(1) != 0) {
@@ -7135,6 +7136,7 @@ void install_boot_flow() {
         install_start_offline();
     }
     framekick_install(g_fix_framerate_kick.load(std::memory_order_relaxed) != 0);
+    exitcrash_install(g_fix_exit_crash.load(std::memory_order_relaxed) != 0);
 }
 
 // The executable must be the supported build before anything at an RVA is touched.
