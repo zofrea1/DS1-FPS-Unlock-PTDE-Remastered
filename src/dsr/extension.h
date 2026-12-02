@@ -44,6 +44,10 @@ struct DsrExtension {
     bool (*hooks_steam_imports)();
     // True once Arxan is neutered (so far as the bundled mod knows), at any time; false before and when it is not.
     bool (*arxan_neutered)();
+    // True when the bundled mod runs the game's networking itself (Prepare to Co-op: online play goes through its own
+    // sessions, with FromSoftware's servers cut off): StartOffline then leaves the launch setting as it is, as it
+    // does for Seamless Co-op (ds1sc.dll). Left out (nullptr) or false: StartOffline as on its own.
+    bool (*runs_networking)();
 };
 
 // nullptr when nothing is bundled.

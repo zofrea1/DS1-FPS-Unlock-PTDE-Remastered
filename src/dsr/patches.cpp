@@ -5,6 +5,7 @@
 #include "profile.h"
 #include "effectlife.h"
 #include "eventwait.h"
+#include "extension.h"
 #include "ladder.h"
 #include "sfxexposure.h"
 #include "fpsu_buildcfg.h"
@@ -6876,11 +6877,22 @@ bool seamless_coop_loaded() {
     return GetModuleHandleW(L"ds1sc.dll") != nullptr;
 }
 
+// A mod built into this DLL that runs the game's networking itself (extension.h, runs_networking).
+bool bundled_mod_networking() {
+    const DsrExtension* ext = dsr_extension();
+    return ext && ext->runs_networking && ext->runs_networking();
+}
+
 uint64_t hook_launch_step(void* flow) {
     if (seamless_coop_loaded()) {
         static std::atomic<int> said{0};
         if (said.exchange(1) == 0) {
             LOG_INFO("StartOffline: Seamless Co-op is loaded, so the launch setting is left as it is");
+        }
+    } else if (bundled_mod_networking()) {
+        static std::atomic<int> said{0};
+        if (said.exchange(1) == 0) {
+            LOG_INFO("StartOffline: %s runs the online play, so the launch setting is left as it is", dsr_extension()->name);
         }
     } else if (uint8_t* options = g_network_options()) {
         const uint8_t was = options[kLaunchSetting];
@@ -6893,6 +6905,10 @@ uint64_t hook_launch_step(void* flow) {
 bool install_start_offline() {
     if (seamless_coop_loaded()) {
         LOG_INFO("StartOffline: Seamless Co-op is loaded, so the launch setting is left as it is");
+        return true;
+    }
+    if (bundled_mod_networking()) {
+        LOG_INFO("StartOffline: %s runs the online play, so the launch setting is left as it is", dsr_extension()->name);
         return true;
     }
     // push rbx ; sub rsp,20h ; mov rbx,rcx ; call <network options> ; cmp byte ptr [rax+3Fh],0 ; jne
