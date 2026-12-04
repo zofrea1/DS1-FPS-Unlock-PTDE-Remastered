@@ -13,6 +13,7 @@ src\dsr\bonfire.cpp
 src\dsr\patches.cpp
 src\dsr\trace.cpp
 src\dsr\watch.cpp
+src\dsr\patchwatch.cpp
 src\dsr\inputdump.cpp
 src\dsr\ladder.cpp
 src\dsr\sfxexposure.cpp

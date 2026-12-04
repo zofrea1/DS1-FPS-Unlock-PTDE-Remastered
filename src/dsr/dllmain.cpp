@@ -14,6 +14,7 @@
 #include "inputdump.h"
 #include "ladder.h"
 #include "watch.h"
+#include "patchwatch.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -45,9 +46,10 @@ DWORD WINAPI worker(void*) {
 
     Settings settings = settings_load(dll_path);
 #if !FPSU_DIAGNOSTICS
-    if (settings.trace || settings.watch || settings.input_log) {
-        LOG_INFO("Trace, Watch and InputLog are diagnostics, which this release build does not include. Ignored.");
-        settings.trace = settings.watch = settings.input_log = false;
+    if (settings.trace || settings.watch || settings.input_log || settings.patch_watch) {
+        LOG_INFO("Trace, Watch, InputLog and PatchWatch are diagnostics, which this release build does not include. "
+                 "Ignored.");
+        settings.trace = settings.watch = settings.input_log = settings.patch_watch = false;
     }
 #endif
     LOG_INFO("FPSUnlock: %s", settings.fps_unlock ? "true" : "false");
@@ -82,6 +84,11 @@ DWORD WINAPI worker(void*) {
     }
     if (settings.input_log) {
         inputdump_start(dll_path);
+    }
+    if (settings.patch_watch) {
+        std::wstring dir(dll_path);
+        dir.resize(dir.find_last_of(L'\\') + 1);
+        patchwatch_start(dir);
     }
     if (settings.watch && !watch_start(dll_path)) {
         LOG_ERROR("Watch was requested but could not start");
@@ -210,6 +217,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
             return TRUE;
         }
         g_is_game.store(1, std::memory_order_release);
+        // Diagnostics builds: this DLL's writes into the game's image are recorded from here on (PatchWatch), a
+        // bundled mod's included.
+        patchwatch_record_start(instance);
         // A bundled mod (extension.h) first: it may run `early` itself, once the game may be changed.
         const DsrExtension* ext = dsr_extension();
         if (!(ext && ext->attach && ext->attach(instance, &early))) early();

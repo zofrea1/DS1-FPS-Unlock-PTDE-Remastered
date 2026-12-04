@@ -186,6 +186,8 @@ struct Settings {
     bool fix_script_memory = true;
     // Hardware write-watch on character height (implies trace). Diagnostic only.
     bool watch = false;
+    // PatchWatch (patchwatch.h): log every patched run the game puts other bytes into. Diagnostic only.
+    bool patch_watch = false;
     // FPS Unlock Settings: the in-game page (settingsmenu.h), opened with SettingsMenuKey (a virtual key, F1 by
     // default; 0 = none) or Y on a controller in the game's PC settings screen.
     bool settings_menu = true;

@@ -258,6 +258,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.input_log = parse_bool(val);
         } else if (key == "remotecontrol") {
             s.remote_control = parse_bool(val);
+        } else if (key == "patchwatch") {
+            s.patch_watch = parse_bool(val);
         } else if (key == "fixdpadhold") {
             s.fix_dpad_hold = parse_bool(val);
         } else if (key == "fixslidecontact") {
