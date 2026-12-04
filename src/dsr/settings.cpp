@@ -334,6 +334,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.fix_smoothing = parse_bool(val);
         } else if (key == "fixvelocity") {
             s.fix_velocity = parse_bool(val);
+        } else if (key == "fixnetworktimers") {
+            s.fix_network_timers = parse_bool(val);
         } else if (key == "fixscriptmemory") {
             s.fix_script_memory = parse_bool(val);
         } else if (key == "fixmovedt") {
