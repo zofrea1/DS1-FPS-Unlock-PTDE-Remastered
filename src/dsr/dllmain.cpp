@@ -170,7 +170,11 @@ DWORD WINAPI worker(void*) {
              settings.fix_smoothing ? "true" : "false", settings.fix_velocity ? "true" : "false",
              settings.fix_script_memory ? "true" : "false");
     settingsmenu_install(dll_path, settings);
-    remote_start(dll_path);
+    if (settings.remote_control) {
+        remote_start(dll_path);
+    } else if (FPSU_DIAGNOSTICS) {
+        LOG_INFO("Remote control: off (RemoteControl = false); fpsu-cmd.txt is not read");
+    }
     // A bundled mod, after FPS Unlock Settings so that it can add its page.
     if (ext && ext->start) ext->start(g_self);
     if (!patches_apply()) {

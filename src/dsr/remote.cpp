@@ -310,7 +310,8 @@ void remote_start(const wchar_t* dll_path) {
     }
     CloseHandle(t);
     g_on = true;
-    LOG_INFO("Remote control: commands in fpsu-cmd.txt, answers in fpsu-remote.txt (diagnostics build)");
+    LOG_INFO("Remote control: commands in fpsu-cmd.txt, answers in fpsu-remote.txt (diagnostics build, RemoteControl = "
+             "true)");
 }
 
 bool remote_enabled() { return g_on.load(); }

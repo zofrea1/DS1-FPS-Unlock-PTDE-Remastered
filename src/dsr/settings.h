@@ -57,6 +57,9 @@ struct Settings {
     bool fix_dpad_hold = true;
     // Diagnostic: log the HUD shortcut (D-pad) actions with timestamps.
     bool input_log = false;
+    // Diagnostics builds: the remote control (commands in fpsu-cmd.txt, answers in fpsu-remote.txt) runs only with
+    // RemoteControl = true, as in the PTDE build, so a diagnostics build in a player's hands has none.
+    bool remote_control = false;
     bool fix_graze = true;
     bool fix_damping = true;
     bool fix_slide = true;
