@@ -164,6 +164,9 @@ volatile LONG g_inject_triggers = 0;  // left trigger in the low byte, right in 
 volatile LONG64 g_inject_until = 0;
 DWORD g_inject_packet = 0;
 volatile LONG g_fake_pad_announced = 0;
+volatile LONG g_fake_pad_on = 0;          // pad 0 reported connected (neutral) from the first injected input on
+volatile LONG64 g_fake_pad_ready_at = 0;  // a tick count: the game has had the arrival and a moment for the bindings
+constexpr ULONGLONG kFakePadSettle = 300;  // ms after the arrival is handled: the next input update makes the bindings
 HWND harness_game_window();
 
 // The fake pad's arrival, told the way Windows tells a real one (diagnostics). With no controller attached the game
@@ -183,6 +186,7 @@ DWORD WINAPI announce_fake_pad_thread(void* window) {
                                              &answer);
     LOG_INFO("[cmd] fake pad 0: device arrival %s to the game window %p (error %lu; its bindings are made then)",
              sent ? "handled" : "NOT handled", window, sent ? 0ul : GetLastError());
+    InterlockedExchange64(&g_fake_pad_ready_at, static_cast<LONG64>(GetTickCount64() + kFakePadSettle));
     return 0;
 }
 
@@ -195,6 +199,44 @@ void announce_fake_pad() {
         CloseHandle(t);
     } else {
         LOG_INFO("[cmd] fake pad 0: no thread for the device arrival (error %lu)", GetLastError());
+        InterlockedExchange64(&g_fake_pad_ready_at, static_cast<LONG64>(GetTickCount64()));
+    }
+}
+
+// Before an injected input with no real pad 0 (the remote control's thread, never the game's: the arrival needs the
+// game's own message pump): pad 0 is reported connected and neutral, its arrival is told to the game, and the input
+// waits until the game has handled it and had a moment to make the pad's bindings. Up to 2026-12-04 the first input
+// went in on the same XInputGetState call that started the arrival, so a button prompt on screen could look up the
+// bindings before they were made: a `stick` 1 s after the first load, with a message's "Read message" prompt shown,
+// crashed at 0x54C4C9 (xplay22, dump 12392 on the 5600x3d), the crash announce_fake_pad was made for.
+void fake_pad_ready() {
+    if (!FPSU_DIAGNOSTICS || !g_xinput_get_state) return;
+    const LONG64 ready = InterlockedCompareExchange64(&g_fake_pad_ready_at, 0, 0);
+    if (ready && static_cast<LONG64>(GetTickCount64()) >= ready) return;
+    if (!g_fake_pad_on) {
+        uint8_t probe[16] = {};
+        if (g_xinput_get_state(0, probe) == 0) return;  // a real pad 0: Windows told the game of its arrival
+        InterlockedExchange(&g_fake_pad_on, 1);
+    }
+    if (!harness_game_window()) return;  // no window yet: nothing can show a prompt either
+    announce_fake_pad();
+    const ULONGLONG t0 = GetTickCount64();
+    for (;;) {
+        const LONG64 at = InterlockedCompareExchange64(&g_fake_pad_ready_at, 0, 0);
+        if (at && static_cast<LONG64>(GetTickCount64()) >= at) {
+            static volatile LONG told = 0;
+            if (InterlockedExchange(&told, 1) == 0) {
+                LOG_INFO("[cmd] fake pad 0: the first input waited %llu ms for the game's bindings",
+                         static_cast<unsigned long long>(GetTickCount64() - t0));
+            }
+            return;
+        }
+        if (GetTickCount64() - t0 > 5000) {
+            LOG_INFO("[cmd] fake pad 0: the game did not handle the arrival within 5 s; the input goes in anyway");
+            InterlockedExchange64(&g_fake_pad_ready_at, static_cast<LONG64>(GetTickCount64()));
+            return;
+        }
+        Sleep(20);
     }
 }
 
@@ -203,7 +245,7 @@ DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
     // Once the harness has used it, pad 0 stays connected (neutral between its presses): the game stops reading a pad
     // it found missing, and the injected stick did nothing in the world (2026-11-26).
     const LONG64 inject_until = InterlockedCompareExchange64(&g_inject_until, 0, 0);
-    if (FPSU_DIAGNOSTICS && index == 0 && state && inject_until != 0 &&
+    if (FPSU_DIAGNOSTICS && index == 0 && state && (inject_until != 0 || g_fake_pad_on) &&
         (result != 0 || static_cast<LONG64>(GetTickCount64()) < inject_until)) {
         if (result != 0) announce_fake_pad();  // no real pad 0: tell the game one arrived (once)
         const bool now = static_cast<LONG64>(GetTickCount64()) < inject_until;
@@ -614,6 +656,7 @@ void harness_inject(WORD buttons, float lx, float ly, int ms) {
         v = v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v);
         return static_cast<uint16_t>(static_cast<int16_t>(v * 32767.0f));
     };
+    fake_pad_ready();
     InterlockedExchange(&g_inject_buttons, buttons);
     InterlockedExchange(&g_inject_stick, static_cast<LONG>((static_cast<uint32_t>(axis(ly)) << 16) | axis(lx)));
     InterlockedExchange(&g_inject_right, 0);
@@ -626,6 +669,7 @@ void harness_inject(WORD buttons, float lx, float ly, int ms) {
 void settingsmenu_inject(unsigned short buttons, int lx, int ly, int rx, int ry, int lt, int rt, int ms) {
     auto axis = [](int v) { return static_cast<uint16_t>(static_cast<int16_t>(v < -32768 ? -32768 : (v > 32767 ? 32767 : v))); };
     auto trig = [](int v) { return static_cast<uint32_t>(v < 0 ? 0 : (v > 255 ? 255 : v)); };
+    fake_pad_ready();
     InterlockedExchange(&g_inject_buttons, buttons);
     InterlockedExchange(&g_inject_stick, static_cast<LONG>((static_cast<uint32_t>(axis(ly)) << 16) | axis(lx)));
     InterlockedExchange(&g_inject_right, static_cast<LONG>((static_cast<uint32_t>(axis(ry)) << 16) | axis(rx)));
