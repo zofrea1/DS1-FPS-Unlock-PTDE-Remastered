@@ -216,3 +216,6 @@ bool settings_parse_bool(const std::string& value);
 // the watch on the game's DXGI factory and swap chain goes in only then. Reads the INI with Win32 calls only, logs
 // nothing.
 bool settings_overlay_wanted(const wchar_t* dll_path);
+// DllMain, the same way: whether PatchWatch is on ([Diagnostics] PatchWatch), so this DLL's writes into the game's image
+// are recorded from the start only then (patchwatch.h).
+bool settings_patch_watch_wanted(const wchar_t* dll_path);

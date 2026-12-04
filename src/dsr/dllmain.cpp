@@ -217,9 +217,16 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
             return TRUE;
         }
         g_is_game.store(1, std::memory_order_release);
-        // Diagnostics builds: this DLL's writes into the game's image are recorded from here on (PatchWatch), a
-        // bundled mod's included.
-        patchwatch_record_start(instance);
+#if FPSU_DIAGNOSTICS
+        // PatchWatch: this DLL's writes into the game's image are recorded from here on, a bundled mod's included.
+        // Only with PatchWatch on: a bundling build ships as a diagnostics build, and its players' VirtualProtect
+        // calls stay the system's own.
+        {
+            wchar_t dll_path[MAX_PATH];
+            GetModuleFileNameW(instance, dll_path, MAX_PATH);
+            if (settings_patch_watch_wanted(dll_path)) patchwatch_record_start(instance);
+        }
+#endif
         // A bundled mod (extension.h) first: it may run `early` itself, once the game may be changed.
         const DsrExtension* ext = dsr_extension();
         if (!(ext && ext->attach && ext->attach(instance, &early))) early();

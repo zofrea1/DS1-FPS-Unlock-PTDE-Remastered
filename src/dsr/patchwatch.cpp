@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <intrin.h>
+#include <share.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -187,7 +188,7 @@ const char* state_name(int s) {
 }
 
 void write_file() {
-    FILE* f = _wfopen(g_file.c_str(), L"wb");
+    FILE* f = _wfsopen(g_file.c_str(), L"wb", _SH_DENYNO);  // readable while written, as _wfopen's
     if (!f) return;
     std::fprintf(f, "# PatchWatch at +%.1f s: rva len state since(s) reverts first_revert(s) first_write(s) writes "
                     "first_writer last_writer original expected now\n", ms() / 1000.0);

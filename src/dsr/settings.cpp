@@ -356,16 +356,15 @@ bool settings_effects_mod_installed(const wchar_t* dir) {
     return replaced * 2 > kEffectArchiveCount;
 }
 
-bool settings_overlay_wanted(const wchar_t* dll_path) {
-    const Settings defaults;
-    bool fps_unlock = defaults.fps_unlock;
-    bool menu = defaults.settings_menu;
-    int exposure = defaults.sfx_exposure_ptde;
+// DllMain's reading of the INI, before the log is open: Win32 calls only, nothing logged. FN gets each key (lower case)
+// and the rest of its line; false when there is no INI.
+static bool early_keys(const wchar_t* dll_path,
+                       const std::function<void(const std::string& key, const std::string& value)>& fn) {
     wchar_t full[MAX_PATH];
     ini_path(dll_path, full, MAX_PATH);
     const HANDLE f = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                                  FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return fps_unlock && menu;
+    if (f == INVALID_HANDLE_VALUE) return false;
     std::string text;
     char buf[4096];
     DWORD got = 0;
@@ -382,15 +381,26 @@ bool settings_overlay_wanted(const wchar_t* dll_path) {
         if (hash != std::string::npos) line.resize(hash);
         const auto eq = line.find('=');
         if (eq == std::string::npos) continue;
-        const std::string key = lower(trim(line.substr(0, eq)));
-        if (key == "fpsunlock") {
-            fps_unlock = parse_bool(line.substr(eq + 1));
-        } else if (key == "settingsmenu") {
-            menu = parse_bool(line.substr(eq + 1));
-        } else if (key == "sfxexposureptde") {
-            exposure = parse_auto(line.substr(eq + 1));
-        }
+        fn(lower(trim(line.substr(0, eq))), line.substr(eq + 1));
     }
+    return true;
+}
+
+bool settings_overlay_wanted(const wchar_t* dll_path) {
+    const Settings defaults;
+    bool fps_unlock = defaults.fps_unlock;
+    bool menu = defaults.settings_menu;
+    int exposure = defaults.sfx_exposure_ptde;
+    const bool read = early_keys(dll_path, [&](const std::string& key, const std::string& value) {
+        if (key == "fpsunlock") {
+            fps_unlock = parse_bool(value);
+        } else if (key == "settingsmenu") {
+            menu = parse_bool(value);
+        } else if (key == "sfxexposureptde") {
+            exposure = parse_auto(value);
+        }
+    });
+    if (!read) return fps_unlock && menu;
     // SfxExposurePtde reads the scene's luminance back in Present (src/dsr/sfxexposure.cpp).
     if (fps_unlock && !menu && exposure == kAuto) {
         wchar_t dir[MAX_PATH];
@@ -400,6 +410,14 @@ bool settings_overlay_wanted(const wchar_t* dll_path) {
         exposure = settings_effects_mod_installed(dir) ? 1 : 0;
     }
     return fps_unlock && (menu || exposure != 0);
+}
+
+bool settings_patch_watch_wanted(const wchar_t* dll_path) {
+    bool on = Settings{}.patch_watch;
+    early_keys(dll_path, [&](const std::string& key, const std::string& value) {
+        if (key == "patchwatch") on = parse_bool(value);
+    });
+    return on;
 }
 
 Settings settings_load(const wchar_t* dll_path) {
