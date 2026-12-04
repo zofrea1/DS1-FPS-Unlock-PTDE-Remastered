@@ -64,6 +64,8 @@ inline std::atomic<int> g_fix_sfx_spawn_rate{1};
 inline std::atomic<int> g_fix_timers{1};
 inline std::atomic<int> g_fix_smoothing{1};
 inline std::atomic<int> g_fix_velocity{1};
+// The network manager and the session manager count real time (see patch_network_timers). INI FixNetworkTimers.
+inline std::atomic<int> g_fix_network_timers{1};
 // Script garbage collection at least every 30 / 60 frames (see patch_script_gc). INI FixScriptMemory.
 inline std::atomic<int> g_fix_script_memory{1};
 // 1 = the lock-on camera pans, and the body turns toward the target, at the original Prepare to Die

@@ -92,8 +92,10 @@ std::atomic<int> g_pacer_logged{0};
 std::atomic<int> g_repeat_logged{0};
 std::atomic<int> g_havok_state{0};
 std::atomic<int> g_menu_state{0};
+std::atomic<int> g_net_state{0};
 ULONGLONG g_install_ms = 0;
 void* g_havok_relay = nullptr;
+void* g_net_relay = nullptr;
 void* g_menu_trampoline = nullptr;
 
 constexpr int kMaxActions = 256;
@@ -356,6 +358,7 @@ void* alloc_near(uint8_t* site) {
 
 // Constants the game reads every frame, recomputed from the frame time by apply_frame_step().
 float* g_havok_cell = nullptr;     // Havok step scale (RW page, read by the relay)
+float* g_net_cell = nullptr;       // the network manager's step scale (see patch_network_timers)
 float* g_decay_cave = nullptr;     // airborne momentum damp per frame
 float* g_grav_cave = nullptr;      // slide gravity per frame
 float* g_friction_cave = nullptr;  // slide friction per frame
@@ -489,6 +492,9 @@ void apply_frame_step(float dt) {
     if (g_havok_cell) {
         *g_havok_cell = static_cast<float>(scale);
     }
+    if (g_net_cell) {
+        *g_net_cell = static_cast<float>(scale);
+    }
     if (g_decay_cave) {
         *g_decay_cave = air_damp_factor(dt);
     }
@@ -520,84 +526,95 @@ void apply_frame_step(float dt) {
     }
 }
 
-// Havok is stepped from a separate call with a fixed 1/60 in xmm1. The call
-// target is an Arxan stub, so the scale is applied in a nearby relay and the
-// stub is entered with the adjusted register. .text writes during the first
-// seconds of startup are rejected, so this runs from the simulation thread.
-bool patch_havok() {
-    auto* site = image_rva(kBuild.havok_call);
+// A call that hands its callee a fixed 1/60 in xmm1 is pointed at a relay next to the image instead:
+// mulss xmm1, [cell] ; jmp <the original target>. The cell, in its own read/write page, holds the scale
+// (frame time * 60) and follows the frame time (apply_frame_step). Returns the relay, or null with nothing
+// changed. .text writes during the first seconds of startup are rejected, so callers run from the
+// simulation thread (try_delayed_patches).
+void* relay_scaled_call(uint32_t call_rva, uint32_t target_rva, const char* what, float** cell_out) {
+    auto* site = image_rva(call_rva);
     if (site[0] != 0xE8) {
-        LOG_ERROR("Havok call opcode is %02X", site[0]);
-        return false;
+        LOG_ERROR("%s call opcode is %02X", what, site[0]);
+        return nullptr;
     }
     int32_t original_disp = 0;
     std::memcpy(&original_disp, site + 1, sizeof(original_disp));
     uint8_t* target = site + 5 + original_disp;
-    if (target != image_rva(kBuild.havok_fn)) {
-        LOG_ERROR("Havok call target is %p", target);
-        return false;
+    if (target != image_rva(target_rva)) {
+        LOG_ERROR("%s call target is %p", what, target);
+        return nullptr;
     }
-    g_havok_relay = alloc_near(site);
-    if (!g_havok_relay) {
-        LOG_ERROR("Could not allocate the Havok relay (Win32=%lu)", GetLastError());
-        return false;
+    void* relay = alloc_near(site);
+    if (!relay) {
+        LOG_ERROR("Could not allocate the %s relay (Win32=%lu)", what, GetLastError());
+        return nullptr;
     }
 
     // The scale lives in its own read/write page so it can follow the frame time.
     auto* cell = static_cast<float*>(alloc_near(site));
     if (!cell) {
-        VirtualFree(g_havok_relay, 0, MEM_RELEASE);
-        g_havok_relay = nullptr;
-        LOG_ERROR("Could not allocate the Havok scale cell (Win32=%lu)", GetLastError());
-        return false;
+        VirtualFree(relay, 0, MEM_RELEASE);
+        LOG_ERROR("Could not allocate the %s scale cell (Win32=%lu)", what, GetLastError());
+        return nullptr;
     }
-    const float scale = current_step() * 60.0f;
-    *cell = scale;
+    *cell = current_step() * 60.0f;
     uint8_t code[13] = {
         0xF3, 0x0F, 0x59, 0x0D, 0x00, 0x00, 0x00, 0x00,  // mulss xmm1, [rip+disp] (the scale cell)
-        0xE9, 0x00, 0x00, 0x00, 0x00,                    // jmp stub
+        0xE9, 0x00, 0x00, 0x00, 0x00,                    // jmp target
     };
-    const intptr_t cell_disp = reinterpret_cast<uint8_t*>(cell) - (static_cast<uint8_t*>(g_havok_relay) + 8);
-    const intptr_t jump = target - (static_cast<uint8_t*>(g_havok_relay) + 13);
+    const intptr_t cell_disp = reinterpret_cast<uint8_t*>(cell) - (static_cast<uint8_t*>(relay) + 8);
+    const intptr_t jump = target - (static_cast<uint8_t*>(relay) + 13);
     if (jump < INT32_MIN || jump > INT32_MAX || cell_disp < INT32_MIN || cell_disp > INT32_MAX) {
         VirtualFree(cell, 0, MEM_RELEASE);
-        VirtualFree(g_havok_relay, 0, MEM_RELEASE);
-        g_havok_relay = nullptr;
-        LOG_ERROR("Havok stub or scale cell is out of range of the relay");
-        return false;
+        VirtualFree(relay, 0, MEM_RELEASE);
+        LOG_ERROR("%s target or scale cell is out of range of the relay", what);
+        return nullptr;
     }
     const auto cell_rel = static_cast<int32_t>(cell_disp);
     const auto rel = static_cast<int32_t>(jump);
     std::memcpy(code + 4, &cell_rel, sizeof(cell_rel));
     std::memcpy(code + 9, &rel, sizeof(rel));
-    std::memcpy(g_havok_relay, code, sizeof(code));
+    std::memcpy(relay, code, sizeof(code));
     DWORD protect = 0;
-    if (!VirtualProtect(g_havok_relay, 0x1000, PAGE_EXECUTE_READ, &protect)) {
-        VirtualFree(g_havok_relay, 0, MEM_RELEASE);
-        g_havok_relay = nullptr;
-        return false;
+    if (!VirtualProtect(relay, 0x1000, PAGE_EXECUTE_READ, &protect)) {
+        VirtualFree(cell, 0, MEM_RELEASE);
+        VirtualFree(relay, 0, MEM_RELEASE);
+        return nullptr;
     }
-    FlushInstructionCache(GetCurrentProcess(), g_havok_relay, sizeof(code));
+    FlushInstructionCache(GetCurrentProcess(), relay, sizeof(code));
 
-    const intptr_t disp = static_cast<uint8_t*>(g_havok_relay) - (site + 5);
+    const intptr_t disp = static_cast<uint8_t*>(relay) - (site + 5);
     if (disp < INT32_MIN || disp > INT32_MAX) {
-        VirtualFree(g_havok_relay, 0, MEM_RELEASE);
-        g_havok_relay = nullptr;
-        return false;
+        VirtualFree(cell, 0, MEM_RELEASE);
+        VirtualFree(relay, 0, MEM_RELEASE);
+        return nullptr;
     }
     const auto rel_disp = static_cast<int32_t>(disp);
     DWORD old = 0;
     if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) {
-        VirtualFree(g_havok_relay, 0, MEM_RELEASE);
-        g_havok_relay = nullptr;
-        return false;
+        VirtualFree(cell, 0, MEM_RELEASE);
+        VirtualFree(relay, 0, MEM_RELEASE);
+        return nullptr;
     }
     std::memcpy(site + 1, &rel_disp, sizeof(rel_disp));
     FlushInstructionCache(GetCurrentProcess(), site, 5);
     DWORD ignored = 0;
     VirtualProtect(site, 5, old, &ignored);
+    *cell_out = cell;
+    return relay;
+}
+
+// Havok is stepped from a separate call with a fixed 1/60 in xmm1. The call
+// target is an Arxan stub, so the scale is applied in a nearby relay and the
+// stub is entered with the adjusted register.
+bool patch_havok() {
+    float* cell = nullptr;
+    g_havok_relay = relay_scaled_call(kBuild.havok_call, kBuild.havok_fn, "Havok", &cell);
+    if (!g_havok_relay) {
+        return false;
+    }
     g_havok_cell = cell;
-    LOG_INFO("Havok step scaled by %.6f (follows the frame time)", scale);
+    LOG_INFO("Havok step scaled by %.6f (follows the frame time)", *cell);
     return true;
 }
 
@@ -5932,6 +5949,87 @@ bool patch_event_waits() {
     return true;
 }
 
+// FixNetworkTimers. The game's network code keeps its time in 1/60 s frames, from two places that
+// receive a fixed 1/60 on every displayed frame:
+//  * The network manager (FrpgNetManImp, [0x1C8A9A0]) is updated from the world frame (0x15CE90), which
+//    loads the constant 1/60 (0x12CCC78) as its step and passes it at 0x15D622 to the update (0x77BFE0).
+//    That steps the matchmaking controllers (0x7F6510: invasion, visitor, arena quick match and the
+//    others) and the network databases (+0xB48 to +0xBA0: connection, nodes, wandering ghosts, blood
+//    messages, bloodstains, bonfires, event meddling, item vagrants, rankings, arena entrants, invitations
+//    and the rest), with their request intervals (messages every 120 s, ghosts played every 6 to 18 s),
+//    the lifetimes of what they hold (a wandering ghost's 40 s, a statue's 300 s) and the time limits of
+//    their server jobs (10 s and 60 s, SchedUtil::TimeoutDecoratorJob 0x10E14D0).
+//  * The session manager (FrpgSessionManagerImp, [0x1C7D010]) is updated (0x50BA40) by the boot flow (see
+//    install_start_offline) with the flow's own step. In game the flow sits in entry 70 (0x805800), which
+//    calls that update with its step and uses the step for nothing else. The session update counts the
+//    Steam block list's refresh (0x503BF0: every 12 s, ISteamFriends blocked and ignored users), the
+//    1-second window of its traffic counters (+0x308), the host's empty-room timer (+0x328), the lone
+//    member's 10 s (+0x364, 0x50FB10) and its job queue (+0x380), where a guest's join sequence (0x50DEB0)
+//    has 60 s to finish.
+// So at 120 FPS all of it ran twice as fast as the game's own 60 FPS (a 2026-12 player report measured the
+// block list refreshing every 6 s), at 240 FPS four times. The call at 0x15D622 goes through a relay that
+// scales the step by frame time * 60, as Havok's (same function; Arxan leaves both alone), and the flow's
+// entry 70, plain data, is swapped for a function that hands the session update frame time * 60 * its
+// step. The flow's other entries (title screen, login, loading a save) still pass their own step: no
+// session runs there.
+constexpr uint32_t kNetManCall = 0x15D622;   // call FrpgNetManImp::Update in the world frame (0x15CE90)
+constexpr uint32_t kNetManUpdate = 0x77BFE0;
+constexpr uint32_t kInGameFlowSlot = 0x1C8B2B0;  // boot flow table (0x1C8B080) entry 70
+constexpr uint32_t kInGameFlowFn = 0x805800;
+constexpr uint32_t kSessionUpdate = 0x50BA40;
+
+using FlowStepFn = uint64_t (*)(void* flow, float frame_time);
+FlowStepFn g_ingame_flow = nullptr;
+std::atomic<int> g_session_step_logged{0};
+
+uint64_t hook_ingame_flow(void* flow, float frame_time) {
+    float step = frame_time;
+    if (g_scheduler_active.load(std::memory_order_acquire) != 0) {
+        step = scaled_frame(frame_time);
+        if (g_session_step_logged.exchange(1) == 0) {
+            LOG_INFO("Session step: incoming=%.9f corrected=%.9f", frame_time, step);
+        }
+    }
+    return g_ingame_flow(flow, step);
+}
+
+bool patch_network_timers() {
+    // movaps xmm1,xmm6 ; mov rcx,[rip+FrpgNetManImp] ; call <update>
+    static const uint8_t kNetCallHead[] = {0x0F, 0x28, 0xCE, 0x48, 0x8B, 0x0D};
+    // mov [rsp+10h],rsi ; push rdi ; sub rsp,20h ; mov rsi,rcx ; mov rcx,[rip+FrpgSessionManagerImp] ; call
+    static const uint8_t kFlowHead[] = {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC,
+                                        0x20, 0x48, 0x8B, 0xF1, 0x48, 0x8B, 0x0D};
+    auto** slot = reinterpret_cast<void**>(image_rva(kInGameFlowSlot));
+    uint8_t* flow = image_rva(kInGameFlowFn);
+    const uint8_t* call = flow + sizeof(kFlowHead) + 4;
+    int32_t rel = 0;
+    std::memcpy(&rel, call + 1, sizeof(rel));
+    if (*slot != flow || std::memcmp(flow, kFlowHead, sizeof(kFlowHead)) != 0 || call[0] != 0xE8 ||
+        call + 5 + rel != image_rva(kSessionUpdate) ||
+        std::memcmp(image_rva(kNetManCall) - 10, kNetCallHead, sizeof(kNetCallHead)) != 0) {
+        LOG_ERROR("FixNetworkTimers: the network updates do not match this build (flow entry 70 %p). Not patching.",
+                  *slot);
+        return false;
+    }
+    g_ingame_flow = reinterpret_cast<FlowStepFn>(flow);
+    if (!patch_pointer(slot, reinterpret_cast<void*>(&hook_ingame_flow))) {
+        LOG_ERROR("FixNetworkTimers: could not patch the boot flow's entry 70 (Win32=%lu). Not patching.",
+                  GetLastError());
+        return false;
+    }
+    float* cell = nullptr;
+    g_net_relay = relay_scaled_call(kNetManCall, kNetManUpdate, "Network manager", &cell);
+    if (!g_net_relay) {
+        LOG_ERROR("FixNetworkTimers: only the session manager counts real time (the network manager's call was "
+                  "left as it is)");
+        return false;
+    }
+    g_net_cell = cell;
+    LOG_INFO("FixNetworkTimers: the network manager and the session manager count real time (their step "
+             "scaled by %.6f, follows the frame time)", *cell);
+    return true;
+}
+
 void try_delayed_patches() {
     // Arxan rejects .text writes during the protected startup path. Wait until
     // the scheduler switch has stuck and the process has been up for a few seconds.
@@ -5942,6 +6040,11 @@ void try_delayed_patches() {
     if (g_havok_state.compare_exchange_strong(expected, 1)) {
         const bool ok = patch_havok();
         g_havok_state.store(ok ? 2 : -1);
+    }
+    expected = 0;
+    if (g_net_state.compare_exchange_strong(expected, 1)) {
+        const bool ok = g_fix_network_timers.load(std::memory_order_relaxed) == 0 || patch_network_timers();
+        g_net_state.store(ok ? 2 : -1);
     }
     expected = 0;
     if (g_menu_state.compare_exchange_strong(expected, 1)) {
