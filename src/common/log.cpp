@@ -1,5 +1,7 @@
 #include "log.h"
 
+#include "fpsu_buildcfg.h"
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -68,10 +70,23 @@ void log_init(const wchar_t* dll_path, const wchar_t* file_name) {
 }
 
 namespace {
+// RemoteControl's answers (diagnostics only: a release build never starts it). A release build keeps no per-thread
+// variable, so its DLL has no static TLS section, which heuristic scanners score as suspicious (package_release.bat
+// refuses one; 2.0.1).
+#if FPSU_DIAGNOSTICS
 thread_local std::string* t_capture = nullptr;
+#else
+constexpr std::string* t_capture = nullptr;
+#endif
 }
 
-void log_capture(std::string* to) { t_capture = to; }
+void log_capture(std::string* to) {
+#if FPSU_DIAGNOSTICS
+    t_capture = to;
+#else
+    (void)to;
+#endif
+}
 
 void log_write(const char* level, const char* fmt, ...) {
     if (t_capture) {
