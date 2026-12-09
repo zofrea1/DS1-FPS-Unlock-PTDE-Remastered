@@ -23,6 +23,14 @@ struct SettingsMenuRow {
     bool text;  // free text typed on the keyboard (choices unused), e.g. a password
     const wchar_t* when;  // when it applies, if not the usual ("Applies at once" / "after a restart")
     const char* default_value;  // the choice shown when the INI does not list the key (nullptr: the first choice)
+    // Lines of a bundled mod's own (3.4.0), with no INI key (key nullptr, no choices): what is shown comes from the
+    // mod each time the page is drawn (settingspage_refresh when it changes).
+    void (*live)(wchar_t* out, int size);       // the row's value
+    void (*live_help)(wchar_t* out, int size);  // the text under the rows, in place of help
+    void (*action)();                           // A or Enter on the row
+    // A choice the mod keeps itself: key only names the row (settingspage_set), nothing is read from or written to
+    // the INI under it; apply gets each change.
+    bool own;
 };
 
 // A picture of the page: 32-bit pixels (B, G, R, A in memory, alpha set), top row first. version changes whenever the
@@ -47,6 +55,17 @@ struct SettingsPageInput {
 // controller, keyboard or mouse input while on (from opening until every button is let go after closing).
 void settingspage_init(const wchar_t* ini_path, int key, void (*blank)(bool on));
 void settingspage_add_page(const wchar_t* title, const SettingsMenuRow* rows, int count);
+// The same, as the first page (the one the settings open on).
+void settingspage_add_page_first(const wchar_t* title, const SettingsMenuRow* rows, int count);
+// Sets the row named key to value, as if chosen or typed there, without its apply: the INI too (not for an own row).
+// For a row whose change moves another (a bundled mod's handlers; the render thread).
+void settingspage_set(const char* key, const char* value);
+// A row's live text changed: the page is drawn again. Any thread.
+void settingspage_refresh();
+// The hint line's words before the key (L"Y: FPS Unlock Settings" until a bundled mod names more).
+void settingspage_set_hint_words(const wchar_t* words);
+// The whole hint line: the words, and the keyboard's key when it is one of F1 to F12.
+const wchar_t* settingspage_hint_line();
 bool settingspage_enabled();
 int settingspage_key();
 bool settingspage_is_open();

@@ -393,9 +393,12 @@ void hook_user32_keys() {
 // System menu, as in Prepare to Die Edition). Each goes through a thunk that only counts (lock inc [count];
 // jmp [original]: no register changed, whatever the method takes); the counts are watched every frame.
 constexpr int kScreenSlot = 16;
+// 3.4.0: the title screen's menu too (the user, 2026-12-09), but not while the list of saved characters is up over
+// it (its own buttons).
 struct SystemScreen {
     const char* rtti;
     const char* what;
+    int kind = 0;  // 0 the System menu, 1 the title screen's menu, 2 the saved characters' list
 };
 constexpr SystemScreen kSystemScreens[] = {
     {".?AVFrpgMenuDlgSystem@NS_FRPG@@", "System list"},
@@ -405,11 +408,14 @@ constexpr SystemScreen kSystemScreens[] = {
     {".?AVFrpgMenuDlgPcOption@NS_FRPG@@", "PC settings"},
     {".?AVFrpgMenuDlgKeyOption@NS_FRPG@@", "key config"},
     {".?AVFrpgMenuDlgNetworkOption@NS_FRPG@@", "network"},
+    {".?AVFrpgMenuDlgTitle@NS_FRPG@@", "title menu", 1},
+    {".?AVFrpgMenuDlgProfileSelect@NS_FRPG@@", "saved characters", 2},
 };
 constexpr int kScreenCount = sizeof(kSystemScreens) / sizeof(kSystemScreens[0]);
 volatile LONG* g_screen_counts = nullptr;  // one a screen (0 for a screen not found)
 LONG g_screen_seen_calls[kScreenCount] = {};
 LONG g_screen_report[kScreenCount] = {};
+ULONGLONG g_title_seen = 0, g_profiles_seen = 0;
 ULONGLONG g_screen_seen = 0;
 
 const uint8_t* find_bytes(const uint8_t* from, const uint8_t* to, const void* what, size_t n) {
@@ -1092,10 +1098,15 @@ void frame(int width, int height) {
         const LONG calls = g_screen_counts[i];
         if (calls != g_screen_seen_calls[i]) {
             g_screen_seen_calls[i] = calls;
-            g_screen_seen = now;
+            const int kind = kSystemScreens[i].kind;
+            (kind == 1 ? g_title_seen : kind == 2 ? g_profiles_seen : g_screen_seen) = now;
         }
     }
-    const bool system_screen = g_screen_seen && now - g_screen_seen < 300;
+    // The hint shows and Y opens the page: in the System menu, and on the title menu while the saved characters' list
+    // is not up over it.
+    const bool system_screen =
+        (g_screen_seen && now - g_screen_seen < 300) ||
+        (g_title_seen && now - g_title_seen < 300 && !(g_profiles_seen && now - g_profiles_seen < 300));
     SettingsPageInput in;
     for (int i = 0; i < 4; ++i) {
         in.pad = static_cast<uint16_t>(in.pad | static_cast<uint16_t>(g_pad_buttons[i]));
@@ -1112,10 +1123,7 @@ void frame(int width, int height) {
         const SettingsPageImage* img = settingspage_panel(width, height);
         if (img) overlay_draw(0, img, (width - img->w) / 2, (height - img->h) / 2);
     } else if (system_screen) {
-        std::wstring line = L"Y: FPS Unlock Settings";
-        const int k = settingspage_key();
-        if (k >= VK_F1 && k <= VK_F12) line += L"   (keyboard: F" + std::to_wstring(k - VK_F1 + 1) + L")";
-        const SettingsPageImage* img = settingspage_hint(width, height, line.c_str());
+        const SettingsPageImage* img = settingspage_hint(width, height, settingspage_hint_line());
         if (img) overlay_draw(1, img, (width - img->w) / 2, height - img->h - height / 54);
     }
 }

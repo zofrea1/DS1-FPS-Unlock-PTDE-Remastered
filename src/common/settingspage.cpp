@@ -62,6 +62,7 @@ bool g_was_key[0x5B] = {};
 bool g_was_space = false, g_was_minus = false;
 
 volatile LONG g_dirty = 1;
+std::wstring g_hint_words = L"Y: FPS Unlock Settings", g_hint_whole;  // settingspage_hint_line
 
 std::string lower(std::string s) {
     for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -194,7 +195,10 @@ bool flush_ini() {
         return false;
     }
     for (const auto& kv : g_pending) {
-        LOG_INFO("FPS Unlock Settings: %s = %s written to the INI%s", kv.first.c_str(), kv.second.c_str(),
+        // A password is not for the log (3.4.0: logs are shared for help).
+        const bool secret = lower(kv.first).find("password") != std::string::npos;
+        LOG_INFO("FPS Unlock Settings: %s = %s written to the INI%s", kv.first.c_str(),
+                 secret ? (kv.second.empty() ? "(empty)" : "(not shown)") : kv.second.c_str(),
                  g_failing ? " (on a later try)" : "");
     }
     g_pending.clear();
@@ -263,6 +267,7 @@ int custom_place(const Row& row, const std::string& value, bool* percent) {
 }
 
 void load_row(Row& row, const std::string& text) {
+    if (!row.def.key || row.def.own) return;  // a live line or the mod's own choice: nothing in the INI
     std::string value;
     const bool found = ini_value(text, row.def.key, &value);
     if (row.def.text) {
@@ -291,7 +296,7 @@ void load_row(Row& row, const std::string& text) {
     row.current = row.custom_at;
 }
 
-void add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
+void add_page(const wchar_t* title, const SettingsMenuRow* rows, int count, bool first) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     std::string text;
     read_ini(&text);
@@ -304,8 +309,8 @@ void add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
         row.choices.assign(rows[i].choices, rows[i].choices + rows[i].choice_count);
         page.rows.push_back(row);
     }
-    g_pages.push_back(std::move(page));
-    for (Row& row : g_pages.back().rows) {
+    Page& placed = *g_pages.insert(first ? g_pages.begin() : g_pages.end(), std::move(page));
+    for (Row& row : placed.rows) {
         load_row(row, text);
         // custom points into the row's own string: fix up after the row has its final place
         if (!row.custom.empty()) {
@@ -317,11 +322,11 @@ void add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
 }
 
 void change(Row& row, int step) {
-    if (row.def.text || row.choices.empty()) return;
+    if (!row.def.key || row.def.text || row.choices.empty()) return;
     const int n = static_cast<int>(row.choices.size());
     row.current = ((row.current + step) % n + n) % n;
     const char* value = row.choices[row.current].ini;
-    write_ini(row.def.key, value);
+    if (!row.def.own) write_ini(row.def.key, value);
     if (row.def.apply) {
         row.def.apply(value);
     } else {
@@ -482,11 +487,17 @@ void build_panel(int screen_w, int screen_h) {
                 value = sel && g_editing ? widen(g_edit) + L"_"
                         : r.text.empty() ? std::wstring(L"(none)")
                                          : std::wstring(r.text.size(), L'\x2022');
+            } else if (r.def.live) {
+                wchar_t live[160] = L"";
+                r.def.live(live, _countof(live));
+                value = live;
             } else if (!r.choices.empty()) {
                 value = std::wstring(sel ? L"\x2039  " : L"") + r.choices[r.current].label + (sel ? L"  \x203A" : L"");
             }
-            text(s, rowf, sel ? kGold : kWhite, W / 2, y, W / 2 - K(50), row_h - K(4), value.c_str(),
-                 DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            // A live line's value may be long: it takes what the label leaves.
+            const int value_x = r.def.live ? W / 3 : W / 2;
+            text(s, rowf, sel ? kGold : r.def.live ? kLive : kWhite, value_x, y, W - value_x - K(50), row_h - K(4),
+                 value.c_str(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             if (r.restart) {
                 text(s, smallf, kLater, W / 2 - K(140), y, K(160), row_h - K(4), L"restart", DT_RIGHT | DT_VCENTER |
                      DT_SINGLELINE);
@@ -500,9 +511,13 @@ void build_panel(int screen_w, int screen_h) {
         fill(s, K(30), help_top, W - K(60), K(1), kEdge);
         if (g_row >= 0 && g_row < static_cast<int>(p.rows.size())) {
             const Row& r = p.rows[g_row];
-            text(s, smallf, kWhite, K(50), help_top + K(14), W - K(100), K(84), r.def.help, DT_LEFT | DT_WORDBREAK);
+            wchar_t live_help[480] = L"";
+            if (r.def.live_help) r.def.live_help(live_help, _countof(live_help));
+            text(s, smallf, kWhite, K(50), help_top + K(14), W - K(100), K(84), live_help[0] ? live_help : r.def.help,
+                 DT_LEFT | DT_WORDBREAK);
             text(s, smallf, r.def.apply && !r.def.when ? kLive : kLater, K(50), help_top + K(104), W - K(100), K(32),
                  r.def.when  ? r.def.when
+                 : !r.def.key ? L""
                  : r.def.apply ? L"Applies at once"
                                : L"Applies after a restart of the game",
                  DT_LEFT | DT_SINGLELINE);
@@ -523,12 +538,25 @@ void build_panel(int screen_w, int screen_h) {
 void build_hint(int screen_w, int screen_h, const wchar_t* line) {
     const float k = scale(screen_w, screen_h);
     auto K = [k](int v) { return static_cast<int>(v * k + 0.5f); };
-    const int W = K(520), H = K(44);
-    if (g_hint.w == W && g_hint.h == H && g_hint.dc && g_hint_line == line) return;
-    if (!make_surface(g_hint, W, H)) return;
+    const int H = K(44);
+    if (g_hint.h == H && g_hint.dc && g_hint_line == line) return;
+    // As wide as its words (a bundled mod's line is longer), and never narrower than it was.
+    HFONT f = font(K(24), false);
+    int W = K(520);
+    if (HDC dc = CreateCompatibleDC(nullptr)) {
+        HGDIOBJ was = SelectObject(dc, f);
+        SIZE sz{};
+        if (GetTextExtentPoint32W(dc, line, static_cast<int>(wcslen(line)), &sz) && sz.cx + K(48) > W) W = sz.cx + K(48);
+        SelectObject(dc, was);
+        DeleteDC(dc);
+    }
+    if (W > screen_w) W = screen_w;
+    if (!make_surface(g_hint, W, H)) {
+        DeleteObject(f);
+        return;
+    }
     g_hint_line = line;
     fill(g_hint, 0, 0, W, H, kColBack);
-    HFONT f = font(K(24), false);
     text(g_hint, f, kGold, 0, 0, W, H, line, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     DeleteObject(f);
     set_alpha(g_hint, 200);
@@ -700,7 +728,9 @@ void update_input(const SettingsPageInput& in) {
         if (pressed(8, left, true, now)) change(r, -1);
         if (pressed(9, right, true, now)) change(r, +1);
         if (pressed(10, confirm, false, now)) {
-            if (r.def.text) {
+            if (!r.def.key) {
+                if (r.def.action) r.def.action();
+            } else if (r.def.text) {
                 g_editing = true;
                 g_edit = r.text;
                 g_edit_page = g_page;
@@ -729,7 +759,52 @@ void settingspage_init(const wchar_t* ini_path, int key, void (*blank)(bool on))
 
 void settingspage_add_page(const wchar_t* title, const SettingsMenuRow* rows, int count) {
     if (!g_enabled) return;
-    add_page(title, rows, count);
+    add_page(title, rows, count, false);
+}
+
+void settingspage_add_page_first(const wchar_t* title, const SettingsMenuRow* rows, int count) {
+    if (!g_enabled) return;
+    add_page(title, rows, count, true);
+}
+
+void settingspage_refresh() { InterlockedExchange(&g_dirty, 1); }
+
+void settingspage_set(const char* key, const char* value) {
+    if (!g_enabled || !key || !value) return;
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    for (Page& page : g_pages) {
+        for (Row& row : page.rows) {
+            if (!row.def.key || std::strcmp(row.def.key, key) != 0) continue;
+            if (row.def.text) {
+                row.text = value;
+            } else {
+                for (size_t i = 0; i < row.choices.size(); ++i) {
+                    if (same_value(row.choices[i].ini, value)) row.current = static_cast<int>(i);
+                }
+            }
+            if (!row.def.own) write_ini(row.def.key, value);
+            InterlockedExchange(&g_dirty, 1);
+            return;
+        }
+    }
+    write_ini(key, value);  // a key with no row
+}
+
+void settingspage_set_hint_words(const wchar_t* words) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_hint_words = words;
+    g_hint_whole.clear();
+}
+
+const wchar_t* settingspage_hint_line() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_hint_whole.empty()) {
+        g_hint_whole = g_hint_words;
+        if (g_key >= VK_F1 && g_key <= VK_F12) {
+            g_hint_whole += L"   (keyboard: F" + std::to_wstring(g_key - VK_F1 + 1) + L")";
+        }
+    }
+    return g_hint_whole.c_str();
 }
 
 bool settingspage_enabled() { return g_enabled; }

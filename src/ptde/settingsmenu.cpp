@@ -40,9 +40,13 @@ namespace {
 // The System menu (2026-11-25, the user: the hint "whenever the player is in the system menu", for more visibility):
 // the System tab's list and each of its screens. Every dialog class has its own method table; slot 0x48 is the base
 // class's Draw (0x787E90) in all of them, so each class's entry is swapped for ours.
+// 3.4.0: the title screen's menu too (the user, 2026-12-09: the hint there, "more visible and reachable"), but not
+// while the list of saved characters is up over it (its own buttons). Same Draw in slot 0x48 (read from the
+// executable's method tables by their RTTI names).
 struct SystemDialog {
     uintptr_t vtable;
     const char* name;
+    int kind = 0;  // 0 the System menu, 1 the title screen's menu, 2 the saved characters' list
 };
 constexpr SystemDialog kSystemDialogs[] = {
     {0x011D0A1C, "the System tab"},        // FrpgMenuDlgSystem
@@ -51,12 +55,24 @@ constexpr SystemDialog kSystemDialogs[] = {
     {0x011D1EF4, "the sound options"},     // FrpgMenuDlgSoundOption
     {0x011D28E4, "PC settings"},           // FrpgMenuDlgPcOption
     {0x011D2C14, "Key settings"},          // FrpgMenuDlgKeyOption
+    {0x011C28D4, "the title menu", 1},     // FrpgMenuDlgTitle
+    {0x011C4094, "the saved characters", 2},  // FrpgMenuDlgProfileSelect
 };
 constexpr int kDrawSlot = 0x48 / 4;
 
 using DrawFn = void*(__fastcall*)(void* dlg, void* edx, void* dc);
 DrawFn g_pcoption_draw = nullptr;  // the base class's Draw, the same for every one of them
 volatile LONGLONG g_pcoption_seen = 0;  // the last time a System menu dialog drew
+volatile LONGLONG g_title_seen = 0, g_profiles_seen = 0;  // the title menu, the saved characters' list
+volatile LONG g_told_title = 0;
+
+// The hint shows and Y opens the page: in the System menu, and on the title menu while the saved characters' list is
+// not up over it.
+bool page_offered() {
+    const ULONGLONG now = GetTickCount64();
+    if (now - static_cast<ULONGLONG>(g_pcoption_seen) < 300) return true;
+    return now - static_cast<ULONGLONG>(g_title_seen) < 300 && now - static_cast<ULONGLONG>(g_profiles_seen) >= 300;
+}
 
 // Diagnostics (a Steam Deck player saw neither the hint nor the page, 2026-11-25): the first time the PC settings
 // screen draws, the first controller buttons the page reads, and each way its drawing can fail, once.
@@ -70,9 +86,24 @@ void tell_fail(int i, const char* what, HRESULT hr) {
 }
 
 void* __fastcall hk_pcoption_draw(void* dlg, void* edx, void* dc) {
-    InterlockedExchange64(&g_pcoption_seen, static_cast<LONGLONG>(GetTickCount64()));
-    if (InterlockedExchange(&g_told_pcoption, 1) == 0) {
-        LOG_INFO("FPS Unlock Settings: the System menu is up: its hint is shown and Y opens the page");
+    const uintptr_t table = *static_cast<uintptr_t*>(dlg);
+    int kind = 0;
+    for (const auto& d : kSystemDialogs) {
+        if (d.vtable == table) kind = d.kind;
+    }
+    const LONGLONG now = static_cast<LONGLONG>(GetTickCount64());
+    if (kind == 1) {
+        InterlockedExchange64(&g_title_seen, now);
+        if (InterlockedExchange(&g_told_title, 1) == 0) {
+            LOG_INFO("FPS Unlock Settings: the title menu is up: its hint is shown and Y opens the page");
+        }
+    } else if (kind == 2) {
+        InterlockedExchange64(&g_profiles_seen, now);
+    } else {
+        InterlockedExchange64(&g_pcoption_seen, now);
+        if (InterlockedExchange(&g_told_pcoption, 1) == 0) {
+            LOG_INFO("FPS Unlock Settings: the System menu is up: its hint is shown and Y opens the page");
+        }
     }
     return g_pcoption_draw(dlg, edx, dc);
 }
@@ -297,10 +328,9 @@ void render(IDirect3DDevice9* dev, bool panel, bool hint) {
     const int sh = static_cast<int>(bd.Height);
     if (panel && !upload(dev, g_panel_tex, settingspage_panel(static_cast<int>(bd.Width), sh))) panel = false;
     if (hint) {
-        std::wstring line = L"Y: FPS Unlock Settings";
-        const int key = settingspage_key();
-        if (key >= VK_F1 && key <= VK_F12) line += L"   (keyboard: F" + std::to_wstring(key - VK_F1 + 1) + L")";
-        if (!upload(dev, g_hint_tex, settingspage_hint(static_cast<int>(bd.Width), sh, line.c_str()))) hint = false;
+        if (!upload(dev, g_hint_tex, settingspage_hint(static_cast<int>(bd.Width), sh, settingspage_hint_line()))) {
+            hint = false;
+        }
     }
     if (!panel && !hint) {
         bb->Release();
@@ -421,7 +451,7 @@ SettingsPageInput read_input() {
     }
     in.keyboard = game_window_focused();
     in.key = key;
-    in.pad_opens = GetTickCount64() - static_cast<ULONGLONG>(g_pcoption_seen) < 300;
+    in.pad_opens = page_offered();
     if (in.pad && InterlockedExchange(&g_told_pad, 1) == 0) {
         LOG_INFO("FPS Unlock Settings: the controller's buttons reach the page (first seen: 0x%04X)", in.pad);
     }
@@ -463,8 +493,8 @@ void settingsmenu_install(const wchar_t* ini_path, int key) {
     }
     char k[16] = "none";
     if (key >= VK_F1 && key <= VK_F24) std::snprintf(k, sizeof(k), "F%d", key - VK_F1 + 1);
-    LOG_INFO("FPS Unlock Settings: open with %s, or Y on a controller anywhere in the System menu (%d of %d of its "
-             "screens)%s", k, hooked, static_cast<int>(sizeof(kSystemDialogs) / sizeof(kSystemDialogs[0])),
+    LOG_INFO("FPS Unlock Settings: open with %s, or Y on a controller anywhere in the System menu and on the title "
+             "menu (%d of %d of their screens)%s", k, hooked, static_cast<int>(sizeof(kSystemDialogs) / sizeof(kSystemDialogs[0])),
              hooked ? "" : " (not found: the key only)");
 }
 
@@ -476,7 +506,7 @@ void settingsmenu_present(IDirect3DDevice9* device) {
     if (!settingspage_enabled() || !device) return;
     settingspage_frame(read_input());
     const bool open = settingspage_is_open();
-    const bool hint = !open && GetTickCount64() - static_cast<ULONGLONG>(g_pcoption_seen) < 300;
+    const bool hint = !open && page_offered();
     if (open || hint) render(device, open, hint);
 }
 
