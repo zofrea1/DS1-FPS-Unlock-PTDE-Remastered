@@ -63,6 +63,7 @@ bool g_was_space = false, g_was_minus = false;
 
 volatile LONG g_dirty = 1;
 std::wstring g_hint_words = L"Y: FPS Unlock Settings", g_hint_whole;  // settingspage_hint_line
+std::wstring g_title = L"FPS Unlock Settings";
 
 std::string lower(std::string s) {
     for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -440,7 +441,6 @@ void build_panel(int screen_w, int screen_h) {
     fill(s, 0, 0, K(2), H, kEdge);
     fill(s, W - K(2), 0, K(2), H, kEdge);
     HFONT title = font(K(40), true), tab = font(K(26), false), rowf = font(K(29), false), smallf = font(K(23), false);
-    text(s, title, kGold, K(40), K(22), W - K(80), K(56), L"FPS Unlock Settings", DT_LEFT | DT_SINGLELINE);
     // Page tabs, right-aligned on the title line.
     std::wstring tabs;
     for (size_t i = 0; i < g_pages.size(); ++i) {
@@ -453,6 +453,26 @@ void build_panel(int screen_w, int screen_h) {
         SIZE total{};
         GetTextExtentPoint32W(s.dc, tabs.c_str(), static_cast<int>(tabs.size()), &total);
         int x = W - K(40) - total.cx;
+        // The title, in what the tabs leave: at its own size when it fits (as it always was), else smaller and
+        // level with the tabs.
+        {
+            const int room = x - K(40) - K(30);
+            const int full = K(40), least = K(22), step = K(2) > 0 ? K(2) : 1;
+            for (int px = full;; px -= step) {
+                HFONT tf = px == full ? title : font(px, true);
+                SelectObject(s.dc, tf);
+                SIZE ts{};
+                GetTextExtentPoint32W(s.dc, g_title.c_str(), static_cast<int>(g_title.size()), &ts);
+                SelectObject(s.dc, tab);
+                const bool fits = ts.cx <= room || px <= least;
+                if (fits) {
+                    text(s, tf, kGold, K(40), K(22), room > 0 ? room + K(30) : W - K(80), K(56), g_title.c_str(),
+                         px == full ? DT_LEFT | DT_SINGLELINE : DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                }
+                if (tf != title) DeleteObject(tf);
+                if (fits) break;
+            }
+        }
         for (size_t i = 0; i < g_pages.size(); ++i) {
             const std::wstring& t = g_pages[i].title;
             SIZE sz{};
@@ -788,6 +808,12 @@ void settingspage_set(const char* key, const char* value) {
         }
     }
     write_ini(key, value);  // a key with no row
+}
+
+void settingspage_set_title(const wchar_t* title) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_title = title;
+    InterlockedExchange(&g_dirty, 1);
 }
 
 void settingspage_set_hint_words(const wchar_t* words) {

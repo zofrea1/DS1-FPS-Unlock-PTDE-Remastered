@@ -62,6 +62,9 @@ void settingspage_add_page_first(const wchar_t* title, const SettingsMenuRow* ro
 void settingspage_set(const char* key, const char* value);
 // A row's live text changed: the page is drawn again. Any thread.
 void settingspage_refresh();
+// The panel's title (L"FPS Unlock Settings" until a bundled mod puts its name before it). Drawn smaller when it
+// would reach the tabs.
+void settingspage_set_title(const wchar_t* title);
 // The hint line's words before the key (L"Y: FPS Unlock Settings" until a bundled mod names more).
 void settingspage_set_hint_words(const wchar_t* words);
 // The whole hint line: the words, and the keyboard's key when it is one of F1 to F12.
