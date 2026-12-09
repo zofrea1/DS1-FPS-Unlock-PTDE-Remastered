@@ -15,6 +15,6 @@
 // number; 2.8.0 and 2.9.0 again changed only Prepare to Die Edition (Remastered stayed 2.7.0); 3.0.0, 3.1.0, 3.2.0
 // and 3.3.0 are both games'.
 #define FPSU_DSR_VERSION_MAJOR 3
-#define FPSU_DSR_VERSION_MINOR 3
+#define FPSU_DSR_VERSION_MINOR 4
 #define FPSU_DSR_VERSION_PATCH 0
-#define FPSU_DSR_VERSION_STR "3.3.0"
+#define FPSU_DSR_VERSION_STR "3.4.0"
