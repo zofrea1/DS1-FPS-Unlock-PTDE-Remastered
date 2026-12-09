@@ -56,7 +56,6 @@ DWORD WINAPI worker(void*) {
     GetModuleFileNameW(g_self, dll_path, MAX_PATH);
     log_init(dll_path, L"PTDE-FPS-Unlock.log");
     xinput_log_target();
-    diag_install(dll_path, L"PTDE-FPS-Unlock-crash.dmp");
     LOG_INFO("DS1 PTDE FPS Unlock v%s%s", ptde_fps_unlock_version(), FPSU_DIAGNOSTICS ? " (diagnostics build)" : "");
     const PtdeExtension* ext = ptde_extension();
     if (ext) LOG_INFO("Built together with %s", ext->name);
@@ -76,6 +75,8 @@ DWORD WINAPI worker(void*) {
                   timestamp, image_size, ext ? ", and that goes for " : "", ext ? ext->name : "");
         return 0;
     }
+    // After the test above: on another build not even the crash handlers are put in.
+    diag_install(dll_path, L"PTDE-FPS-Unlock-crash.dmp");
 
     Settings settings = settings_load(dll_path);
 #if !FPSU_DIAGNOSTICS

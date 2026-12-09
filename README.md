@@ -11,7 +11,7 @@ Looking for quality-of-life features in Prepare to Die Edition? [DSfix 3.0](http
 | | Remastered | Prepare to Die Edition |
 | --- | --- | --- |
 | Native frame rate | 60 | 30 |
-| Download (release `v3.3.0`) | `DS1-FPS-Unlock-v3.3.0-REMASTERED-DX11.zip` | `DS1-FPS-Unlock-v3.3.0-PTDE-DX9.zip` |
+| Download (release `v3.4.0`) | `DS1-FPS-Unlock-v3.4.0-REMASTERED-DX11.zip` | `DS1-FPS-Unlock-v3.4.0-PTDE-DX9.zip` |
 | Files | `dinput8.dll`, `DSR-FPS-Unlock.ini` | `xinput1_3.dll`, `PTDE-FPS-Unlock.ini`, `dxvk_d3d9.dll` (DXVK) |
 | Install next to | `DarkSoulsRemastered.exe` | `DARKSOULS.exe` |
 | Architecture | 64-bit | 32-bit |
