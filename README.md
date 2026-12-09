@@ -268,7 +268,7 @@ Back up your saves. **Remastered is well tested with Seamless Co-op, and since 3
 
 ## FPS Unlock Settings
 
-An in-game page with the settings you may want to change while playing: press **F1** (`SettingsMenuKey`, F1 to F12 or none; since 3.3.0 not while Ctrl is held, so Prepare to Co-op's Ctrl+F1 only hosts), or **Y** on a controller anywhere in the game's System menu (Start, then the book tab: its list and every screen in it, PC settings included; a line at the bottom says so). Up/down chooses a row, left/right changes it, LB/RB (or Q/E) turns the page, B or Esc closes it; while it is open the game gets no controller, keyboard or mouse input.
+An in-game page with the settings you may want to change while playing: press **F1** (`SettingsMenuKey`, F1 to F12 or none; since 3.3.0 not while Ctrl is held, so Prepare to Co-op's Ctrl+F1 only hosts), or **Y** on a controller on the title screen and its menu (3.4.0) and anywhere in the game's System menu (Start, then the book tab: its list and every screen in it, PC settings included; a line at the bottom says so). Up/down chooses a row, left/right changes it, LB/RB (or Q/E) turns the page, B or Esc closes it; while it is open the game gets no controller, keyboard or mouse input.
 
 - **Display**: the frame rate cap, the fullscreen refresh rate, borderless fullscreen, the HUD size and the size of the marks over the world, the mouse pointer.
 - **Picture**: depth of field strength, anti-aliasing (off, 2x, 4x, 8x or the game's option; off and on at once), smooth foliage edges, texture filtering, shadow detail, supersampling, colour precision, 10-bit output, swaying foliage, NPCs' feet on the ground.
@@ -278,7 +278,7 @@ An in-game page with the settings you may want to change while playing: press **
 Each change is written to the INI at once (only the value on that setting's line changes). The page says when a row applies: at once (the frame rate cap, the HUD size, depth of field, smooth foliage edges, the draw distance rows), after a restart of the game (the rest), or, for the co-op rows, at once when no session runs and otherwise when the current one ends. The fixes, speed-ups and diagnostics stay in the INI only. `SettingsMenu = false` turns the page off; in Remastered it then also leaves the game's DXGI factory and swap chain alone, for an overlay that does not get on with the page.
 
 
-**Remastered** has the same page (F1, or Y anywhere in the game's System menu: its list and every screen in it; the same controls), with its own rows:
+**Remastered** has the same page (F1, or Y on the title screen and its menu, from 3.4.0, and anywhere in the game's System menu: its list and every screen in it; the same controls), with its own rows:
 
 - **Frame rate**: the frame rate cap (at once), real time when the frame rate dips (`VariableFrameTime`, at once), menu presses counted once, standing up from a stuck bonfire, starting offline, skipping the start-up logos.
 - **Movement**: for each movement switch, the original game's feel or Remastered's: lock-on turn speed, sliding off a slope, walls and corners, ground that drops away, step height, momentum in the air, feet on stairs and slopes, slides, stick timing.
