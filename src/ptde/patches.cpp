@@ -24,6 +24,19 @@ constexpr int kTimestepRefs = 37;
 
 }  // namespace
 
+bool patches_supported_build(unsigned long* timestamp, unsigned long* image_size) {
+    if (timestamp) *timestamp = 0;
+    if (image_size) *image_size = 0;
+    const auto* base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (!base || dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386) return false;
+    if (timestamp) *timestamp = nt->FileHeader.TimeDateStamp;
+    if (image_size) *image_size = nt->OptionalHeader.SizeOfImage;
+    return nt->FileHeader.TimeDateStamp == kTimestamp && nt->OptionalHeader.SizeOfImage == kImageSize;
+}
+
 bool patches_probe(const Settings& settings) {
     const auto* base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);

@@ -39,6 +39,10 @@
 namespace {
 
 HMODULE g_self = nullptr;
+// Asked once in DllMain (patches_supported_build). On any other DARKSOULS.exe the mod and a mod built into it do
+// nothing at all: every hook, also those that check their own bytes or sit on Direct3D, was only ever run on the
+// one build, and the large address aware flag is a change to the file itself.
+bool g_supported_build = false;
 
 bool filename_is_game(const wchar_t* path) {
     const wchar_t* slash = wcsrchr(path, L'\\');
@@ -62,6 +66,16 @@ DWORD WINAPI worker(void*) {
     char exe_narrow[MAX_PATH];
     WideCharToMultiByte(CP_UTF8, 0, exe_path, -1, exe_narrow, MAX_PATH, nullptr, nullptr);
     LOG_INFO("EXE: %s", exe_narrow);
+    if (!g_supported_build) {
+        unsigned long timestamp = 0, image_size = 0;
+        patches_supported_build(&timestamp, &image_size);
+        LOG_ERROR("This DARKSOULS.exe (timestamp %08lX, image size %08lX) is not the build this mod supports: the "
+                  "current Steam version of Dark Souls: Prepare to Die Edition (the build of 2015-06-15, timestamp "
+                  "557F2FD0, image size 011C2000). Nothing is changed%s%s: the game runs as it does without the mod. "
+                  "Older builds, the debug build and copies from outside Steam have their code at other addresses.",
+                  timestamp, image_size, ext ? ", and that goes for " : "", ext ? ext->name : "");
+        return 0;
+    }
 
     Settings settings = settings_load(dll_path);
 #if !FPSU_DIAGNOSTICS
@@ -214,12 +228,12 @@ DWORD WINAPI worker(void*) {
 }  // namespace
 
 // Kept as a literal: Prepare to Co-op's tools\make_ini.ps1 reads the version from this line.
-const char* ptde_fps_unlock_version() { return "3.3.0"; }
+const char* ptde_fps_unlock_version() { return "3.4.0"; }
 
 namespace {
 constexpr bool same_text(const char* a, const char* b) { return *a == *b && (*a == 0 || same_text(a + 1, b + 1)); }
 }  // namespace
-static_assert(same_text("3.3.0", FPSU_VERSION_STR), "ptde_fps_unlock_version() and fpsu_version.h disagree");
+static_assert(same_text("3.4.0", FPSU_VERSION_STR), "ptde_fps_unlock_version() and fpsu_version.h disagree");
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
@@ -228,6 +242,15 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
         wchar_t exe_path[MAX_PATH];
         GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
         if (!filename_is_game(exe_path)) {
+            return TRUE;
+        }
+        // Another build of the game: only the log, which says so (worker), and the XInput forwarding.
+        g_supported_build = patches_supported_build();
+        if (!g_supported_build) {
+            HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
+            if (thread) {
+                CloseHandle(thread);
+            }
             return TRUE;
         }
         // Before the game calls Direct3DCreate9: wraps it to override the fullscreen refresh rate.
