@@ -21,6 +21,7 @@
 #include "drivetype.h"
 #include "inputcache.h"
 #include "log.h"
+#include "buildnotice.h"
 #include "patches.h"
 #include "settingsmenu.h"
 #include "settings.h"
@@ -70,7 +71,8 @@ DWORD WINAPI worker(void*) {
         patches_supported_build(&timestamp, &image_size);
         LOG_ERROR("This DARKSOULS.exe (timestamp %08lX, image size %08lX) is not the build this mod supports: the "
                   "current Steam version of Dark Souls: Prepare to Die Edition (the build of 2015-06-15, timestamp "
-                  "557F2FD0, image size 011C2000). Nothing is changed%s%s: the game runs as it does without the mod. "
+                  "557F2FD0, image size 011C2000). Nothing of the game is changed%s%s: it runs as it does without the mod, with a notice drawn "
+                  "over its first 60 seconds. "
                   "Older builds, the debug build and copies from outside Steam have their code at other addresses.",
                   timestamp, image_size, ext ? ", and that goes for " : "", ext ? ext->name : "");
         return 0;
@@ -248,6 +250,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
         // Another build of the game: only the log, which says so (worker), and the XInput forwarding.
         g_supported_build = patches_supported_build();
         if (!g_supported_build) {
+            // And a notice over the game's first seconds (buildnotice.h): no address of the game is used for it.
+            const PtdeExtension* ext = ptde_extension();
+            buildnotice_install(ext ? ext->name : nullptr);
             HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
             if (thread) {
                 CloseHandle(thread);

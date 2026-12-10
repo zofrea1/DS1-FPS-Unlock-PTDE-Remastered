@@ -14,6 +14,7 @@ src\ptde\limiter.cpp
 src\ptde\window.cpp
 src\ptde\cursor.cpp
 src\ptde\present.cpp
+src\ptde\buildnotice.cpp
 src\ptde\d3d.cpp
 src\ptde\vkprobe.cpp
 src\ptde\d3dperf.cpp
