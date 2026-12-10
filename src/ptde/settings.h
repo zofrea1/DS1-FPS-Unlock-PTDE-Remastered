@@ -158,6 +158,9 @@ struct Settings {
     // FPS Unlock Settings (settingsmenu.cpp): the in-game page, and the key that opens it (0 = none).
     bool settings_menu = true;
     int settings_menu_key = 0x70;  // VK_F1
+    // The language of the mod's own text (lang.h): "auto" follows the game's; else a code (fr, de, it, es, es-419,
+    // pt-BR, pl, ru, ja, ko, zh-TW, zh-CN, en).
+    char language[24] = "auto";
     // With DSfix's render resolution: the sun and moon no longer stay hidden after something passes in front.
     bool fix_sun_with_dsfix = true;
     // With DSfix 2.x's dofOverrideResolution and its resolution: the water surfaces no longer break into blocks (off

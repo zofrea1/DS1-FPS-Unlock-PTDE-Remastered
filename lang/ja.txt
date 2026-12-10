@@ -1,0 +1,438 @@
+> Y: FPS Unlock Settings
+= Y: FPS Unlock 設定
+
+> FPS Unlock Settings
+= FPS Unlock 設定
+
+> (none)
+= (なし)
+
+> restart
+= 再起動
+
+> Applies at once
+= すぐに反映されます
+
+> Applies after a restart of the game
+= ゲームの再起動後に反映されます
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   PgUp/PgDn page   Esc close
+= コントローラー: ↑↓ 選択   ←→ 変更   LB/RB ページ   B 閉じる          キー: 矢印   PgUp/PgDn ページ   Esc 閉じる
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   Q/E page   Esc close
+= コントローラー: ↑↓ 選択   ←→ 変更   LB/RB ページ   B 閉じる          キー: 矢印   Q/E ページ   Esc 閉じる
+
+> \s\s\s(keyboard: F%d)
+= \s\s\s(キーボード: F%d)
+
+> Display
+= 画面設定
+
+> Picture
+= 画質
+
+> Draw distance
+= 描画距離
+
+> PC settings (else highest)
+= PC設定 (なければ最高)
+
+> The game's own
+= ゲーム本来
+
+> 60 Hz
+= 60 Hz
+
+> 75 Hz
+= 75 Hz
+
+> 100 Hz
+= 100 Hz
+
+> 120 Hz
+= 120 Hz
+
+> 144 Hz
+= 144 Hz
+
+> 165 Hz
+= 165 Hz
+
+> 240 Hz
+= 240 Hz
+
+> 360 Hz
+= 360 Hz
+
+> Auto
+= 自動
+
+> On
+= ON
+
+> Off
+= OFF
+
+> Timed
+= 時間指定
+
+> When done
+= 完了時
+
+> 100% (the game's)
+= 100% (ゲーム本来)
+
+> 2x
+= 2x
+
+> 4x
+= 4x
+
+> 8x
+= 8x
+
+> The game's option
+= ゲームの設定
+
+> 16x
+= 16x
+
+> The game's
+= ゲーム本来
+
+> 2048 (the game's)
+= 2048 (ゲーム本来)
+
+> 1.25x
+= 1.25x
+
+> 1.5x
+= 1.5x
+
+> 1.75x
+= 1.75x
+
+> 10-bit
+= 10ビット
+
+> 16-bit float
+= 16ビット浮動小数
+
+> 8-bit (the game's)
+= 8ビット (ゲーム本来)
+
+> Adjacent rooms
+= 隣接する部屋
+
+> Adjacent+
+= 隣接+
+
+> All
+= すべて
+
+> 100% (Remastered's)
+= 100% (Remastered)
+
+> Frame rate cap
+= フレームレート上限
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
+= ゲームが動作する最高フレームレートです。負荷の高い場所でもPCが維持できる値より少し低く、かつディスプレイのリフレッシュレートより低く設定してください。
+
+> DXVK frame timing
+= DXVK のフレームタイミング
+
+> With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it finishes, less input lag below the cap. Auto: timed at the cap, when done below it.
+= DXVK と G-SYNC / FreeSync の使用時。時間指定: 各フレームをゲーム本来の刻みで表示し、PCが上限を維持できる時に最も滑らかです。完了時: 描画が終わり次第表示し、上限未満での入力遅延が減ります。自動: 上限では時間指定、上限未満では完了時。
+
+> Fullscreen refresh rate
+= フルスクリーンの周波数
+
+> In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your display's fastest rate while that is the game's own 60 Hz.
+= フルスクリーン時: ゲームのPC設定で選んだ周波数 (すべての値が選べるようになります)。それがゲーム本来の 60 Hz の間は、ディスプレイの最高値を使います。
+
+> Borderless fullscreen
+= ボーダーレスフルスクリーン
+
+> With the game set to windowed: the window without its frame, over the whole screen. Auto: only with DXVK.
+= ゲームがウィンドウ設定の時: 枠のないウィンドウを画面全体に表示します。自動: DXVK の使用時のみ。
+
+> HUD size
+= HUD の大きさ
+
+> The size of the HUD and the menus.
+= HUD とメニューの大きさです。
+
+> Marks over the world
+= ゲーム世界内の表示
+
+> The size of names, health bars and other marks over characters and things in the world.
+= キャラクターや物の上に出る名前、HPバーなどの表示の大きさです。
+
+> Hide the mouse pointer
+= マウスポインターを隠す
+
+> Hides the mouse pointer over the game window.
+= ゲームウィンドウ上のマウスポインターを隠します。
+
+> Depth of field
+= 被写界深度
+
+> How strongly distant things blur.
+= 遠くのものがぼける強さです。
+
+> Anti-aliasing
+= アンチエイリアス
+
+> Smooth edges (multisampling), whatever the game's own Antialiasing option says. More samples: smoother, more GPU time. The game's option: that option decides, 2x.
+= ゲーム側のアンチエイリアス設定にかかわらず、輪郭を滑らかにします (マルチサンプリング)。サンプル数が多いほど滑らかになり、GPU 負荷が増えます。ゲームの設定: ゲーム側の設定に従い、2x になります。
+
+> Off and on at once; a new sample count after a restart
+= ON/OFF はすぐに、サンプル数の変更は再起動後に反映されます
+
+> Smooth foliage edges
+= 草木の輪郭を滑らかにする
+
+> Grass, leaves and hair get smooth edges with the anti-aliasing on.
+= アンチエイリアスが ON の時、草、葉、髪の輪郭も滑らかになります。
+
+> Texture filtering
+= テクスチャフィルタリング
+
+> Anisotropic filtering: sharper ground and walls at an angle.
+= 異方性フィルタリング: 斜めに見た地面や壁が鮮明になります。
+
+> Shadow detail
+= 影の精細さ
+
+> The shadow map's size: finer shadow edges at more GPU time.
+= シャドウマップの大きさです。影の輪郭が細かくなり、GPU 負荷が増えます。
+
+> Supersampling
+= スーパーサンプリング
+
+> The scene drawn larger than the screen and scaled down: smoother edges, much more GPU time.
+= 画面より大きく描画してから縮小します。輪郭が滑らかになり、GPU 負荷が大きく増えます。
+
+> Colour precision
+= 色の精度
+
+> 10-bit colour removes banding in fog and dark skies.
+= 10ビットカラーは、霧や暗い空の色の縞をなくします。
+
+> 10-bit output
+= 10ビット出力
+
+> With DXVK on an HDR display: the picture sent in 10 bits, with no dither.
+= DXVK と HDR ディスプレイの使用時: 映像をディザなしの10ビットで出力します。
+
+> Swaying foliage
+= 草木の揺れ
+
+> Grass, bushes and leaves move in the wind, as in Remastered.
+= Remastered と同じく、草、茂み、葉が風に揺れます。
+
+> Sway strength
+= 揺れの強さ
+
+> With swaying foliage on: how far grass, bushes and leaves move, in percent of Remastered's.
+= 草木の揺れが ON の時: 草、茂み、葉の揺れ幅です。Remastered を 100% とします。
+
+> Swaying trees
+= 木の揺れ
+
+> With swaying foliage on: the leaves of the trees around Firelink Shrine, in the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.
+= 草木の揺れが ON の時: 火継ぎの祭祀場の周辺、城下不死街、城下不死教区、センの古城への道、アノール・ロンドの木の葉も風に揺れます。
+
+> NPCs' feet on the ground
+= NPC の足の接地
+
+> Human NPCs and summoned phantoms place their feet on stairs and slopes, as your character does.
+= 人型の NPC と召喚された霊体が、自分のキャラクターと同じく階段や坂に足を合わせます。
+
+> Adjacent rooms: the map pieces the rooms next to yours see. All: every loaded piece (costly). The game's: only what your room sees.
+= 隣接する部屋: 隣の部屋から見えるマップ部品も描画します。すべて: 読み込まれた部品をすべて描画します (高負荷)。ゲーム本来: 今いる部屋から見えるものだけ。
+
+> Objects of nearby rooms
+= 近くの部屋のオブジェクト
+
+> With the draw distance above: the objects (torches, ladders, crates) of those rooms too.
+= 上の描画距離の設定時: それらの部屋のオブジェクト (松明、ハシゴ、木箱) も描画します。
+
+> Detail distance
+= 精細モデルの距離
+
+> How far models keep their detailed versions.
+= モデルが精細な状態を保つ距離です。
+
+> Effect distance
+= エフェクトの距離
+
+> How far effects (fires, smoke, magic) keep their detail.
+= エフェクト (炎、煙、魔法) が精細さを保つ距離です。
+
+> Frame rate
+= フレームレート
+
+> Movement
+= 移動
+
+> Timing
+= タイミング
+
+> The original game's
+= オリジナル版
+
+> Remastered's
+= Remastered
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).
+= ゲームが動作する最高フレームレートです。負荷の高い場所でもPCが維持できる値より少し低く、かつディスプレイのリフレッシュレートより低く設定してください (ゲームのPC設定で周波数を設定します)。
+
+> Real time when the frame rate dips
+= フレームレート低下時も実時間
+
+> On: the game is handed the measured frame time, so it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.
+= ON: 計測したフレーム時間をゲームに渡すため、フレームレートが落ちても速度が保たれます。OFF: 1/上限 の固定刻みのため、上限未満ではゲームが遅くなります。
+
+> Menu presses counted once
+= メニューの入力を1回に数える
+
+> One button press is not seen several times a frame in the menus at a high frame rate. Turn it off if a menu ever stops responding.
+= 高フレームレート時に、メニューで1回のボタン入力が複数回として扱われないようにします。メニューが反応しなくなった場合は OFF にしてください。
+
+> Stand up from a stuck bonfire
+= 篝火で動けない時に立ち上がる
+
+> After resting, a character left seated with no menu and no way to stand is told to stand.
+= 休息の後、メニューも出ず立ち上がれないまま座っているキャラクターを立ち上がらせます。
+
+> Start offline
+= オフラインで起動
+
+> The game starts in offline mode (the modded game stays off the online servers). To play online again, also set the game's Launch setting back to Start Online.
+= ゲームをオフラインで起動します (MOD を入れたゲームをオンラインサーバーにつなぎません)。再びオンラインで遊ぶには、ゲームのタイトル起動設定もオンラインに戻してください。
+
+> Applies at the next start of the game
+= 次回のゲーム起動時に反映されます
+
+> Skip the start-up logos
+= 起動時のロゴを省略
+
+> Straight to the title screen.
+= すぐにタイトル画面へ進みます。
+
+> Lock-on turn speed
+= ロックオン時の旋回速度
+
+> The lock-on camera's pan and the body's turn toward the target. Remastered turns twice as fast as the original game.
+= ロックオン時のカメラの動きと、対象へ体を向ける速さです。Remastered はオリジナル版の2倍の速さで向きます。
+
+> Sliding off a slope
+= 坂からの滑り落ち
+
+> Momentum after sliding off a steep slope fades as in the original game; Remastered stops it twice as fast.
+= 急な坂から滑り落ちた後の勢いが、オリジナル版と同じように弱まります。Remastered は2倍の速さで止まります。
+
+> Walls and corners
+= 壁と角
+
+> Running into a wall or a corner slows you down, and you pick up speed again, at the original game's pace; Remastered does both twice as fast.
+= 壁や角にぶつかった時の減速と、その後の加速がオリジナル版と同じ速さになります。Remastered はどちらも2倍の速さです。
+
+> Ground that drops away
+= 落ち込む地面
+
+> How far the character holds on to ground that drops away (a rounded ledge, a steep slope) before falling; Remastered holds on twice as far.
+= 落ち込む地面 (丸い縁、急な坂) で、キャラクターが落下せずに踏みとどまる距離です。Remastered は2倍の距離まで踏みとどまります。
+
+> Step height
+= 段差の高さ
+
+> The highest step climbed without a jump: 0.30 m in the original game, 0.31 m in Remastered.
+= ジャンプなしで登れる段差の高さの上限です。オリジナル版は 0.30 m、Remastered は 0.31 m。
+
+> Momentum in the air
+= 空中の勢い
+
+> Momentum after walking or running off a ledge fades at the original game's rate (about 2% faster over a second than Remastered's).
+= 歩きや走りで縁から出た後の勢いが、オリジナル版と同じ割合で弱まります (Remastered より1秒あたり約 2% 速い)。
+
+> Feet on stairs and slopes
+= 階段と坂での足の接地
+
+> The hips settle onto stairs and slopes at the original game's speed; Remastered settles them twice as fast.
+= 階段や坂で腰の高さがなじむ速さがオリジナル版と同じになります。Remastered は2倍の速さです。
+
+> Slides
+= 滑り
+
+> A slide's contact and its turns as in the original game (30 FPS) or as in Remastered (60 FPS), where a turn carries a quarter of the weight.
+= 滑っている時の接地と向きの変化を、オリジナル版 (30 FPS) か Remastered (60 FPS) に合わせます。Remastered では向きの変化1回の重みが4分の1です。
+
+> Stick timing
+= スティック入力のタイミング
+
+> Kicks, jumping attacks, a roll's direction and switchbacks follow the original game's 30 FPS (the most forgiving timing) or Remastered's 60 FPS (twice as quick).
+= キック、ジャンプ攻撃、ローリングの方向、切り返しを、オリジナル版の 30 FPS (最も余裕のあるタイミング) か Remastered の 60 FPS (2倍の速さ) に合わせます。
+
+> HUD bars
+= HUD のバー
+
+> Health, stamina and boss bars fill and drain at the original game's speed; Remastered moves them twice as fast.
+= HP、スタミナ、ボスのバーがオリジナル版と同じ速さで増減します。Remastered は2倍の速さです。
+
+> Poison and other effects
+= 毒などの効果
+
+> Effects over time tick on the original game's 30 FPS (the swamp poisons 30 points a second) or Remastered's 60 FPS (36).
+= 持続効果の刻みを、オリジナル版の 30 FPS (沼地の毒は1秒に 30) か Remastered の 60 FPS (36) に合わせます。
+
+> Scripted waits
+= スクリプトの待ち時間
+
+> Scripted sequences keep the original game's timing (30 FPS) or Remastered's (60 FPS).
+= スクリプトによる演出を、オリジナル版のタイミング (30 FPS) か Remastered のもの (60 FPS) に合わせます。
+
+> Crawling and repeating attacks
+= 地を這う攻撃と連続攻撃
+
+> Projectiles that crawl along the ground (the undead dragon's acid) and repeating ones keep the original game's slide and schedule, or Remastered's.
+= 地面を這う飛び道具 (ドラゴンゾンビの酸) と連続して出る飛び道具の進み方と間隔を、オリジナル版か Remastered に合わせます。
+
+> Heat haze
+= 陽炎
+
+> Lava and fire haze rolls on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= 溶岩や炎の陽炎を、オリジナル版の 30 FPS か Remastered の 60 FPS で動かします。自動: PTDE effects mod の導入時はオリジナル版。
+
+> Swaying particles
+= 揺れるパーティクル
+
+> Swaying effects turn on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= 揺れるエフェクトを、オリジナル版の 30 FPS か Remastered の 60 FPS で動かします。自動: PTDE effects mod の導入時はオリジナル版。
+
+> Trails
+= 軌跡
+
+> Weapon and effect trails as long as in the original game (30 FPS) or Remastered (60). Auto: the original game's with the PTDE effects mod installed.
+= 武器やエフェクトの軌跡の長さを、オリジナル版 (30 FPS) か Remastered (60 FPS) に合わせます。自動: PTDE effects mod の導入時はオリジナル版。
+
+> Effect brightness
+= エフェクトの明るさ
+
+> Effects brighten in dark places and dim against bright views as in the original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE effects mod installed.
+= オリジナル版のようにエフェクトが暗い場所で明るく、明るい景色では暗くなるか、Remastered のようにエリアごとの固定の明るさを保ちます。自動: PTDE effects mod の導入時はオリジナル版。
+
+> %s is not running
+= %s は動作していません
+
+> This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:
+= この DARKSOULS.exe は MOD が対応するビルドではありません。対応するのは Dark Souls:
+
+> Prepare to Die Edition that was released on Steam June 15 2015.
+= Prepare to Die Edition の最終版 (2015年6月15日に Steam で公開) です。
+
+> The game runs as it does without the mod.
+= ゲームは MOD なしの状態で動作します。
+

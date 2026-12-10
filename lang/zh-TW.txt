@@ -1,0 +1,438 @@
+> Y: FPS Unlock Settings
+= Y：FPS Unlock 設定
+
+> FPS Unlock Settings
+= FPS Unlock 設定
+
+> (none)
+= （無）
+
+> restart
+= 重新啟動
+
+> Applies at once
+= 立即套用
+
+> Applies after a restart of the game
+= 重新啟動遊戲後套用
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   PgUp/PgDn page   Esc close
+= 控制器：↑↓ 選擇   ←→ 變更   LB/RB 換頁   B 關閉          鍵盤：方向鍵   PgUp/PgDn 換頁   Esc 關閉
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   Q/E page   Esc close
+= 控制器：↑↓ 選擇   ←→ 變更   LB/RB 換頁   B 關閉          鍵盤：方向鍵   Q/E 換頁   Esc 關閉
+
+> \s\s\s(keyboard: F%d)
+= \s\s\s(鍵盤：F%d)
+
+> Display
+= 畫面設定
+
+> Picture
+= 畫質
+
+> Draw distance
+= 繪製距離
+
+> PC settings (else highest)
+= PC設定（否則最高）
+
+> The game's own
+= 遊戲預設
+
+> 60 Hz
+= 60 Hz
+
+> 75 Hz
+= 75 Hz
+
+> 100 Hz
+= 100 Hz
+
+> 120 Hz
+= 120 Hz
+
+> 144 Hz
+= 144 Hz
+
+> 165 Hz
+= 165 Hz
+
+> 240 Hz
+= 240 Hz
+
+> 360 Hz
+= 360 Hz
+
+> Auto
+= 自動
+
+> On
+= 開啟
+
+> Off
+= 關閉
+
+> Timed
+= 定時
+
+> When done
+= 完成時
+
+> 100% (the game's)
+= 100%（遊戲預設）
+
+> 2x
+= 2x
+
+> 4x
+= 4x
+
+> 8x
+= 8x
+
+> The game's option
+= 遊戲選項
+
+> 16x
+= 16x
+
+> The game's
+= 遊戲預設
+
+> 2048 (the game's)
+= 2048（遊戲預設）
+
+> 1.25x
+= 1.25x
+
+> 1.5x
+= 1.5x
+
+> 1.75x
+= 1.75x
+
+> 10-bit
+= 10 位元
+
+> 16-bit float
+= 16 位元浮點
+
+> 8-bit (the game's)
+= 8 位元（遊戲預設）
+
+> Adjacent rooms
+= 相鄰房間
+
+> Adjacent+
+= 相鄰+
+
+> All
+= 全部
+
+> 100% (Remastered's)
+= 100%（Remastered）
+
+> Frame rate cap
+= 畫面幀數上限
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
+= 遊戲執行時的最高畫面幀數。請設定為略低於您的電腦在繁忙場景中能維持的幀數，並低於螢幕的更新率。
+
+> DXVK frame timing
+= DXVK 畫面時序
+
+> With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it finishes, less input lag below the cap. Auto: timed at the cap, when done below it.
+= 搭配 DXVK 與 G-SYNC / FreeSync 使用。定時：每幀依遊戲自身的步調顯示，在電腦能維持的上限下最為流暢。完成時：顯示卡每完成一幀即顯示，低於上限時輸入延遲較少。自動：達到上限時採定時，低於上限時採完成時。
+
+> Fullscreen refresh rate
+= 全螢幕更新率
+
+> In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your display's fastest rate while that is the game's own 60 Hz.
+= 全螢幕時：採用遊戲「PC設定」中所選的「頻率」（現在會列出所有更新率）；若該項為遊戲預設的 60 Hz，則採用螢幕的最高更新率。
+
+> Borderless fullscreen
+= 無邊框全螢幕
+
+> With the game set to windowed: the window without its frame, over the whole screen. Auto: only with DXVK.
+= 遊戲設為視窗模式時：視窗去除邊框並佔滿整個螢幕。自動：僅在使用 DXVK 時啟用。
+
+> HUD size
+= HUD 大小
+
+> The size of the HUD and the menus.
+= HUD 與選單的大小。
+
+> Marks over the world
+= 世界中的標示
+
+> The size of names, health bars and other marks over characters and things in the world.
+= 世界中角色與物件上方的名稱、HP條及其他標示的大小。
+
+> Hide the mouse pointer
+= 隱藏滑鼠游標
+
+> Hides the mouse pointer over the game window.
+= 滑鼠游標位於遊戲視窗上時將其隱藏。
+
+> Depth of field
+= 景深
+
+> How strongly distant things blur.
+= 遠處景物的模糊程度。
+
+> Anti-aliasing
+= 反鋸齒效果
+
+> Smooth edges (multisampling), whatever the game's own Antialiasing option says. More samples: smoother, more GPU time. The game's option: that option decides, 2x.
+= 平滑邊緣（多重取樣），不受遊戲本身的「反鋸齒效果」選項影響。取樣數越多：越平滑，GPU 負擔越重。遊戲選項：由該選項決定，2x。
+
+> Off and on at once; a new sample count after a restart
+= 開啟與關閉立即套用；新的取樣數於重新啟動後套用
+
+> Smooth foliage edges
+= 平滑植被邊緣
+
+> Grass, leaves and hair get smooth edges with the anti-aliasing on.
+= 開啟反鋸齒效果時，草、樹葉與毛髮的邊緣也會變得平滑。
+
+> Texture filtering
+= 材質過濾
+
+> Anisotropic filtering: sharper ground and walls at an angle.
+= 非等向性過濾：斜視角下的地面與牆面更清晰。
+
+> Shadow detail
+= 陰影細緻度
+
+> The shadow map's size: finer shadow edges at more GPU time.
+= 陰影貼圖的大小：陰影邊緣更細緻，GPU 負擔更重。
+
+> Supersampling
+= 超取樣
+
+> The scene drawn larger than the screen and scaled down: smoother edges, much more GPU time.
+= 以大於螢幕的尺寸繪製場景再縮小：邊緣更平滑，GPU 負擔大幅增加。
+
+> Colour precision
+= 色彩精度
+
+> 10-bit colour removes banding in fog and dark skies.
+= 10 位元色彩可消除霧氣與昏暗天空中的色帶。
+
+> 10-bit output
+= 10 位元輸出
+
+> With DXVK on an HDR display: the picture sent in 10 bits, with no dither.
+= 在 HDR 螢幕上使用 DXVK 時：以 10 位元輸出畫面，不使用遞色。
+
+> Swaying foliage
+= 植被搖曳
+
+> Grass, bushes and leaves move in the wind, as in Remastered.
+= 草、灌木與樹葉隨風擺動，如同 Remastered。
+
+> Sway strength
+= 搖曳強度
+
+> With swaying foliage on: how far grass, bushes and leaves move, in percent of Remastered's.
+= 開啟植被搖曳時：草、灌木與樹葉的擺動幅度，以 Remastered 的百分比表示。
+
+> Swaying trees
+= 樹木搖曳
+
+> With swaying foliage on: the leaves of the trees around Firelink Shrine, in the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.
+= 開啟植被搖曳時：傳火祭祀場周圍、城外不死鎮與城外不死教區、通往賽恩古城途中以及亞諾爾隆德的樹葉也會隨風擺動。
+
+> NPCs' feet on the ground
+= NPC 雙腳貼地
+
+> Human NPCs and summoned phantoms place their feet on stairs and slopes, as your character does.
+= 人形 NPC 與受召喚的靈體會像您的角色一樣，將雙腳踩在階梯與斜坡上。
+
+> Adjacent rooms: the map pieces the rooms next to yours see. All: every loaded piece (costly). The game's: only what your room sees.
+= 相鄰房間：相鄰房間所能看見的地圖區塊。全部：所有已載入的區塊（負擔重）。遊戲預設：僅限您所在房間能看見的區塊。
+
+> Objects of nearby rooms
+= 鄰近房間的物件
+
+> With the draw distance above: the objects (torches, ladders, crates) of those rooms too.
+= 搭配上方的繪製距離：一併繪製那些房間的物件（火把、梯子、木箱）。
+
+> Detail distance
+= 細節距離
+
+> How far models keep their detailed versions.
+= 模型維持精細版本的距離。
+
+> Effect distance
+= 特效距離
+
+> How far effects (fires, smoke, magic) keep their detail.
+= 特效（火焰、煙霧、法術）維持細節的距離。
+
+> Frame rate
+= 畫面幀數
+
+> Movement
+= 移動
+
+> Timing
+= 時序
+
+> The original game's
+= 原版
+
+> Remastered's
+= Remastered
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).
+= 遊戲執行時的最高畫面幀數。請設定為略低於您的電腦在繁忙場景中能維持的幀數，並低於螢幕的更新率（請在遊戲的「PC設定」中設定「頻率」）。
+
+> Real time when the frame rate dips
+= 掉幀時維持實際時間
+
+> On: the game is handed the measured frame time, so it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.
+= 開啟：將實測的每幀時間交給遊戲，因此掉幀時仍維持原有速度。關閉：採固定步長（1/上限），因此低於上限時遊戲會變慢。
+
+> Menu presses counted once
+= 選單按鍵只計一次
+
+> One button press is not seen several times a frame in the menus at a high frame rate. Turn it off if a menu ever stops responding.
+= 在高畫面幀數下，選單中的一次按鍵不會在同一幀內被重複判定。若選單停止回應，請將其關閉。
+
+> Stand up from a stuck bonfire
+= 營火卡住時起身
+
+> After resting, a character left seated with no menu and no way to stand is told to stand.
+= 休息後，若角色仍坐著、沒有選單且無法起身，將令其站起。
+
+> Start offline
+= 以離線模式啟動
+
+> The game starts in offline mode (the modded game stays off the online servers). To play online again, also set the game's Launch setting back to Start Online.
+= 遊戲將以離線模式啟動（安裝模組的遊戲不會連上線上伺服器）。若要再次連線遊玩，請一併將遊戲的「啟動設定」改回「以連線模式開始遊戲」。
+
+> Applies at the next start of the game
+= 下次啟動遊戲時套用
+
+> Skip the start-up logos
+= 略過啟動標誌
+
+> Straight to the title screen.
+= 直接進入標題畫面。
+
+> Lock-on turn speed
+= 鎖定轉向速度
+
+> The lock-on camera's pan and the body's turn toward the target. Remastered turns twice as fast as the original game.
+= 鎖定時鏡頭的轉動，以及身體轉向目標的速度。Remastered 的轉向速度是原版的兩倍。
+
+> Sliding off a slope
+= 自斜坡滑落
+
+> Momentum after sliding off a steep slope fades as in the original game; Remastered stops it twice as fast.
+= 自陡坡滑落後的慣性依原版的方式衰減；Remastered 的停止速度是其兩倍。
+
+> Walls and corners
+= 牆壁與轉角
+
+> Running into a wall or a corner slows you down, and you pick up speed again, at the original game's pace; Remastered does both twice as fast.
+= 撞上牆壁或轉角時的減速與之後的加速，皆依原版的步調進行；Remastered 兩者都快上一倍。
+
+> Ground that drops away
+= 陡降的地面
+
+> How far the character holds on to ground that drops away (a rounded ledge, a steep slope) before falling; Remastered holds on twice as far.
+= 角色在陡降的地面（圓弧邊緣、陡坡）上能貼地多遠才墜落；Remastered 的貼地距離是其兩倍。
+
+> Step height
+= 台階高度
+
+> The highest step climbed without a jump: 0.30 m in the original game, 0.31 m in Remastered.
+= 不需跳躍即可踏上的最高台階：原版為 0.30 公尺，Remastered 為 0.31 公尺。
+
+> Momentum in the air
+= 空中慣性
+
+> Momentum after walking or running off a ledge fades at the original game's rate (about 2% faster over a second than Remastered's).
+= 走出或跑出邊緣後的慣性依原版的速率衰減（一秒內約比 Remastered 快 2%）。
+
+> Feet on stairs and slopes
+= 階梯與斜坡上的雙腳
+
+> The hips settle onto stairs and slopes at the original game's speed; Remastered settles them twice as fast.
+= 腰部依原版的速度貼合階梯與斜坡；Remastered 的貼合速度是其兩倍。
+
+> Slides
+= 滑行
+
+> A slide's contact and its turns as in the original game (30 FPS) or as in Remastered (60 FPS), where a turn carries a quarter of the weight.
+= 滑行時的接觸與轉向依原版（30 FPS）或 Remastered（60 FPS）進行；後者每次轉向的權重僅四分之一。
+
+> Stick timing
+= 搖桿輸入時機
+
+> Kicks, jumping attacks, a roll's direction and switchbacks follow the original game's 30 FPS (the most forgiving timing) or Remastered's 60 FPS (twice as quick).
+= 踢擊、跳躍攻擊、翻滾方向與折返依原版的 30 FPS（時機最寬鬆）或 Remastered 的 60 FPS（快上一倍）判定。
+
+> HUD bars
+= HUD 計量條
+
+> Health, stamina and boss bars fill and drain at the original game's speed; Remastered moves them twice as fast.
+= HP、精力與頭目的計量條依原版的速度增減；Remastered 的變化速度是其兩倍。
+
+> Poison and other effects
+= 中毒與其他效果
+
+> Effects over time tick on the original game's 30 FPS (the swamp poisons 30 points a second) or Remastered's 60 FPS (36).
+= 持續性效果依原版的 30 FPS（沼澤每秒造成 30 點中毒）或 Remastered 的 60 FPS（36 點）計算。
+
+> Scripted waits
+= 腳本等待時間
+
+> Scripted sequences keep the original game's timing (30 FPS) or Remastered's (60 FPS).
+= 腳本演出維持原版的時序（30 FPS）或 Remastered 的時序（60 FPS）。
+
+> Crawling and repeating attacks
+= 貼地與連續攻擊
+
+> Projectiles that crawl along the ground (the undead dragon's acid) and repeating ones keep the original game's slide and schedule, or Remastered's.
+= 沿地面蔓延的投射物（不死龍的酸液）與連續發射的投射物，維持原版或 Remastered 的滑行方式與間隔。
+
+> Heat haze
+= 熱浪扭曲
+
+> Lava and fire haze rolls on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= 熔岩與火焰的熱浪依原版的 30 FPS 或 Remastered 的 60 FPS 流動。自動：已安裝 PTDE 特效模組時採原版。
+
+> Swaying particles
+= 粒子搖曳
+
+> Swaying effects turn on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= 搖曳的特效依原版的 30 FPS 或 Remastered 的 60 FPS 轉動。自動：已安裝 PTDE 特效模組時採原版。
+
+> Trails
+= 軌跡
+
+> Weapon and effect trails as long as in the original game (30 FPS) or Remastered (60). Auto: the original game's with the PTDE effects mod installed.
+= 武器與特效軌跡的長度與原版（30 FPS）或 Remastered（60 FPS）相同。自動：已安裝 PTDE 特效模組時採原版。
+
+> Effect brightness
+= 特效亮度
+
+> Effects brighten in dark places and dim against bright views as in the original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE effects mod installed.
+= 特效如同原版，在暗處變亮、在明亮景色前變暗；或如同 Remastered，維持各區域的固定亮度。自動：已安裝 PTDE 特效模組時採原版。
+
+> %s is not running
+= %s 未執行
+
+> This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:
+= 此 DARKSOULS.exe 並非本模組支援的版本。本模組支援的是 Dark Souls:
+
+> Prepare to Die Edition that was released on Steam June 15 2015.
+= Prepare to Die Edition 於 2015 年 6 月 15 日在 Steam 發行的最終版本。
+
+> The game runs as it does without the mod.
+= 遊戲將如同未安裝模組一般執行。
+

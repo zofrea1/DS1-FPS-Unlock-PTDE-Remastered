@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "buildnotice.h"
 
 #include "log.h"
@@ -77,7 +78,7 @@ bool build(IDirect3DDevice9* dev, int screen_w, int screen_h) {
     int w = 0;
     for (int pass = 0; pass < 4; ++pass) {
         HFONT f = CreateFontW(-px, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, lang_font(L"Segoe UI"));
         HGDIOBJ was = SelectObject(dc, f);
         if (!old_font) old_font = was;
         if (font) DeleteObject(font);
@@ -278,10 +279,12 @@ void buildnotice_install(const char* mod) {
         wchar_t wide[128] = L"";
         if (MultiByteToWideChar(CP_UTF8, 0, mod, -1, wide, 128) > 0) name = wide;
     }
-    g_lines = {name + L" is not running",
-               L"This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:",
-               L"Prepare to Die Edition that was released on Steam June 15 2015.",
-               L"The game runs as it does without the mod."};
+    wchar_t first[192] = L"";
+    _snwprintf_s(first, _TRUNCATE, tr(L"%s is not running"), name.c_str());
+    g_lines = {first,
+               tr(L"This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:"),
+               tr(L"Prepare to Die Edition that was released on Steam June 15 2015."),
+               tr(L"The game runs as it does without the mod.")};
     void** slot = import_slot();
     if (!slot) return;
     g_create = reinterpret_cast<CreateFn>(*slot);

@@ -1,0 +1,437 @@
+> Y: FPS Unlock Settings
+= Y: Ajustes de FPS Unlock
+
+> FPS Unlock Settings
+= Ajustes de FPS Unlock
+
+> (none)
+= (ninguno)
+
+> restart
+= reinicio
+
+> Applies at once
+= Se aplica al instante
+
+> Applies after a restart of the game
+= Se aplica tras reiniciar el juego
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   PgUp/PgDn page   Esc close
+= Mando: ↑↓ elegir   ←→ cambiar   LB/RB página   B cerrar          Teclas: flechas   PgUp/PgDn página   Esc cerrar
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   Q/E page   Esc close
+= Mando: ↑↓ elegir   ←→ cambiar   LB/RB página   B cerrar          Teclas: flechas   Q/E página   Esc cerrar
+
+> \s\s\s(keyboard: F%d)
+= \s\s\s(teclado: F%d)
+
+> Display
+= Pantalla
+
+> Picture
+= Imagen
+
+> Draw distance
+= Distancia de dibujado
+
+> PC settings (else highest)
+= Configuración PC (o la máxima)
+
+> The game's own
+= La del juego
+
+> 60 Hz
+= 60 Hz
+
+> 75 Hz
+= 75 Hz
+
+> 100 Hz
+= 100 Hz
+
+> 120 Hz
+= 120 Hz
+
+> 144 Hz
+= 144 Hz
+
+> 165 Hz
+= 165 Hz
+
+> 240 Hz
+= 240 Hz
+
+> 360 Hz
+= 360 Hz
+
+> Auto
+= Auto
+
+> On
+= Activado
+
+> Off
+= Desactivado
+
+> Timed
+= Temporizado
+
+> When done
+= Al terminar
+
+> 100% (the game's)
+= 100% (del juego)
+
+> 2x
+= 2x
+
+> 4x
+= 4x
+
+> 8x
+= 8x
+
+> The game's option
+= La opción del juego
+
+> 16x
+= 16x
+
+> The game's
+= Del juego
+
+> 2048 (the game's)
+= 2048 (del juego)
+
+> 1.25x
+= 1.25x
+
+> 1.5x
+= 1.5x
+
+> 1.75x
+= 1.75x
+
+> 10-bit
+= 10 bits
+
+> 16-bit float
+= 16 bits flotante
+
+> 8-bit (the game's)
+= 8 bits (del juego)
+
+> Adjacent rooms
+= Salas contiguas
+
+> Adjacent+
+= Contiguas+
+
+> All
+= Todo
+
+> 100% (Remastered's)
+= 100% (de Remastered)
+
+> Frame rate cap
+= Límite de FPS
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
+= La tasa de FPS más alta a la que funciona el juego. Mantenla algo por debajo de lo que tu PC aguanta en zonas exigentes y de la frecuencia de tu pantalla.
+
+> DXVK frame timing
+= Ritmo de fotogramas con DXVK
+
+> With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it finishes, less input lag below the cap. Auto: timed at the cap, when done below it.
+= Con DXVK y G-SYNC / FreeSync. Temporizado: cada fotograma se muestra al paso del juego, lo más fluido con un límite que tu PC aguante. Al terminar: la gráfica muestra cada fotograma en cuanto lo acaba, con menos retardo bajo el límite. Auto: temporizado en el límite, al terminar por debajo.
+
+> Fullscreen refresh rate
+= Frecuencia en pantalla completa
+
+> In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your display's fastest rate while that is the game's own 60 Hz.
+= En pantalla completa: la Frecuencia elegida en la Configuración PC del juego (que ahora las muestra todas), o la más alta de tu pantalla mientras esa sea la de 60 Hz del juego.
+
+> Borderless fullscreen
+= Pantalla completa sin bordes
+
+> With the game set to windowed: the window without its frame, over the whole screen. Auto: only with DXVK.
+= Con el juego en modo ventana: la ventana sin marco, sobre toda la pantalla. Auto: solo con DXVK.
+
+> HUD size
+= Tamaño del HUD
+
+> The size of the HUD and the menus.
+= El tamaño del HUD y de los menús.
+
+> Marks over the world
+= Marcas sobre el mundo
+
+> The size of names, health bars and other marks over characters and things in the world.
+= El tamaño de los nombres, las barras de salud y otras marcas sobre personajes y cosas del mundo.
+
+> Hide the mouse pointer
+= Ocultar el puntero del ratón
+
+> Hides the mouse pointer over the game window.
+= Oculta el puntero del ratón sobre la ventana del juego.
+
+> Depth of field
+= Profundidad de campo
+
+> How strongly distant things blur.
+= Cuánto se desenfoca lo lejano.
+
+> Anti-aliasing
+= Antialiasing
+
+> Smooth edges (multisampling), whatever the game's own Antialiasing option says. More samples: smoother, more GPU time. The game's option: that option decides, 2x.
+= Bordes suaves (multimuestreo), diga lo que diga la opción Antialiasing del juego. Más muestras: más suave, más carga de GPU. La opción del juego: decide esa opción, 2x.
+
+> Off and on at once; a new sample count after a restart
+= Activar y desactivar, al instante; otro número de muestras, tras reiniciar
+
+> Smooth foliage edges
+= Suavizar bordes de vegetación
+
+> Grass, leaves and hair get smooth edges with the anti-aliasing on.
+= La hierba, las hojas y el pelo tienen bordes suaves con el antialiasing activado.
+
+> Texture filtering
+= Filtrado de texturas
+
+> Anisotropic filtering: sharper ground and walls at an angle.
+= Filtrado anisotrópico: suelos y paredes más nítidos vistos en ángulo.
+
+> Shadow detail
+= Detalle de sombras
+
+> The shadow map's size: finer shadow edges at more GPU time.
+= El tamaño del mapa de sombras: bordes de sombra más finos a cambio de más carga de GPU.
+
+> Supersampling
+= Supermuestreo
+
+> The scene drawn larger than the screen and scaled down: smoother edges, much more GPU time.
+= La escena se dibuja más grande que la pantalla y se reduce: bordes más suaves, mucha más carga de GPU.
+
+> Colour precision
+= Precisión de color
+
+> 10-bit colour removes banding in fog and dark skies.
+= El color de 10 bits elimina las bandas en la niebla y los cielos oscuros.
+
+> 10-bit output
+= Salida de 10 bits
+
+> With DXVK on an HDR display: the picture sent in 10 bits, with no dither.
+= Con DXVK en una pantalla HDR: la imagen se envía en 10 bits, sin tramado.
+
+> Swaying foliage
+= Vegetación al viento
+
+> Grass, bushes and leaves move in the wind, as in Remastered.
+= La hierba, los arbustos y las hojas se mueven con el viento, como en Remastered.
+
+> Sway strength
+= Fuerza del vaivén
+
+> With swaying foliage on: how far grass, bushes and leaves move, in percent of Remastered's.
+= Con la vegetación al viento activada: cuánto se mueven la hierba, los arbustos y las hojas, en porcentaje de lo de Remastered.
+
+> Swaying trees
+= Árboles al viento
+
+> With swaying foliage on: the leaves of the trees around Firelink Shrine, in the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.
+= Con la vegetación al viento activada: también se mecen las hojas de los árboles del Santuario de Enlace de Fuego, del Burgo y la Parroquia de los no muertos, del camino a la Fortaleza de Sen y de Anor Londo.
+
+> NPCs' feet on the ground
+= Pies de los PNJ en el suelo
+
+> Human NPCs and summoned phantoms place their feet on stairs and slopes, as your character does.
+= Los PNJ humanos y los Espectros conjurados apoyan los pies en escaleras y pendientes, como tu personaje.
+
+> Adjacent rooms: the map pieces the rooms next to yours see. All: every loaded piece (costly). The game's: only what your room sees.
+= Salas contiguas: las piezas del mapa que ven las salas vecinas a la tuya. Todo: todas las piezas cargadas (costoso). Del juego: solo lo que ve tu sala.
+
+> Objects of nearby rooms
+= Objetos de salas cercanas
+
+> With the draw distance above: the objects (torches, ladders, crates) of those rooms too.
+= Con la distancia de dibujado de arriba: también los objetos (antorchas, escaleras, cajas) de esas salas.
+
+> Detail distance
+= Distancia de detalle
+
+> How far models keep their detailed versions.
+= Hasta qué distancia conservan los modelos su versión detallada.
+
+> Effect distance
+= Distancia de efectos
+
+> How far effects (fires, smoke, magic) keep their detail.
+= Hasta qué distancia conservan su detalle los efectos (fuego, humo, magia).
+
+> Frame rate
+= Tasa de FPS
+
+> Movement
+= Movimiento
+
+> Timing
+= Tiempos
+
+> The original game's
+= Del juego original
+
+> Remastered's
+= De Remastered
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).
+= La tasa de FPS más alta a la que funciona el juego. Mantenla algo por debajo de lo que tu PC aguanta en zonas exigentes y de la frecuencia de tu pantalla (ajusta Frecuencia en la Config. PC del juego).
+
+> Real time when the frame rate dips
+= Tiempo real si bajan los FPS
+
+> On: the game is handed the measured frame time, so it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.
+= Activado: el juego recibe el tiempo de fotograma medido y mantiene su velocidad cuando bajan los FPS. Desactivado: un paso fijo de 1/límite, así que va lento por debajo del límite.
+
+> Menu presses counted once
+= Pulsaciones de menú únicas
+
+> One button press is not seen several times a frame in the menus at a high frame rate. Turn it off if a menu ever stops responding.
+= Una pulsación no se registra varias veces por fotograma en los menús con muchos FPS. Desactívalo si algún menú deja de responder.
+
+> Stand up from a stuck bonfire
+= Levantarse de hoguera atascada
+
+> After resting, a character left seated with no menu and no way to stand is told to stand.
+= Tras descansar, al personaje que queda sentado sin menú y sin forma de levantarse se le ordena levantarse.
+
+> Start offline
+= Empezar sin conexión
+
+> The game starts in offline mode (the modded game stays off the online servers). To play online again, also set the game's Launch setting back to Start Online.
+= El juego empieza en modo sin conexión (el juego con mods no entra en los servidores en línea). Para volver a jugar en línea, cambia además la Config. de inicio del juego a Emp. en línea.
+
+> Applies at the next start of the game
+= Se aplica al iniciar el juego la próxima vez
+
+> Skip the start-up logos
+= Omitir los logotipos de inicio
+
+> Straight to the title screen.
+= Directo a la pantalla de título.
+
+> Lock-on turn speed
+= Velocidad de giro al fijar
+
+> The lock-on camera's pan and the body's turn toward the target. Remastered turns twice as fast as the original game.
+= El giro de la cámara al fijar un blanco y el del cuerpo hacia él. Remastered gira el doble de rápido que el juego original.
+
+> Sliding off a slope
+= Resbalar por una pendiente
+
+> Momentum after sliding off a steep slope fades as in the original game; Remastered stops it twice as fast.
+= La inercia tras resbalar por una pendiente pronunciada se pierde como en el juego original; Remastered la frena el doble de rápido.
+
+> Walls and corners
+= Paredes y esquinas
+
+> Running into a wall or a corner slows you down, and you pick up speed again, at the original game's pace; Remastered does both twice as fast.
+= Chocar con una pared o una esquina te frena, y recuperas la velocidad, al ritmo del juego original; Remastered hace ambas cosas el doble de rápido.
+
+> Ground that drops away
+= Suelo que desciende
+
+> How far the character holds on to ground that drops away (a rounded ledge, a steep slope) before falling; Remastered holds on twice as far.
+= Cuánto se mantiene el personaje sobre un suelo que desciende (un borde redondeado, una pendiente pronunciada) antes de caer; Remastered lo mantiene el doble.
+
+> Step height
+= Altura de escalón
+
+> The highest step climbed without a jump: 0.30 m in the original game, 0.31 m in Remastered.
+= El escalón más alto que se sube sin saltar: 0,30 m en el juego original, 0,31 m en Remastered.
+
+> Momentum in the air
+= Inercia en el aire
+
+> Momentum after walking or running off a ledge fades at the original game's rate (about 2% faster over a second than Remastered's).
+= La inercia tras caminar o correr más allá de un borde se pierde al ritmo del juego original (en un segundo, un 2% más rápido que en Remastered).
+
+> Feet on stairs and slopes
+= Pies en escaleras y pendientes
+
+> The hips settle onto stairs and slopes at the original game's speed; Remastered settles them twice as fast.
+= La cadera se asienta en escaleras y pendientes a la velocidad del juego original; Remastered la asienta el doble de rápido.
+
+> Slides
+= Deslizamientos
+
+> A slide's contact and its turns as in the original game (30 FPS) or as in Remastered (60 FPS), where a turn carries a quarter of the weight.
+= El contacto y los giros de un deslizamiento como en el juego original (30 FPS) o como en Remastered (60 FPS), donde un giro pesa la cuarta parte.
+
+> Stick timing
+= Tiempos de la palanca
+
+> Kicks, jumping attacks, a roll's direction and switchbacks follow the original game's 30 FPS (the most forgiving timing) or Remastered's 60 FPS (twice as quick).
+= Las patadas, los ataques en salto, la dirección de la voltereta y los cambios de sentido siguen los 30 FPS del juego original (el margen más permisivo) o los 60 FPS de Remastered (el doble de rápido).
+
+> HUD bars
+= Barras del HUD
+
+> Health, stamina and boss bars fill and drain at the original game's speed; Remastered moves them twice as fast.
+= Las barras de salud, de energía y de los jefes se llenan y se vacían a la velocidad del juego original; Remastered las mueve el doble de rápido.
+
+> Poison and other effects
+= Veneno y otros efectos
+
+> Effects over time tick on the original game's 30 FPS (the swamp poisons 30 points a second) or Remastered's 60 FPS (36).
+= Los efectos continuos avanzan a los 30 FPS del juego original (el pantano envenena 30 puntos por segundo) o a los 60 FPS de Remastered (36).
+
+> Scripted waits
+= Esperas programadas
+
+> Scripted sequences keep the original game's timing (30 FPS) or Remastered's (60 FPS).
+= Las secuencias programadas mantienen los tiempos del juego original (30 FPS) o los de Remastered (60 FPS).
+
+> Crawling and repeating attacks
+= Ataques rastreros y repetidos
+
+> Projectiles that crawl along the ground (the undead dragon's acid) and repeating ones keep the original game's slide and schedule, or Remastered's.
+= Los proyectiles que se arrastran por el suelo (el ácido del dragón no muerto) y los que se repiten mantienen el avance y el ritmo del juego original, o los de Remastered.
+
+> Heat haze
+= Calima
+
+> Lava and fire haze rolls on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= La calima de la lava y del fuego ondula a los 30 FPS del juego original o a los 60 de Remastered. Auto: los del juego original si está instalado el mod de efectos de PTDE.
+
+> Swaying particles
+= Partículas oscilantes
+
+> Swaying effects turn on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= Los efectos oscilantes giran a los 30 FPS del juego original o a los 60 de Remastered. Auto: los del juego original si está instalado el mod de efectos de PTDE.
+
+> Trails
+= Estelas
+
+> Weapon and effect trails as long as in the original game (30 FPS) or Remastered (60). Auto: the original game's with the PTDE effects mod installed.
+= Estelas de armas y efectos tan largas como en el juego original (30 FPS) o en Remastered (60). Auto: las del juego original si está instalado el mod de efectos de PTDE.
+
+> Effect brightness
+= Brillo de los efectos
+
+> Effects brighten in dark places and dim against bright views as in the original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE effects mod installed.
+= Los efectos brillan más en lugares oscuros y menos ante vistas luminosas, como en el juego original, o mantienen el brillo fijo de cada zona, como en Remastered. Auto: el del juego original si está instalado el mod de efectos de PTDE.
+
+> %s is not running
+= %s no está en ejecución
+
+> This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:
+= Este DARKSOULS.exe no es la versión compatible con el mod: la versión final de Dark Souls:
+
+> Prepare to Die Edition that was released on Steam June 15 2015.
+= Prepare to Die Edition publicada en Steam el 15 de junio de 2015.
+
+> The game runs as it does without the mod.
+= El juego funciona igual que sin el mod.

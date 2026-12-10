@@ -2,6 +2,7 @@
 #include "bullettrace.h"
 #include "controller.h"
 #include "d3d.h"
+#include "gamelang.h"
 #include "deep.h"
 #include "diag.h"
 #include "dsfix.h"
@@ -81,6 +82,13 @@ DWORD WINAPI worker(void*) {
     diag_install(dll_path, L"PTDE-FPS-Unlock-crash.dmp");
 
     Settings settings = settings_load(dll_path);
+    {
+        // The mod's own text follows the game's language (gamelang.cpp), or the INI's Language key.
+        wchar_t game_dir[MAX_PATH];
+        lstrcpynW(game_dir, exe_path, MAX_PATH);
+        if (wchar_t* slash = wcsrchr(game_dir, L'\\')) slash[1] = 0;
+        gamelang_init(settings.language, game_dir);
+    }
 #if !FPSU_DIAGNOSTICS
     if (settings.trace || settings.bullet_trace || settings.sfx_watch || settings.watch[0] || settings.profile ||
         settings.input_log) {

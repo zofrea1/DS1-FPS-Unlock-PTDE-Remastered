@@ -195,6 +195,9 @@ struct Settings {
     // default; 0 = none) or Y on a controller in the game's PC settings screen.
     bool settings_menu = true;
     int settings_menu_key = 0x70;
+    // The language of the mod's own text (lang.h): "auto" follows the game's; else a code (fr, de, it, es, es-419,
+    // pt-BR, pl, ru, ja, ko, zh-TW, zh-CN, en).
+    char language[24] = "auto";
 };
 
 // Whether the Prepare to Die Edition effects mod is installed in the game folder DIR (more than half of Remastered's

@@ -5,6 +5,9 @@ src\dsr\dllmain.cpp
 src\dsr\proxy.cpp
 src\common\log.cpp
 src\common\diag.cpp
+src\common\lang.cpp
+src\common\lang_data.cpp
+src\dsr\gamelang.cpp
 src\common\stickflick.cpp
 src\common\rollhistory.cpp
 src\common\turnhistory.cpp

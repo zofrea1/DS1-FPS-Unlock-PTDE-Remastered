@@ -1,0 +1,587 @@
+# Every English text the mod shows to the player (tools/lang.py extract). Not a translation: the list the
+# translation files are checked against.
+
+# src/common/settingspage.cpp:67
+> Y: FPS Unlock Settings
+= Y: FPS Unlock Settings
+
+# src/common/settingspage.cpp:68
+> FPS Unlock Settings
+= FPS Unlock Settings
+
+# src/common/settingspage.cpp:512
+> (none)
+= (none)
+
+# src/common/settingspage.cpp:527
+> restart
+= restart
+
+# src/common/settingspage.cpp:546
+> Applies at once
+= Applies at once
+
+# src/common/settingspage.cpp:547
+> Applies after a restart of the game
+= Applies after a restart of the game
+
+# src/common/settingspage.cpp:552
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   PgUp/PgDn page   Esc close
+= Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   PgUp/PgDn page   Esc close
+
+# src/common/settingspage.cpp:554
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   Q/E page   Esc close
+= Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   Q/E page   Esc close
+
+# src/common/settingspage.cpp:845
+> \s\s\s(keyboard: F%d)
+= \s\s\s(keyboard: F%d)
+
+# src/ptde/settingsmenu.cpp:480
+> Display
+= Display
+
+# src/ptde/settingsmenu.cpp:481
+> Picture
+= Picture
+
+# src/ptde/settingsmenu.cpp:482, src/ptde/settingsmenu.cpp:246
+> Draw distance
+= Draw distance
+
+# src/ptde/settingsmenu.cpp:173
+> PC settings (else highest)
+= PC settings (else highest)
+
+# src/ptde/settingsmenu.cpp:173
+> The game's own
+= The game's own
+
+# src/ptde/settingsmenu.cpp:173
+> 60 Hz
+= 60 Hz
+
+# src/ptde/settingsmenu.cpp:174
+> 75 Hz
+= 75 Hz
+
+# src/ptde/settingsmenu.cpp:174
+> 100 Hz
+= 100 Hz
+
+# src/ptde/settingsmenu.cpp:174
+> 120 Hz
+= 120 Hz
+
+# src/ptde/settingsmenu.cpp:174
+> 144 Hz
+= 144 Hz
+
+# src/ptde/settingsmenu.cpp:175
+> 165 Hz
+= 165 Hz
+
+# src/ptde/settingsmenu.cpp:175
+> 240 Hz
+= 240 Hz
+
+# src/ptde/settingsmenu.cpp:175
+> 360 Hz
+= 360 Hz
+
+# src/ptde/settingsmenu.cpp:176, src/ptde/settingsmenu.cpp:178, src/dsr/settingsmenu.cpp:88
+> Auto
+= Auto
+
+# src/ptde/settingsmenu.cpp:176, src/ptde/settingsmenu.cpp:177, src/dsr/settingsmenu.cpp:86
+> On
+= On
+
+# src/ptde/settingsmenu.cpp:176, src/ptde/settingsmenu.cpp:177, src/ptde/settingsmenu.cpp:183
+> Off
+= Off
+
+# src/ptde/settingsmenu.cpp:178
+> Timed
+= Timed
+
+# src/ptde/settingsmenu.cpp:178
+> When done
+= When done
+
+# src/ptde/settingsmenu.cpp:182, src/ptde/settingsmenu.cpp:196
+> 100% (the game's)
+= 100% (the game's)
+
+# src/ptde/settingsmenu.cpp:184, src/ptde/settingsmenu.cpp:186, src/ptde/settingsmenu.cpp:189
+> 2x
+= 2x
+
+# src/ptde/settingsmenu.cpp:184, src/ptde/settingsmenu.cpp:186
+> 4x
+= 4x
+
+# src/ptde/settingsmenu.cpp:184, src/ptde/settingsmenu.cpp:186
+> 8x
+= 8x
+
+# src/ptde/settingsmenu.cpp:185
+> The game's option
+= The game's option
+
+# src/ptde/settingsmenu.cpp:186
+> 16x
+= 16x
+
+# src/ptde/settingsmenu.cpp:186, src/ptde/settingsmenu.cpp:192
+> The game's
+= The game's
+
+# src/ptde/settingsmenu.cpp:187
+> 2048 (the game's)
+= 2048 (the game's)
+
+# src/ptde/settingsmenu.cpp:188
+> 1.25x
+= 1.25x
+
+# src/ptde/settingsmenu.cpp:188
+> 1.5x
+= 1.5x
+
+# src/ptde/settingsmenu.cpp:188
+> 1.75x
+= 1.75x
+
+# src/ptde/settingsmenu.cpp:190
+> 10-bit
+= 10-bit
+
+# src/ptde/settingsmenu.cpp:190
+> 16-bit float
+= 16-bit float
+
+# src/ptde/settingsmenu.cpp:190
+> 8-bit (the game's)
+= 8-bit (the game's)
+
+# src/ptde/settingsmenu.cpp:191
+> Adjacent rooms
+= Adjacent rooms
+
+# src/ptde/settingsmenu.cpp:191
+> Adjacent+
+= Adjacent+
+
+# src/ptde/settingsmenu.cpp:191
+> All
+= All
+
+# src/ptde/settingsmenu.cpp:194
+> 100% (Remastered's)
+= 100% (Remastered's)
+
+# src/ptde/settingsmenu.cpp:200, src/dsr/settingsmenu.cpp:91
+> Frame rate cap
+= Frame rate cap
+
+# src/ptde/settingsmenu.cpp:200
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
+= The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
+
+# src/ptde/settingsmenu.cpp:202
+> DXVK frame timing
+= DXVK frame timing
+
+# src/ptde/settingsmenu.cpp:202
+> With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it finishes, less input lag below the cap. Auto: timed at the cap, when done below it.
+= With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it finishes, less input lag below the cap. Auto: timed at the cap, when done below it.
+
+# src/ptde/settingsmenu.cpp:206
+> Fullscreen refresh rate
+= Fullscreen refresh rate
+
+# src/ptde/settingsmenu.cpp:206
+> In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your display's fastest rate while that is the game's own 60 Hz.
+= In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your display's fastest rate while that is the game's own 60 Hz.
+
+# src/ptde/settingsmenu.cpp:208
+> Borderless fullscreen
+= Borderless fullscreen
+
+# src/ptde/settingsmenu.cpp:208
+> With the game set to windowed: the window without its frame, over the whole screen. Auto: only with DXVK.
+= With the game set to windowed: the window without its frame, over the whole screen. Auto: only with DXVK.
+
+# src/ptde/settingsmenu.cpp:210
+> HUD size
+= HUD size
+
+# src/ptde/settingsmenu.cpp:210
+> The size of the HUD and the menus.
+= The size of the HUD and the menus.
+
+# src/ptde/settingsmenu.cpp:212
+> Marks over the world
+= Marks over the world
+
+# src/ptde/settingsmenu.cpp:212
+> The size of names, health bars and other marks over characters and things in the world.
+= The size of names, health bars and other marks over characters and things in the world.
+
+# src/ptde/settingsmenu.cpp:214
+> Hide the mouse pointer
+= Hide the mouse pointer
+
+# src/ptde/settingsmenu.cpp:214
+> Hides the mouse pointer over the game window.
+= Hides the mouse pointer over the game window.
+
+# src/ptde/settingsmenu.cpp:218
+> Depth of field
+= Depth of field
+
+# src/ptde/settingsmenu.cpp:218
+> How strongly distant things blur.
+= How strongly distant things blur.
+
+# src/ptde/settingsmenu.cpp:220
+> Anti-aliasing
+= Anti-aliasing
+
+# src/ptde/settingsmenu.cpp:220
+> Smooth edges (multisampling), whatever the game's own Antialiasing option says. More samples: smoother, more GPU time. The game's option: that option decides, 2x.
+= Smooth edges (multisampling), whatever the game's own Antialiasing option says. More samples: smoother, more GPU time. The game's option: that option decides, 2x.
+
+# src/ptde/settingsmenu.cpp:222
+> Off and on at once; a new sample count after a restart
+= Off and on at once; a new sample count after a restart
+
+# src/ptde/settingsmenu.cpp:223
+> Smooth foliage edges
+= Smooth foliage edges
+
+# src/ptde/settingsmenu.cpp:223
+> Grass, leaves and hair get smooth edges with the anti-aliasing on.
+= Grass, leaves and hair get smooth edges with the anti-aliasing on.
+
+# src/ptde/settingsmenu.cpp:225
+> Texture filtering
+= Texture filtering
+
+# src/ptde/settingsmenu.cpp:225
+> Anisotropic filtering: sharper ground and walls at an angle.
+= Anisotropic filtering: sharper ground and walls at an angle.
+
+# src/ptde/settingsmenu.cpp:227
+> Shadow detail
+= Shadow detail
+
+# src/ptde/settingsmenu.cpp:227
+> The shadow map's size: finer shadow edges at more GPU time.
+= The shadow map's size: finer shadow edges at more GPU time.
+
+# src/ptde/settingsmenu.cpp:229
+> Supersampling
+= Supersampling
+
+# src/ptde/settingsmenu.cpp:229
+> The scene drawn larger than the screen and scaled down: smoother edges, much more GPU time.
+= The scene drawn larger than the screen and scaled down: smoother edges, much more GPU time.
+
+# src/ptde/settingsmenu.cpp:231
+> Colour precision
+= Colour precision
+
+# src/ptde/settingsmenu.cpp:231
+> 10-bit colour removes banding in fog and dark skies.
+= 10-bit colour removes banding in fog and dark skies.
+
+# src/ptde/settingsmenu.cpp:233
+> 10-bit output
+= 10-bit output
+
+# src/ptde/settingsmenu.cpp:233
+> With DXVK on an HDR display: the picture sent in 10 bits, with no dither.
+= With DXVK on an HDR display: the picture sent in 10 bits, with no dither.
+
+# src/ptde/settingsmenu.cpp:235
+> Swaying foliage
+= Swaying foliage
+
+# src/ptde/settingsmenu.cpp:235
+> Grass, bushes and leaves move in the wind, as in Remastered.
+= Grass, bushes and leaves move in the wind, as in Remastered.
+
+# src/ptde/settingsmenu.cpp:237
+> Sway strength
+= Sway strength
+
+# src/ptde/settingsmenu.cpp:237
+> With swaying foliage on: how far grass, bushes and leaves move, in percent of Remastered's.
+= With swaying foliage on: how far grass, bushes and leaves move, in percent of Remastered's.
+
+# src/ptde/settingsmenu.cpp:239
+> Swaying trees
+= Swaying trees
+
+# src/ptde/settingsmenu.cpp:239
+> With swaying foliage on: the leaves of the trees around Firelink Shrine, in the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.
+= With swaying foliage on: the leaves of the trees around Firelink Shrine, in the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.
+
+# src/ptde/settingsmenu.cpp:242, src/dsr/settingsmenu.cpp:123
+> NPCs' feet on the ground
+= NPCs' feet on the ground
+
+# src/ptde/settingsmenu.cpp:242, src/dsr/settingsmenu.cpp:123
+> Human NPCs and summoned phantoms place their feet on stairs and slopes, as your character does.
+= Human NPCs and summoned phantoms place their feet on stairs and slopes, as your character does.
+
+# src/ptde/settingsmenu.cpp:246
+> Adjacent rooms: the map pieces the rooms next to yours see. All: every loaded piece (costly). The game's: only what your room sees.
+= Adjacent rooms: the map pieces the rooms next to yours see. All: every loaded piece (costly). The game's: only what your room sees.
+
+# src/ptde/settingsmenu.cpp:249
+> Objects of nearby rooms
+= Objects of nearby rooms
+
+# src/ptde/settingsmenu.cpp:249
+> With the draw distance above: the objects (torches, ladders, crates) of those rooms too.
+= With the draw distance above: the objects (torches, ladders, crates) of those rooms too.
+
+# src/ptde/settingsmenu.cpp:251
+> Detail distance
+= Detail distance
+
+# src/ptde/settingsmenu.cpp:251
+> How far models keep their detailed versions.
+= How far models keep their detailed versions.
+
+# src/ptde/settingsmenu.cpp:253
+> Effect distance
+= Effect distance
+
+# src/ptde/settingsmenu.cpp:253
+> How far effects (fires, smoke, magic) keep their detail.
+= How far effects (fires, smoke, magic) keep their detail.
+
+# src/dsr/settingsmenu.cpp:1162
+> Frame rate
+= Frame rate
+
+# src/dsr/settingsmenu.cpp:1163
+> Movement
+= Movement
+
+# src/dsr/settingsmenu.cpp:1164
+> Timing
+= Timing
+
+# src/dsr/settingsmenu.cpp:87, src/dsr/settingsmenu.cpp:88
+> The original game's
+= The original game's
+
+# src/dsr/settingsmenu.cpp:87, src/dsr/settingsmenu.cpp:88
+> Remastered's
+= Remastered's
+
+# src/dsr/settingsmenu.cpp:91
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).
+= The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).
+
+# src/dsr/settingsmenu.cpp:94
+> Real time when the frame rate dips
+= Real time when the frame rate dips
+
+# src/dsr/settingsmenu.cpp:94
+> On: the game is handed the measured frame time, so it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.
+= On: the game is handed the measured frame time, so it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.
+
+# src/dsr/settingsmenu.cpp:97
+> Menu presses counted once
+= Menu presses counted once
+
+# src/dsr/settingsmenu.cpp:97
+> One button press is not seen several times a frame in the menus at a high frame rate. Turn it off if a menu ever stops responding.
+= One button press is not seen several times a frame in the menus at a high frame rate. Turn it off if a menu ever stops responding.
+
+# src/dsr/settingsmenu.cpp:99
+> Stand up from a stuck bonfire
+= Stand up from a stuck bonfire
+
+# src/dsr/settingsmenu.cpp:99
+> After resting, a character left seated with no menu and no way to stand is told to stand.
+= After resting, a character left seated with no menu and no way to stand is told to stand.
+
+# src/dsr/settingsmenu.cpp:101
+> Start offline
+= Start offline
+
+# src/dsr/settingsmenu.cpp:101
+> The game starts in offline mode (the modded game stays off the online servers). To play online again, also set the game's Launch setting back to Start Online.
+= The game starts in offline mode (the modded game stays off the online servers). To play online again, also set the game's Launch setting back to Start Online.
+
+# src/dsr/settingsmenu.cpp:103, src/dsr/settingsmenu.cpp:105
+> Applies at the next start of the game
+= Applies at the next start of the game
+
+# src/dsr/settingsmenu.cpp:104
+> Skip the start-up logos
+= Skip the start-up logos
+
+# src/dsr/settingsmenu.cpp:104
+> Straight to the title screen.
+= Straight to the title screen.
+
+# src/dsr/settingsmenu.cpp:108
+> Lock-on turn speed
+= Lock-on turn speed
+
+# src/dsr/settingsmenu.cpp:108
+> The lock-on camera's pan and the body's turn toward the target. Remastered turns twice as fast as the original game.
+= The lock-on camera's pan and the body's turn toward the target. Remastered turns twice as fast as the original game.
+
+# src/dsr/settingsmenu.cpp:110
+> Sliding off a slope
+= Sliding off a slope
+
+# src/dsr/settingsmenu.cpp:110
+> Momentum after sliding off a steep slope fades as in the original game; Remastered stops it twice as fast.
+= Momentum after sliding off a steep slope fades as in the original game; Remastered stops it twice as fast.
+
+# src/dsr/settingsmenu.cpp:112
+> Walls and corners
+= Walls and corners
+
+# src/dsr/settingsmenu.cpp:112
+> Running into a wall or a corner slows you down, and you pick up speed again, at the original game's pace; Remastered does both twice as fast.
+= Running into a wall or a corner slows you down, and you pick up speed again, at the original game's pace; Remastered does both twice as fast.
+
+# src/dsr/settingsmenu.cpp:114
+> Ground that drops away
+= Ground that drops away
+
+# src/dsr/settingsmenu.cpp:114
+> How far the character holds on to ground that drops away (a rounded ledge, a steep slope) before falling; Remastered holds on twice as far.
+= How far the character holds on to ground that drops away (a rounded ledge, a steep slope) before falling; Remastered holds on twice as far.
+
+# src/dsr/settingsmenu.cpp:117
+> Step height
+= Step height
+
+# src/dsr/settingsmenu.cpp:117
+> The highest step climbed without a jump: 0.30 m in the original game, 0.31 m in Remastered.
+= The highest step climbed without a jump: 0.30 m in the original game, 0.31 m in Remastered.
+
+# src/dsr/settingsmenu.cpp:119
+> Momentum in the air
+= Momentum in the air
+
+# src/dsr/settingsmenu.cpp:119
+> Momentum after walking or running off a ledge fades at the original game's rate (about 2% faster over a second than Remastered's).
+= Momentum after walking or running off a ledge fades at the original game's rate (about 2% faster over a second than Remastered's).
+
+# src/dsr/settingsmenu.cpp:121
+> Feet on stairs and slopes
+= Feet on stairs and slopes
+
+# src/dsr/settingsmenu.cpp:121
+> The hips settle onto stairs and slopes at the original game's speed; Remastered settles them twice as fast.
+= The hips settle onto stairs and slopes at the original game's speed; Remastered settles them twice as fast.
+
+# src/dsr/settingsmenu.cpp:125
+> Slides
+= Slides
+
+# src/dsr/settingsmenu.cpp:125
+> A slide's contact and its turns as in the original game (30 FPS) or as in Remastered (60 FPS), where a turn carries a quarter of the weight.
+= A slide's contact and its turns as in the original game (30 FPS) or as in Remastered (60 FPS), where a turn carries a quarter of the weight.
+
+# src/dsr/settingsmenu.cpp:127
+> Stick timing
+= Stick timing
+
+# src/dsr/settingsmenu.cpp:127
+> Kicks, jumping attacks, a roll's direction and switchbacks follow the original game's 30 FPS (the most forgiving timing) or Remastered's 60 FPS (twice as quick).
+= Kicks, jumping attacks, a roll's direction and switchbacks follow the original game's 30 FPS (the most forgiving timing) or Remastered's 60 FPS (twice as quick).
+
+# src/dsr/settingsmenu.cpp:132
+> HUD bars
+= HUD bars
+
+# src/dsr/settingsmenu.cpp:132
+> Health, stamina and boss bars fill and drain at the original game's speed; Remastered moves them twice as fast.
+= Health, stamina and boss bars fill and drain at the original game's speed; Remastered moves them twice as fast.
+
+# src/dsr/settingsmenu.cpp:134
+> Poison and other effects
+= Poison and other effects
+
+# src/dsr/settingsmenu.cpp:134
+> Effects over time tick on the original game's 30 FPS (the swamp poisons 30 points a second) or Remastered's 60 FPS (36).
+= Effects over time tick on the original game's 30 FPS (the swamp poisons 30 points a second) or Remastered's 60 FPS (36).
+
+# src/dsr/settingsmenu.cpp:136
+> Scripted waits
+= Scripted waits
+
+# src/dsr/settingsmenu.cpp:136
+> Scripted sequences keep the original game's timing (30 FPS) or Remastered's (60 FPS).
+= Scripted sequences keep the original game's timing (30 FPS) or Remastered's (60 FPS).
+
+# src/dsr/settingsmenu.cpp:138
+> Crawling and repeating attacks
+= Crawling and repeating attacks
+
+# src/dsr/settingsmenu.cpp:138
+> Projectiles that crawl along the ground (the undead dragon's acid) and repeating ones keep the original game's slide and schedule, or Remastered's.
+= Projectiles that crawl along the ground (the undead dragon's acid) and repeating ones keep the original game's slide and schedule, or Remastered's.
+
+# src/dsr/settingsmenu.cpp:141
+> Heat haze
+= Heat haze
+
+# src/dsr/settingsmenu.cpp:141
+> Lava and fire haze rolls on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= Lava and fire haze rolls on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+
+# src/dsr/settingsmenu.cpp:143
+> Swaying particles
+= Swaying particles
+
+# src/dsr/settingsmenu.cpp:143
+> Swaying effects turn on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= Swaying effects turn on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+
+# src/dsr/settingsmenu.cpp:145
+> Trails
+= Trails
+
+# src/dsr/settingsmenu.cpp:145
+> Weapon and effect trails as long as in the original game (30 FPS) or Remastered (60). Auto: the original game's with the PTDE effects mod installed.
+= Weapon and effect trails as long as in the original game (30 FPS) or Remastered (60). Auto: the original game's with the PTDE effects mod installed.
+
+# src/dsr/settingsmenu.cpp:148
+> Effect brightness
+= Effect brightness
+
+# src/dsr/settingsmenu.cpp:148
+> Effects brighten in dark places and dim against bright views as in the original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE effects mod installed.
+= Effects brighten in dark places and dim against bright views as in the original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE effects mod installed.
+
+# src/ptde/buildnotice.cpp:283
+> %s is not running
+= %s is not running
+
+# src/ptde/buildnotice.cpp:285
+> This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:
+= This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:
+
+# src/ptde/buildnotice.cpp:286
+> Prepare to Die Edition that was released on Steam June 15 2015.
+= Prepare to Die Edition that was released on Steam June 15 2015.
+
+# src/ptde/buildnotice.cpp:287
+> The game runs as it does without the mod.
+= The game runs as it does without the mod.
+

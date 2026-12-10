@@ -156,6 +156,10 @@ Settings settings_load(const wchar_t* dll_path) {
             return;
         }
         // Kept out of the chain below (the compiler allows only so many nested blocks).
+        if (key == "language") {
+            lstrcpynA(s.language, trim(val).c_str(), sizeof(s.language));
+            return;
+        }
         if (key == "footiknpcs") {
             s.foot_ik_npcs = parse_bool(val);
             return;

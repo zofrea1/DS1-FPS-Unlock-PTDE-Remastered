@@ -2,6 +2,7 @@
 #include "fpsu_buildcfg.h"
 #include "diag.h"
 #include "extension.h"
+#include "gamelang.h"
 #include "log.h"
 #include "proxy.h"
 #include "patches.h"
@@ -47,6 +48,13 @@ DWORD WINAPI worker(void*) {
     proxy_chain_load();
 
     Settings settings = settings_load(dll_path);
+    {
+        // The mod's own text follows the game's language (gamelang.cpp), or the INI's Language key.
+        wchar_t game_dir[MAX_PATH];
+        lstrcpynW(game_dir, exe_path, MAX_PATH);
+        if (wchar_t* slash = wcsrchr(game_dir, L'\\')) slash[1] = 0;
+        gamelang_init(settings.language, game_dir);
+    }
 #if !FPSU_DIAGNOSTICS
     if (settings.trace || settings.watch || settings.input_log || settings.patch_watch) {
         LOG_INFO("Trace, Watch, InputLog and PatchWatch are diagnostics, which this release build does not include. "

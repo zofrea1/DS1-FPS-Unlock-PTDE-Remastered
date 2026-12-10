@@ -1,0 +1,438 @@
+> Y: FPS Unlock Settings
+= Y: FPS Unlock 설정
+
+> FPS Unlock Settings
+= FPS Unlock 설정
+
+> (none)
+= (없음)
+
+> restart
+= 재시작
+
+> Applies at once
+= 즉시 적용됩니다
+
+> Applies after a restart of the game
+= 게임을 재시작하면 적용됩니다
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   PgUp/PgDn page   Esc close
+= 컨트롤러: ↑↓ 선택   ←→ 변경   LB/RB 페이지   B 닫기          키보드: 방향키   PgUp/PgDn 페이지   Esc 닫기
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   Q/E page   Esc close
+= 컨트롤러: ↑↓ 선택   ←→ 변경   LB/RB 페이지   B 닫기          키보드: 방향키   Q/E 페이지   Esc 닫기
+
+> \s\s\s(keyboard: F%d)
+= \s\s\s(키보드: F%d)
+
+> Display
+= 디스플레이
+
+> Picture
+= 영상
+
+> Draw distance
+= 표시 거리
+
+> PC settings (else highest)
+= PC 설정(아니면 최고)
+
+> The game's own
+= 게임 기본값
+
+> 60 Hz
+= 60 Hz
+
+> 75 Hz
+= 75 Hz
+
+> 100 Hz
+= 100 Hz
+
+> 120 Hz
+= 120 Hz
+
+> 144 Hz
+= 144 Hz
+
+> 165 Hz
+= 165 Hz
+
+> 240 Hz
+= 240 Hz
+
+> 360 Hz
+= 360 Hz
+
+> Auto
+= 자동
+
+> On
+= 켜짐
+
+> Off
+= 꺼짐
+
+> Timed
+= 시간 맞춤
+
+> When done
+= 완료 즉시
+
+> 100% (the game's)
+= 100%(게임 기본)
+
+> 2x
+= 2x
+
+> 4x
+= 4x
+
+> 8x
+= 8x
+
+> The game's option
+= 게임 옵션
+
+> 16x
+= 16x
+
+> The game's
+= 게임 기본
+
+> 2048 (the game's)
+= 2048(게임 기본)
+
+> 1.25x
+= 1.25x
+
+> 1.5x
+= 1.5x
+
+> 1.75x
+= 1.75x
+
+> 10-bit
+= 10비트
+
+> 16-bit float
+= 16비트 부동소수
+
+> 8-bit (the game's)
+= 8비트(게임 기본)
+
+> Adjacent rooms
+= 인접 구역
+
+> Adjacent+
+= 인접 구역+
+
+> All
+= 전체
+
+> 100% (Remastered's)
+= 100%(Remastered 기준)
+
+> Frame rate cap
+= 프레임 레이트 상한
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
+= 게임이 동작하는 최대 프레임 레이트입니다. 부하가 큰 장소에서 PC가 유지하는 값보다 조금 낮게, 그리고 디스플레이의 주사율보다 낮게 설정하십시오.
+
+> DXVK frame timing
+= DXVK 프레임 타이밍
+
+> With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it finishes, less input lag below the cap. Auto: timed at the cap, when done below it.
+= DXVK와 G-SYNC / FreeSync 사용 시. 시간 맞춤: 각 프레임을 게임 자체의 간격에 맞춰 표시하며, PC가 상한을 유지하면 가장 부드럽습니다. 완료 즉시: 그래픽 카드가 프레임을 완성하는 대로 표시하며, 상한 미만에서 입력 지연이 줄어듭니다. 자동: 상한에서는 시간 맞춤, 그 미만에서는 완료 즉시.
+
+> Fullscreen refresh rate
+= 전체 화면 주사율
+
+> In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your display's fastest rate while that is the game's own 60 Hz.
+= 전체 화면일 때: 게임의 PC 설정에서 고른 주파수(이제 모든 주사율이 표시됩니다)를 쓰거나, 그 값이 게임 기본값 60 Hz인 동안에는 디스플레이의 최고 주사율을 씁니다.
+
+> Borderless fullscreen
+= 테두리 없는 전체 화면
+
+> With the game set to windowed: the window without its frame, over the whole screen. Auto: only with DXVK.
+= 게임을 창 모드로 설정했을 때: 테두리 없는 창을 화면 전체에 표시합니다. 자동: DXVK 사용 시에만.
+
+> HUD size
+= HUD 크기
+
+> The size of the HUD and the menus.
+= HUD와 메뉴의 크기입니다.
+
+> Marks over the world
+= 월드 내 표시
+
+> The size of names, health bars and other marks over characters and things in the world.
+= 월드의 캐릭터와 사물 위에 뜨는 이름, HP 바 등 각종 표시의 크기입니다.
+
+> Hide the mouse pointer
+= 마우스 포인터 숨김
+
+> Hides the mouse pointer over the game window.
+= 게임 창 위에서 마우스 포인터를 숨깁니다.
+
+> Depth of field
+= 피사계 심도
+
+> How strongly distant things blur.
+= 먼 곳이 흐려지는 정도입니다.
+
+> Anti-aliasing
+= 안티앨리어싱
+
+> Smooth edges (multisampling), whatever the game's own Antialiasing option says. More samples: smoother, more GPU time. The game's option: that option decides, 2x.
+= 게임 자체의 안티앨리어싱 옵션과 관계없이 가장자리를 매끄럽게 합니다(멀티샘플링). 샘플이 많을수록 더 매끄럽고 GPU 부하가 커집니다. 게임 옵션: 게임의 옵션에 따르며, 2x입니다.
+
+> Off and on at once; a new sample count after a restart
+= 켜고 끄기는 즉시 적용, 샘플 수 변경은 재시작 후 적용됩니다
+
+> Smooth foliage edges
+= 풀과 잎 가장자리 보정
+
+> Grass, leaves and hair get smooth edges with the anti-aliasing on.
+= 안티앨리어싱이 켜져 있으면 풀, 나뭇잎, 머리카락의 가장자리도 매끄러워집니다.
+
+> Texture filtering
+= 텍스처 필터링
+
+> Anisotropic filtering: sharper ground and walls at an angle.
+= 이방성 필터링: 비스듬히 보이는 바닥과 벽이 더 선명해집니다.
+
+> Shadow detail
+= 그림자 품질
+
+> The shadow map's size: finer shadow edges at more GPU time.
+= 섀도 맵의 크기: 그림자 가장자리가 더 정교해지지만 GPU 부하가 커집니다.
+
+> Supersampling
+= 슈퍼샘플링
+
+> The scene drawn larger than the screen and scaled down: smoother edges, much more GPU time.
+= 화면보다 크게 그린 뒤 축소합니다. 가장자리가 더 매끄러워지지만 GPU 부하가 크게 늘어납니다.
+
+> Colour precision
+= 색 정밀도
+
+> 10-bit colour removes banding in fog and dark skies.
+= 10비트 색은 안개와 어두운 하늘의 색 띠 현상을 없앱니다.
+
+> 10-bit output
+= 10비트 출력
+
+> With DXVK on an HDR display: the picture sent in 10 bits, with no dither.
+= HDR 디스플레이에서 DXVK 사용 시: 영상을 디더링 없이 10비트로 출력합니다.
+
+> Swaying foliage
+= 흔들리는 수풀
+
+> Grass, bushes and leaves move in the wind, as in Remastered.
+= Remastered처럼 풀, 덤불, 나뭇잎이 바람에 흔들립니다.
+
+> Sway strength
+= 흔들림 세기
+
+> With swaying foliage on: how far grass, bushes and leaves move, in percent of Remastered's.
+= 흔들리는 수풀이 켜져 있을 때: 풀, 덤불, 나뭇잎이 움직이는 폭을 Remastered 대비 퍼센트로 정합니다.
+
+> Swaying trees
+= 흔들리는 나무
+
+> With swaying foliage on: the leaves of the trees around Firelink Shrine, in the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.
+= 흔들리는 수풀이 켜져 있을 때: 불 계승의 제사장 주변, 불사의 도시와 불사의 교구, 센의 고성으로 가는 길, 아노르 론도의 나뭇잎도 바람에 흔들립니다.
+
+> NPCs' feet on the ground
+= NPC 발 접지
+
+> Human NPCs and summoned phantoms place their feet on stairs and slopes, as your character does.
+= 인간형 NPC와 소환된 영체가 당신의 캐릭터처럼 계단과 경사면에 발을 맞춰 딛습니다.
+
+> Adjacent rooms: the map pieces the rooms next to yours see. All: every loaded piece (costly). The game's: only what your room sees.
+= 인접 구역: 현재 구역과 이웃한 구역에서 보이는 맵 조각까지 표시합니다. 전체: 로드된 모든 조각(부하 큼). 게임 기본: 현재 구역에서 보이는 것만.
+
+> Objects of nearby rooms
+= 주변 구역의 오브젝트
+
+> With the draw distance above: the objects (torches, ladders, crates) of those rooms too.
+= 위의 표시 거리 사용 시: 해당 구역의 오브젝트(횃불, 사다리, 상자)도 표시합니다.
+
+> Detail distance
+= 디테일 거리
+
+> How far models keep their detailed versions.
+= 모델이 정밀한 버전으로 유지되는 거리입니다.
+
+> Effect distance
+= 이펙트 거리
+
+> How far effects (fires, smoke, magic) keep their detail.
+= 이펙트(불, 연기, 마법)가 디테일을 유지하는 거리입니다.
+
+> Frame rate
+= 프레임 레이트
+
+> Movement
+= 이동
+
+> Timing
+= 타이밍
+
+> The original game's
+= 원작 기준
+
+> Remastered's
+= Remastered 기준
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).
+= 게임이 동작하는 최대 프레임 레이트입니다. 부하가 큰 장소에서 PC가 유지하는 값보다 조금 낮게, 그리고 디스플레이의 주사율보다 낮게 설정하십시오(주파수는 게임의 PC 설정에서 설정합니다).
+
+> Real time when the frame rate dips
+= 프레임 저하 시 실시간 유지
+
+> On: the game is handed the measured frame time, so it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.
+= 켜짐: 측정한 프레임 시간을 게임에 전달하므로 프레임 레이트가 떨어져도 게임 속도가 유지됩니다. 꺼짐: 1/상한의 고정 간격을 쓰므로 상한 미만에서는 게임이 느려집니다.
+
+> Menu presses counted once
+= 메뉴 입력 1회만 인식
+
+> One button press is not seen several times a frame in the menus at a high frame rate. Turn it off if a menu ever stops responding.
+= 높은 프레임 레이트에서 메뉴의 버튼 입력 한 번이 여러 번으로 인식되지 않게 합니다. 메뉴가 반응하지 않게 되면 끄십시오.
+
+> Stand up from a stuck bonfire
+= 화톳불 고착 시 일어서기
+
+> After resting, a character left seated with no menu and no way to stand is told to stand.
+= 휴식 후 메뉴도 없고 일어설 방법도 없이 앉은 채로 남은 캐릭터를 일으켜 세웁니다.
+
+> Start offline
+= 오프라인으로 시작
+
+> The game starts in offline mode (the modded game stays off the online servers). To play online again, also set the game's Launch setting back to Start Online.
+= 게임을 오프라인 모드로 시작합니다(모드를 적용한 게임이 온라인 서버에 접속하지 않습니다). 다시 온라인으로 플레이하려면 게임의 타이틀 기동 설정도 온라인으로 되돌리십시오.
+
+> Applies at the next start of the game
+= 다음에 게임을 시작할 때 적용됩니다
+
+> Skip the start-up logos
+= 시작 로고 건너뛰기
+
+> Straight to the title screen.
+= 바로 타이틀 화면으로 넘어갑니다.
+
+> Lock-on turn speed
+= 록온 회전 속도
+
+> The lock-on camera's pan and the body's turn toward the target. Remastered turns twice as fast as the original game.
+= 록온 카메라의 회전과 대상을 향한 몸의 회전 속도입니다. Remastered는 원작보다 두 배 빠르게 회전합니다.
+
+> Sliding off a slope
+= 경사면 미끄러짐
+
+> Momentum after sliding off a steep slope fades as in the original game; Remastered stops it twice as fast.
+= 가파른 경사면에서 미끄러져 내린 뒤의 관성이 원작처럼 줄어듭니다. Remastered에서는 두 배 빨리 멈춥니다.
+
+> Walls and corners
+= 벽과 모서리
+
+> Running into a wall or a corner slows you down, and you pick up speed again, at the original game's pace; Remastered does both twice as fast.
+= 벽이나 모서리에 부딪혀 느려지고 다시 속도가 붙는 정도가 원작과 같아집니다. Remastered에서는 둘 다 두 배 빠릅니다.
+
+> Ground that drops away
+= 꺼지는 지면
+
+> How far the character holds on to ground that drops away (a rounded ledge, a steep slope) before falling; Remastered holds on twice as far.
+= 꺼지는 지면(둥근 턱, 가파른 경사면)에서 캐릭터가 떨어지기 전까지 지면에 붙어 있는 거리입니다. Remastered에서는 두 배 멀리까지 붙어 있습니다.
+
+> Step height
+= 단차 높이
+
+> The highest step climbed without a jump: 0.30 m in the original game, 0.31 m in Remastered.
+= 점프 없이 오를 수 있는 가장 높은 단차입니다. 원작은 0.30 m, Remastered는 0.31 m입니다.
+
+> Momentum in the air
+= 공중 관성
+
+> Momentum after walking or running off a ledge fades at the original game's rate (about 2% faster over a second than Remastered's).
+= 턱에서 걷거나 달려서 떨어진 뒤의 관성이 원작의 비율로 줄어듭니다(1초 동안 Remastered보다 약 2% 빠름).
+
+> Feet on stairs and slopes
+= 계단과 경사면의 발
+
+> The hips settle onto stairs and slopes at the original game's speed; Remastered settles them twice as fast.
+= 계단과 경사면에서 허리 높이가 원작의 속도로 맞춰집니다. Remastered에서는 두 배 빠르게 맞춰집니다.
+
+> Slides
+= 미끄러짐
+
+> A slide's contact and its turns as in the original game (30 FPS) or as in Remastered (60 FPS), where a turn carries a quarter of the weight.
+= 미끄러질 때의 접지와 방향 전환을 원작(30 FPS) 또는 Remastered(60 FPS) 방식으로 합니다. Remastered에서는 방향 전환의 비중이 4분의 1입니다.
+
+> Stick timing
+= 스틱 입력 타이밍
+
+> Kicks, jumping attacks, a roll's direction and switchbacks follow the original game's 30 FPS (the most forgiving timing) or Remastered's 60 FPS (twice as quick).
+= 발차기, 점프 공격, 구르기 방향, 급반전이 원작의 30 FPS(가장 여유로운 타이밍) 또는 Remastered의 60 FPS(두 배 빠름)를 따릅니다.
+
+> HUD bars
+= HUD 게이지
+
+> Health, stamina and boss bars fill and drain at the original game's speed; Remastered moves them twice as fast.
+= HP, 스태미나, 보스 게이지가 원작의 속도로 차고 줄어듭니다. Remastered에서는 두 배 빠르게 움직입니다.
+
+> Poison and other effects
+= 독과 기타 효과
+
+> Effects over time tick on the original game's 30 FPS (the swamp poisons 30 points a second) or Remastered's 60 FPS (36).
+= 지속 효과가 원작의 30 FPS(늪의 독이 초당 30) 또는 Remastered의 60 FPS(36)에 맞춰 적용됩니다.
+
+> Scripted waits
+= 스크립트 대기 시간
+
+> Scripted sequences keep the original game's timing (30 FPS) or Remastered's (60 FPS).
+= 스크립트 연출이 원작의 타이밍(30 FPS) 또는 Remastered의 타이밍(60 FPS)을 유지합니다.
+
+> Crawling and repeating attacks
+= 지면을 기는 공격과 반복 공격
+
+> Projectiles that crawl along the ground (the undead dragon's acid) and repeating ones keep the original game's slide and schedule, or Remastered's.
+= 지면을 따라 기어가는 투사체(불사의 용의 산)와 반복되는 투사체가 원작 또는 Remastered의 이동과 주기를 유지합니다.
+
+> Heat haze
+= 아지랑이
+
+> Lava and fire haze rolls on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= 용암과 불의 아지랑이가 원작의 30 FPS 또는 Remastered의 60 FPS로 일렁입니다. 자동: PTDE 이펙트 모드가 설치되어 있으면 원작 기준.
+
+> Swaying particles
+= 흔들리는 파티클
+
+> Swaying effects turn on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= 흔들리는 이펙트가 원작의 30 FPS 또는 Remastered의 60 FPS로 회전합니다. 자동: PTDE 이펙트 모드가 설치되어 있으면 원작 기준.
+
+> Trails
+= 궤적
+
+> Weapon and effect trails as long as in the original game (30 FPS) or Remastered (60). Auto: the original game's with the PTDE effects mod installed.
+= 무기와 이펙트의 궤적 길이를 원작(30 FPS) 또는 Remastered(60 FPS)와 같게 합니다. 자동: PTDE 이펙트 모드가 설치되어 있으면 원작 기준.
+
+> Effect brightness
+= 이펙트 밝기
+
+> Effects brighten in dark places and dim against bright views as in the original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE effects mod installed.
+= 이펙트가 원작처럼 어두운 곳에서 밝아지고 밝은 배경에서 어두워지거나, Remastered처럼 지역별 고정 밝기를 유지합니다. 자동: PTDE 이펙트 모드가 설치되어 있으면 원작 기준.
+
+> %s is not running
+= %s이(가) 실행되고 있지 않습니다
+
+> This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:
+= 이 DARKSOULS.exe는 모드가 지원하는 빌드가 아닙니다. 지원 빌드는 Dark Souls:
+
+> Prepare to Die Edition that was released on Steam June 15 2015.
+= Prepare to Die Edition의 최종 버전(2015년 6월 15일 Steam 출시)입니다.
+
+> The game runs as it does without the mod.
+= 게임은 모드 없이 실행될 때와 똑같이 동작합니다.
+

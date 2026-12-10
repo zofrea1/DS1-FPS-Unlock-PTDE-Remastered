@@ -6,6 +6,9 @@ src\ptde\xinput_proxy.cpp
 src\ptde\controller.cpp
 src\common\log.cpp
 src\common\diag.cpp
+src\common\lang.cpp
+src\common\lang_data.cpp
+src\ptde\gamelang.cpp
 src\ptde\settings.cpp
 src\ptde\dsfix.cpp
 src\ptde\patches.cpp

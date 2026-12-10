@@ -1,0 +1,437 @@
+> Y: FPS Unlock Settings
+= Y: настройки FPS Unlock
+
+> FPS Unlock Settings
+= Настройки FPS Unlock
+
+> (none)
+= (нет)
+
+> restart
+= перезапуск
+
+> Applies at once
+= Действует сразу
+
+> Applies after a restart of the game
+= Действует после перезапуска игры
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   PgUp/PgDn page   Esc close
+= Геймпад: ↑↓ выбор   ←→ изменение   LB/RB страница   B закрыть          Клавиши: стрелки   PgUp/PgDn страница   Esc закрыть
+
+> Controller: ↑↓ choose   ←→ change   LB/RB page   B close          Keys: arrows   Q/E page   Esc close
+= Геймпад: ↑↓ выбор   ←→ изменение   LB/RB страница   B закрыть          Клавиши: стрелки   Q/E страница   Esc закрыть
+
+> \s\s\s(keyboard: F%d)
+= \s\s\s(клавиатура: F%d)
+
+> Display
+= Экран
+
+> Picture
+= Изображение
+
+> Draw distance
+= Дальность прорисовки
+
+> PC settings (else highest)
+= Настройки ПК (иначе макс.)
+
+> The game's own
+= Как в игре
+
+> 60 Hz
+= 60 Hz
+
+> 75 Hz
+= 75 Hz
+
+> 100 Hz
+= 100 Hz
+
+> 120 Hz
+= 120 Hz
+
+> 144 Hz
+= 144 Hz
+
+> 165 Hz
+= 165 Hz
+
+> 240 Hz
+= 240 Hz
+
+> 360 Hz
+= 360 Hz
+
+> Auto
+= Авто
+
+> On
+= Вкл.
+
+> Off
+= Выкл.
+
+> Timed
+= По такту
+
+> When done
+= По готовности
+
+> 100% (the game's)
+= 100% (как в игре)
+
+> 2x
+= 2x
+
+> 4x
+= 4x
+
+> 8x
+= 8x
+
+> The game's option
+= Настройка игры
+
+> 16x
+= 16x
+
+> The game's
+= Как в игре
+
+> 2048 (the game's)
+= 2048 (как в игре)
+
+> 1.25x
+= 1.25x
+
+> 1.5x
+= 1.5x
+
+> 1.75x
+= 1.75x
+
+> 10-bit
+= 10 бит
+
+> 16-bit float
+= 16 бит (float)
+
+> 8-bit (the game's)
+= 8 бит (как в игре)
+
+> Adjacent rooms
+= Соседние комнаты
+
+> Adjacent+
+= Соседние+
+
+> All
+= Все
+
+> 100% (Remastered's)
+= 100% (как в Remastered)
+
+> Frame rate cap
+= Предел частоты кадров
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
+= Наибольшая частота кадров в игре. Задайте ее чуть ниже той, что ваш ПК держит в нагруженных местах, и ниже частоты обновления экрана.
+
+> DXVK frame timing
+= Вывод кадров с DXVK
+
+> With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it finishes, less input lag below the cap. Auto: timed at the cap, when done below it.
+= Для DXVK с G-SYNC / FreeSync. По такту: каждый кадр выводится в такт шагу игры, плавнее всего на пределе, который держит ваш ПК. По готовности: видеокарта выводит кадр, как только он готов, меньше задержка ввода ниже предела. Авто: по такту на пределе, по готовности ниже него.
+
+> Fullscreen refresh rate
+= Частота в полноэкранном режиме
+
+> In fullscreen: the Frequency chosen in the game's PC settings (which now lists every rate), or your display's fastest rate while that is the game's own 60 Hz.
+= В полноэкранном режиме: «Частота» из «Настроек ПК» игры (там теперь перечислены все частоты) или наибольшая частота экрана, пока там стоят исходные 60 Hz.
+
+> Borderless fullscreen
+= Полный экран без рамки
+
+> With the game set to windowed: the window without its frame, over the whole screen. Auto: only with DXVK.
+= Если игра в оконном режиме: окно без рамки на весь экран. Авто: только с DXVK.
+
+> HUD size
+= Размер интерфейса
+
+> The size of the HUD and the menus.
+= Размер интерфейса и меню.
+
+> Marks over the world
+= Метки в мире
+
+> The size of names, health bars and other marks over characters and things in the world.
+= Размер имен, полос здоровья и других меток над персонажами и объектами в мире.
+
+> Hide the mouse pointer
+= Скрывать указатель мыши
+
+> Hides the mouse pointer over the game window.
+= Скрывает указатель мыши над окном игры.
+
+> Depth of field
+= Глубина резкости
+
+> How strongly distant things blur.
+= Насколько сильно размываются далекие объекты.
+
+> Anti-aliasing
+= Сглаживание
+
+> Smooth edges (multisampling), whatever the game's own Antialiasing option says. More samples: smoother, more GPU time. The game's option: that option decides, 2x.
+= Гладкие края (мультисэмплинг) независимо от настройки сглаживания в самой игре. Больше сэмплов: глаже, но больше нагрузка на видеокарту. Настройка игры: решает она, 2x.
+
+> Off and on at once; a new sample count after a restart
+= Вкл. и выкл. сразу; новое число сэмплов после перезапуска
+
+> Smooth foliage edges
+= Гладкие края листвы
+
+> Grass, leaves and hair get smooth edges with the anti-aliasing on.
+= При включенном сглаживании края травы, листьев и волос становятся гладкими.
+
+> Texture filtering
+= Фильтрация текстур
+
+> Anisotropic filtering: sharper ground and walls at an angle.
+= Анизотропная фильтрация: земля и стены под углом выглядят четче.
+
+> Shadow detail
+= Детализация теней
+
+> The shadow map's size: finer shadow edges at more GPU time.
+= Размер карты теней: края теней четче, но больше нагрузка на видеокарту.
+
+> Supersampling
+= Суперсэмплинг
+
+> The scene drawn larger than the screen and scaled down: smoother edges, much more GPU time.
+= Сцена рисуется крупнее экрана и уменьшается: края глаже, но нагрузка на видеокарту намного выше.
+
+> Colour precision
+= Точность цвета
+
+> 10-bit colour removes banding in fog and dark skies.
+= 10-битный цвет убирает полосы в тумане и на темном небе.
+
+> 10-bit output
+= 10-битный вывод
+
+> With DXVK on an HDR display: the picture sent in 10 bits, with no dither.
+= Для DXVK на экране с HDR: изображение передается в 10 битах, без дизеринга.
+
+> Swaying foliage
+= Колыхание растительности
+
+> Grass, bushes and leaves move in the wind, as in Remastered.
+= Трава, кусты и листья колышутся на ветру, как в Remastered.
+
+> Sway strength
+= Сила колыхания
+
+> With swaying foliage on: how far grass, bushes and leaves move, in percent of Remastered's.
+= При включенном колыхании растительности: размах движения травы, кустов и листьев в процентах от Remastered.
+
+> Swaying trees
+= Колыхание деревьев
+
+> With swaying foliage on: the leaves of the trees around Firelink Shrine, in the Undead Burg and Parish, on the way to Sen's Fortress and in Anor Londo sway in the wind too.
+= При включенном колыхании растительности: листва деревьев у Храма Огня, в Городе и Уезде Нежити, на пути к Крепости Сена и в Анор-Лондо тоже колышется на ветру.
+
+> NPCs' feet on the ground
+= Ноги NPC на земле
+
+> Human NPCs and summoned phantoms place their feet on stairs and slopes, as your character does.
+= Люди-NPC и призванные фантомы ставят ноги на ступени и склоны, как ваш персонаж.
+
+> Adjacent rooms: the map pieces the rooms next to yours see. All: every loaded piece (costly). The game's: only what your room sees.
+= Соседние комнаты: части карты, видимые из комнат рядом с вашей. Все: все загруженные части (затратно). Как в игре: только то, что видно из вашей комнаты.
+
+> Objects of nearby rooms
+= Объекты соседних комнат
+
+> With the draw distance above: the objects (torches, ladders, crates) of those rooms too.
+= Вместе с дальностью прорисовки выше: также объекты этих комнат (факелы, лестницы, ящики).
+
+> Detail distance
+= Дальность детализации
+
+> How far models keep their detailed versions.
+= На каком расстоянии модели сохраняют детальные версии.
+
+> Effect distance
+= Дальность эффектов
+
+> How far effects (fires, smoke, magic) keep their detail.
+= На каком расстоянии эффекты (огонь, дым, магия) сохраняют детальность.
+
+> Frame rate
+= Частота кадров
+
+> Movement
+= Движение
+
+> Timing
+= Тайминги
+
+> The original game's
+= Как в оригинале
+
+> Remastered's
+= Как в Remastered
+
+> The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).
+= Наибольшая частота кадров в игре. Задайте ее чуть ниже той, что ваш ПК держит в нагруженных местах, и ниже частоты обновления экрана (задайте «Частоту» в «Настройках ПК» игры).
+
+> Real time when the frame rate dips
+= Реальное время при просадках
+
+> On: the game is handed the measured frame time, so it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.
+= Вкл.: игра получает измеренное время кадра и сохраняет скорость при просадках частоты кадров. Выкл.: постоянный шаг 1/предел, и ниже предела игра замедляется.
+
+> Menu presses counted once
+= Одно нажатие в меню — один раз
+
+> One button press is not seen several times a frame in the menus at a high frame rate. Turn it off if a menu ever stops responding.
+= При высокой частоте кадров одно нажатие кнопки не засчитывается в меню несколько раз за кадр. Выключите, если меню перестанет отвечать.
+
+> Stand up from a stuck bonfire
+= Вставать у зависшего костра
+
+> After resting, a character left seated with no menu and no way to stand is told to stand.
+= Если после отдыха персонаж остался сидеть без меню и не может встать, ему дается команда встать.
+
+> Start offline
+= Запуск вне сети
+
+> The game starts in offline mode (the modded game stays off the online servers). To play online again, also set the game's Launch setting back to Start Online.
+= Игра запускается вне сети (игра с модом не подключается к сетевым серверам). Чтобы снова играть по сети, верните в игре для параметра «Настройка запуска» значение «В сети».
+
+> Applies at the next start of the game
+= Действует при следующем запуске игры
+
+> Skip the start-up logos
+= Пропуск заставок при запуске
+
+> Straight to the title screen.
+= Сразу на главный экран.
+
+> Lock-on turn speed
+= Скорость поворота при захвате цели
+
+> The lock-on camera's pan and the body's turn toward the target. Remastered turns twice as fast as the original game.
+= Поворот камеры при захвате цели и поворот тела к цели. В Remastered они вдвое быстрее, чем в оригинальной игре.
+
+> Sliding off a slope
+= Соскальзывание со склона
+
+> Momentum after sliding off a steep slope fades as in the original game; Remastered stops it twice as fast.
+= Инерция после соскальзывания с крутого склона гаснет как в оригинальной игре; Remastered гасит ее вдвое быстрее.
+
+> Walls and corners
+= Стены и углы
+
+> Running into a wall or a corner slows you down, and you pick up speed again, at the original game's pace; Remastered does both twice as fast.
+= Упершись в стену или угол, вы замедляетесь и затем вновь набираете скорость в темпе оригинальной игры; в Remastered и то и другое вдвое быстрее.
+
+> Ground that drops away
+= Уходящая из-под ног опора
+
+> How far the character holds on to ground that drops away (a rounded ledge, a steep slope) before falling; Remastered holds on twice as far.
+= Как далеко персонаж держится за уходящую из-под ног опору (скругленный уступ, крутой склон), прежде чем упасть; в Remastered — вдвое дальше.
+
+> Step height
+= Высота ступени
+
+> The highest step climbed without a jump: 0.30 m in the original game, 0.31 m in Remastered.
+= Наибольшая ступень, преодолеваемая без прыжка: 0,30 м в оригинальной игре, 0,31 м в Remastered.
+
+> Momentum in the air
+= Инерция в воздухе
+
+> Momentum after walking or running off a ledge fades at the original game's rate (about 2% faster over a second than Remastered's).
+= Инерция после схода или сбега с уступа гаснет как в оригинальной игре (за секунду примерно на 2% быстрее, чем в Remastered).
+
+> Feet on stairs and slopes
+= Ноги на ступенях и склонах
+
+> The hips settle onto stairs and slopes at the original game's speed; Remastered settles them twice as fast.
+= Таз подстраивается под ступени и склоны со скоростью оригинальной игры; в Remastered — вдвое быстрее.
+
+> Slides
+= Скольжение
+
+> A slide's contact and its turns as in the original game (30 FPS) or as in Remastered (60 FPS), where a turn carries a quarter of the weight.
+= Контакт и повороты при скольжении как в оригинальной игре (30 FPS) или как в Remastered (60 FPS), где поворот имеет четверть веса.
+
+> Stick timing
+= Тайминги стика
+
+> Kicks, jumping attacks, a roll's direction and switchbacks follow the original game's 30 FPS (the most forgiving timing) or Remastered's 60 FPS (twice as quick).
+= Пинки, атаки в прыжке, направление переката и развороты следуют 30 FPS оригинальной игры (самые щадящие тайминги) или 60 FPS Remastered (вдвое быстрее).
+
+> HUD bars
+= Полосы интерфейса
+
+> Health, stamina and boss bars fill and drain at the original game's speed; Remastered moves them twice as fast.
+= Полосы здоровья, стойкости и боссов заполняются и убывают со скоростью оригинальной игры; в Remastered — вдвое быстрее.
+
+> Poison and other effects
+= Яд и другие эффекты
+
+> Effects over time tick on the original game's 30 FPS (the swamp poisons 30 points a second) or Remastered's 60 FPS (36).
+= Длительные эффекты отсчитываются по 30 FPS оригинальной игры (болото отравляет на 30 единиц в секунду) или по 60 FPS Remastered (на 36).
+
+> Scripted waits
+= Паузы в скриптах
+
+> Scripted sequences keep the original game's timing (30 FPS) or Remastered's (60 FPS).
+= Скриптовые сцены сохраняют тайминги оригинальной игры (30 FPS) или Remastered (60 FPS).
+
+> Crawling and repeating attacks
+= Ползущие и повторяющиеся атаки
+
+> Projectiles that crawl along the ground (the undead dragon's acid) and repeating ones keep the original game's slide and schedule, or Remastered's.
+= Снаряды, ползущие по земле (кислота дракона-нежити), и повторяющиеся снаряды сохраняют скольжение и ритм оригинальной игры или Remastered.
+
+> Heat haze
+= Марево
+
+> Lava and fire haze rolls on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= Марево над лавой и огнем движется по 30 FPS оригинальной игры или по 60 FPS Remastered. Авто: как в оригинале, если установлен мод эффектов PTDE.
+
+> Swaying particles
+= Колыхание частиц
+
+> Swaying effects turn on the original game's 30 FPS or Remastered's 60. Auto: the original game's with the PTDE effects mod installed.
+= Колышущиеся эффекты поворачиваются по 30 FPS оригинальной игры или по 60 FPS Remastered. Авто: как в оригинале, если установлен мод эффектов PTDE.
+
+> Trails
+= Шлейфы
+
+> Weapon and effect trails as long as in the original game (30 FPS) or Remastered (60). Auto: the original game's with the PTDE effects mod installed.
+= Шлейфы оружия и эффектов той же длины, что в оригинальной игре (30 FPS) или в Remastered (60). Авто: как в оригинале, если установлен мод эффектов PTDE.
+
+> Effect brightness
+= Яркость эффектов
+
+> Effects brighten in dark places and dim against bright views as in the original game, or keep each area's fixed brightness as in Remastered. Auto: the original game's with the PTDE effects mod installed.
+= Эффекты ярче в темных местах и тусклее на ярком фоне, как в оригинальной игре, либо сохраняют постоянную яркость области, как в Remastered. Авто: как в оригинале, если установлен мод эффектов PTDE.
+
+> %s is not running
+= Мод %s не работает
+
+> This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:
+= Этот DARKSOULS.exe — не та сборка, которую поддерживает мод: нужна последняя версия Dark Souls:
+
+> Prepare to Die Edition that was released on Steam June 15 2015.
+= Prepare to Die Edition, вышедшая в Steam 15 июня 2015 года.
+
+> The game runs as it does without the mod.
+= Игра работает так же, как без мода.

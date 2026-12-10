@@ -285,6 +285,14 @@ Each change is written to the INI at once (only the value on that setting's line
 - **Timing**: the same for the HUD bars, poison and other effects, scripted waits, crawling and repeating attacks, heat haze, swaying particles and trails (the last three also Auto: the original game's with the PTDE effects mod installed).
 
 All of them apply at once except menu presses, the bonfire, stick timing, heat haze and trails (after a restart) and starting offline and the logos (at the next start). Changing the cap while the game runs keeps the frame pacer's clock continuous (before, a lower cap set the clock back by every frame the higher one had run ahead, and the game waited that long). The page is drawn in the swap chain's Present with Direct3D 11 (every piece of state it touches is put back); the controller is read through the game's own XInput import, the keyboard through its DirectInput keyboard and its user32 key reads, and while the page is open the game gets none of them.
+## Languages
+
+The mod's in-game text (FPS Unlock Settings and its messages) is shown in the game's language: French, German, Italian, Spanish (Spain and Latin America), Brazilian Portuguese, Polish, Russian, Japanese, Korean, Traditional and Simplified Chinese, with English for anything else. The translations are inside the DLL, so there is nothing more to install; game terms follow each language's official Dark Souls text. `Language` in the INI names a language other than the game's (`fr`, `de`, `it`, `es`, `es-419`, `pt-BR`, `pl`, `ru`, `ja`, `ko`, `zh-TW`, `zh-CN`, `en`; `auto` is the game's).
+
+The INI file, the log and this page stay in English: the settings a player changes are on the in-game page, and the rest work as they are.
+
+A translation can be corrected, or a language added, without a new build: a text file `Translations\<language>.txt` in the game folder replaces or adds lines (pairs of `> English text` and `= translation`). [lang/README.md](lang/README.md) has the format and the list of texts; corrections are welcome as pull requests.
+
 ## Recommended display mode
 
 - **Remastered: borderless fullscreen** gives the best compatibility with monitors, frame pacing and VRR.

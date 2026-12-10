@@ -207,6 +207,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.fps_unlock = parse_bool(val);
         } else if (key == "settingsmenu") {
             s.settings_menu = parse_bool(val);
+        } else if (key == "language") {
+            lstrcpynA(s.language, trim(val).c_str(), sizeof(s.language));
         } else if (key == "settingsmenukey") {
             // F1 to F12, or none.
             const std::string v = lower(trim(val));

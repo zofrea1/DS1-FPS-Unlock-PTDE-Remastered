@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include "lang.h"
 #include "log.h"
 
 #include <cstdio>
@@ -63,8 +64,8 @@ bool g_was_space = false, g_was_minus = false;
 bool g_pad_keys = false;  // SettingsPageInput::pad_has_keys, as last given
 
 volatile LONG g_dirty = 1;
-std::wstring g_hint_words = L"Y: FPS Unlock Settings", g_hint_whole;  // settingspage_hint_line
-std::wstring g_title = L"FPS Unlock Settings";
+std::wstring g_hint_words = TR(L"Y: FPS Unlock Settings"), g_hint_whole;  // settingspage_hint_line
+std::wstring g_title = TR(L"FPS Unlock Settings");
 
 std::string lower(std::string s) {
     for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -392,7 +393,7 @@ void publish(Surface& s) {
 HFONT font(int px, bool bold) {
     return CreateFontW(-px, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, VARIABLE_PITCH | FF_ROMAN,
-                       L"Georgia");
+                       lang_font(L"Georgia"));
 }
 
 void fill(Surface& s, int x, int y, int w, int h, COLORREF c) {
@@ -446,7 +447,7 @@ void build_panel(int screen_w, int screen_h) {
     std::wstring tabs;
     for (size_t i = 0; i < g_pages.size(); ++i) {
         if (i) tabs += L"     ";
-        tabs += g_pages[i].title;
+        tabs += tr(g_pages[i].title.c_str());
     }
     {
         // The current page in gold: draw all grey, then the current one over it at its place.
@@ -459,15 +460,16 @@ void build_panel(int screen_w, int screen_h) {
         {
             const int room = x - K(40) - K(30);
             const int full = K(40), least = K(22), step = K(2) > 0 ? K(2) : 1;
+            const std::wstring shown_title = tr(g_title.c_str());
             for (int px = full;; px -= step) {
                 HFONT tf = px == full ? title : font(px, true);
                 SelectObject(s.dc, tf);
                 SIZE ts{};
-                GetTextExtentPoint32W(s.dc, g_title.c_str(), static_cast<int>(g_title.size()), &ts);
+                GetTextExtentPoint32W(s.dc, shown_title.c_str(), static_cast<int>(shown_title.size()), &ts);
                 SelectObject(s.dc, tab);
                 const bool fits = ts.cx <= room || px <= least;
                 if (fits) {
-                    text(s, tf, kGold, K(40), K(22), room > 0 ? room + K(30) : W - K(80), K(56), g_title.c_str(),
+                    text(s, tf, kGold, K(40), K(22), room > 0 ? room + K(30) : W - K(80), K(56), shown_title.c_str(),
                          px == full ? DT_LEFT | DT_SINGLELINE : DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
                 }
                 if (tf != title) DeleteObject(tf);
@@ -475,7 +477,7 @@ void build_panel(int screen_w, int screen_h) {
             }
         }
         for (size_t i = 0; i < g_pages.size(); ++i) {
-            const std::wstring& t = g_pages[i].title;
+            const std::wstring t = tr(g_pages[i].title.c_str());
             SIZE sz{};
             GetTextExtentPoint32W(s.dc, t.c_str(), static_cast<int>(t.size()), &sz);
             text(s, tab, static_cast<int>(i) == g_page ? kGold : kGrey, x, K(36), sz.cx + K(4), K(36), t.c_str(),
@@ -500,27 +502,29 @@ void build_panel(int screen_w, int screen_h) {
             const int y = top + (i - g_scroll) * row_h;
             const bool sel = i == g_row;
             if (sel) fill(s, K(30), y, W - K(60), row_h - K(4), kSel);
-            std::wstring label = r.def.label;
-            text(s, rowf, kWhite, K(50), y, W / 2, row_h - K(4), label.c_str(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            std::wstring label = tr(r.def.label);
+            text(s, rowf, kWhite, K(50), y, r.def.live ? W / 3 - K(60) : W / 2 - K(60), row_h - K(4), label.c_str(),
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             std::wstring value;
             if (r.def.text) {
                 // Shown only while it is typed (a password on a stream or a screenshot stays private).
                 value = sel && g_editing ? widen(g_edit) + L"_"
-                        : r.text.empty() ? std::wstring(L"(none)")
+                        : r.text.empty() ? std::wstring(tr(L"(none)"))
                                          : std::wstring(r.text.size(), L'\x2022');
             } else if (r.def.live) {
                 wchar_t live[160] = L"";
                 r.def.live(live, _countof(live));
                 value = live;
             } else if (!r.choices.empty()) {
-                value = std::wstring(sel ? L"\x2039  " : L"") + r.choices[r.current].label + (sel ? L"  \x203A" : L"");
+                value = std::wstring(sel ? L"\x2039  " : L"") + tr(r.choices[r.current].label) +
+                        (sel ? L"  \x203A" : L"");
             }
             // A live line's value may be long: it takes what the label leaves.
             const int value_x = r.def.live ? W / 3 : W / 2;
             text(s, rowf, sel ? kGold : r.def.live ? kLive : kWhite, value_x, y, W - value_x - K(50), row_h - K(4),
                  value.c_str(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             if (r.restart) {
-                text(s, smallf, kLater, W / 2 - K(140), y, K(160), row_h - K(4), L"restart", DT_RIGHT | DT_VCENTER |
+                text(s, smallf, kLater, W / 2 - K(140), y, K(160), row_h - K(4), tr(L"restart"), DT_RIGHT | DT_VCENTER |
                      DT_SINGLELINE);
             }
         }
@@ -534,21 +538,21 @@ void build_panel(int screen_w, int screen_h) {
             const Row& r = p.rows[g_row];
             wchar_t live_help[480] = L"";
             if (r.def.live_help) r.def.live_help(live_help, _countof(live_help));
-            text(s, smallf, kWhite, K(50), help_top + K(14), W - K(100), K(84), live_help[0] ? live_help : r.def.help,
+            text(s, smallf, kWhite, K(50), help_top + K(14), W - K(100), K(84), live_help[0] ? live_help : tr(r.def.help),
                  DT_LEFT | DT_WORDBREAK);
             text(s, smallf, r.def.apply && !r.def.when ? kLive : kLater, K(50), help_top + K(104), W - K(100), K(32),
-                 r.def.when  ? r.def.when
+                 r.def.when  ? tr(r.def.when)
                  : !r.def.key ? L""
-                 : r.def.apply ? L"Applies at once"
-                               : L"Applies after a restart of the game",
+                 : r.def.apply ? tr(L"Applies at once")
+                               : tr(L"Applies after a restart of the game"),
                  DT_LEFT | DT_SINGLELINE);
         }
     }
     text(s, smallf, kGrey, K(40), H - K(52), W - K(80), K(34),
-         g_pad_keys ? L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
-                      L"Keys: arrows   PgUp/PgDn page   Esc close"
-                    : L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
-                      L"Keys: arrows   Q/E page   Esc close",
+         g_pad_keys ? tr(L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
+                         L"Keys: arrows   PgUp/PgDn page   Esc close")
+                    : tr(L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
+                         L"Keys: arrows   Q/E page   Esc close"),
          DT_CENTER | DT_SINGLELINE);
     DeleteObject(title);
     DeleteObject(tab);
@@ -834,11 +838,12 @@ void settingspage_set_hint_words(const wchar_t* words) {
 
 const wchar_t* settingspage_hint_line() {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    if (g_hint_whole.empty()) {
-        g_hint_whole = g_hint_words;
-        if (g_key >= VK_F1 && g_key <= VK_F12) {
-            g_hint_whole += L"   (keyboard: F" + std::to_wstring(g_key - VK_F1 + 1) + L")";
-        }
+    // Made each time: the language may have been set since.
+    g_hint_whole = tr(g_hint_words.c_str());
+    if (g_key >= VK_F1 && g_key <= VK_F12) {
+        wchar_t key[96] = L"";
+        _snwprintf_s(key, _TRUNCATE, tr(L"   (keyboard: F%d)"), g_key - VK_F1 + 1);
+        g_hint_whole += key;
     }
     return g_hint_whole.c_str();
 }
