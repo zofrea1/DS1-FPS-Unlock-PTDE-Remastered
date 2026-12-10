@@ -70,7 +70,7 @@ DWORD WINAPI worker(void*) {
         unsigned long timestamp = 0, image_size = 0;
         patches_supported_build(&timestamp, &image_size);
         LOG_ERROR("This DARKSOULS.exe (timestamp %08lX, image size %08lX) is not the build this mod supports: the "
-                  "current Steam version of Dark Souls: Prepare to Die Edition (the build of 2015-06-15, timestamp "
+                  "final version of Dark Souls: Prepare to Die Edition that was released on Steam June 15 2015 (timestamp "
                   "557F2FD0, image size 011C2000). Nothing of the game is changed%s%s: it runs as it does without the mod, with a notice drawn "
                   "over its first 60 seconds. "
                   "Older builds, the debug build and copies from outside Steam have their code at other addresses.",

@@ -279,8 +279,9 @@ void buildnotice_install(const char* mod) {
         if (MultiByteToWideChar(CP_UTF8, 0, mod, -1, wide, 128) > 0) name = wide;
     }
     g_lines = {name + L" is not running",
-               L"This DARKSOULS.exe is not the build the mod supports: the current Steam version",
-               L"of Dark Souls: Prepare to Die Edition. The game runs as it does without the mod."};
+               L"This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:",
+               L"Prepare to Die Edition that was released on Steam June 15 2015.",
+               L"The game runs as it does without the mod."};
     void** slot = import_slot();
     if (!slot) return;
     g_create = reinterpret_cast<CreateFn>(*slot);
