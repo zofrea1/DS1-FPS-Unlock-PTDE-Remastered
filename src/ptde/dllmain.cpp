@@ -185,6 +185,8 @@ DWORD WINAPI worker(void*) {
     if (patches_probe(settings)) {
         if (settings.fix_controller) {
             controller_install(settings);
+        } else if (settings.settings_menu) {
+            settingsmenu_watch_poll();
         }
         // Prepare to Co-op hooks SteamAPI_RunCallbacks itself and asks the guard (steamguard.h), but only while the
         // co-op is on: with it off the guard hooks the game's own Steam imports, as on its own.
@@ -222,8 +224,10 @@ DWORD WINAPI worker(void*) {
             borderless_start(settings.borderless == 2);
         }
     }
-    if (settings.hide_mouse_cursor) {
-        cursor_start();
+    // The window subclass: HideMouseCursor, and the key messages FPS Unlock Settings reads beside the game's own
+    // keyboard reads.
+    if (settings.hide_mouse_cursor || settings.settings_menu) {
+        cursor_start(settings.hide_mouse_cursor);
     }
     return 0;
 }

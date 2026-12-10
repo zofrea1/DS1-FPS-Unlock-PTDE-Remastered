@@ -16,6 +16,9 @@ void settingsmenu_present(IDirect3DDevice9* device);
 void settingsmenu_reset();
 // Every XInput read (xinput_proxy.cpp): takes the buttons for the page, and gives the game none while it is open.
 void settingsmenu_pad(unsigned long index, void* state, unsigned long result);
+// With FixController false: wraps the game's pad poll, so the page still gets the controller (and can keep it from
+// the game) when another mod supplies the game's XInput read.
+void settingsmenu_watch_poll();
 bool settingsmenu_is_open();
 void settingsmenu_set_open(bool open);  // RemoteControl `settings 0|1`
 

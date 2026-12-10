@@ -16,6 +16,10 @@ constexpr ULONGLONG kIdleMs = 2000;
 WNDPROC g_original = nullptr;
 HWND g_window = nullptr;
 bool g_hidden = false;
+bool g_hide = false;  // HideMouseCursor
+// The keys the window was told about (virtual key codes); written on the window's thread, read on the render thread.
+volatile unsigned char g_vk[256] = {};
+volatile LONG g_keys_told = 0;
 bool g_timer = false;
 POINT g_last{-1, -1};
 ULONGLONG g_moved = 0;
@@ -34,7 +38,27 @@ LRESULT CALLBACK cursor_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         g_moved = GetTickCount64();
     }
     switch (message) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (wp < 256) g_vk[wp] = 1;
+            if (InterlockedExchange(&g_keys_told, 1) == 0) {
+                LOG_INFO("FPS Unlock Settings: the game window's key messages are read too (first key seen)");
+            }
+            break;
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            if (wp < 256) g_vk[wp] = 0;
+            break;
+        case WM_KILLFOCUS:
+            for (auto& k : g_vk) k = 0;  // the key-up goes to the next window
+            break;
+        case WM_ACTIVATE:
+            if (LOWORD(wp) == WA_INACTIVE) {
+                for (auto& k : g_vk) k = 0;
+            }
+            break;
         case WM_MOUSEMOVE: {
+            if (!g_hide) break;
             const POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             if (p.x != g_last.x || p.y != g_last.y) {
                 g_last = p;
@@ -47,14 +71,14 @@ LRESULT CALLBACK cursor_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             break;
         }
         case WM_SETCURSOR:
-            if (g_hidden && LOWORD(lp) == HTCLIENT) {
+            if (g_hide && g_hidden && LOWORD(lp) == HTCLIENT) {
                 SetCursor(nullptr);
                 return TRUE;
             }
             break;
         case WM_TIMER:
             if (wp == kTimer) {
-                if (!g_hidden && GetTickCount64() - g_moved >= kIdleMs && GetForegroundWindow() == window &&
+                if (g_hide && !g_hidden && GetTickCount64() - g_moved >= kIdleMs && GetForegroundWindow() == window &&
                     pointer_in_client(window)) {
                     g_hidden = true;
                     SetCursor(nullptr);
@@ -98,26 +122,30 @@ DWORD WINAPI watch_thread(void*) {
         if (search.best && search.best_area >= 640 * 360) g_window = search.best;
     }
     if (!g_window) {
-        LOG_INFO("HideMouseCursor: the game window did not show up; the pointer is left alone");
+        LOG_INFO("The game window did not show up; the pointer and the window's key messages are left alone");
         return 0;
     }
     g_original = reinterpret_cast<WNDPROC>(
         SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&cursor_proc)));
     if (!g_original) {
-        LOG_ERROR("HideMouseCursor: could not subclass the game window (error %lu)", GetLastError());
+        LOG_ERROR("Could not subclass the game window (error %lu): %s", GetLastError(),
+                  g_hide ? "the pointer is not hidden" : "its key messages are not read");
         return 0;
     }
     // Wake the window so the timer starts even before the first mouse event.
     PostMessageW(g_window, WM_NULL, 0, 0);
-    LOG_INFO("HideMouseCursor: the pointer hides over the game after %llu s without moving", kIdleMs / 1000);
+    if (g_hide) LOG_INFO("HideMouseCursor: the pointer hides over the game after %llu s without moving", kIdleMs / 1000);
     return 0;
 }
 
 }  // namespace
 
-bool cursor_start() {
+bool cursor_start(bool hide) {
+    g_hide = hide;
     HANDLE h = CreateThread(nullptr, 0, &watch_thread, nullptr, 0, nullptr);
     if (!h) return false;
     CloseHandle(h);
     return true;
 }
+
+bool window_key(int vk) { return vk > 0 && vk < 256 && g_vk[vk] != 0; }

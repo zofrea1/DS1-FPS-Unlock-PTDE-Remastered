@@ -49,6 +49,11 @@ struct SettingsPageInput {
     bool (*key)(int vk) = nullptr;  // a key down, as the game reads its keyboard (virtual key codes; VK_SHIFT and
                                     // VK_CONTROL: either side)
     bool pad_opens = false;     // Y opens the page now (the game's PC settings screen is up)
+    // The controller's buttons come from another mod that also puts keyboard keys into them, by its own mapping
+    // (DSfix 3.0's DDTM Controller Fix: E is A, Space is B, Z and C are LB and RB). The page then follows that
+    // mapping: its own letter keys (Q and E for the pages) are off, and while a text row is typed the buttons do
+    // nothing (a letter would confirm or close it).
+    bool pad_has_keys = false;
 };
 
 // After the settings are read. key: the virtual key that opens the page (0 = none). blank(on): the game gets no

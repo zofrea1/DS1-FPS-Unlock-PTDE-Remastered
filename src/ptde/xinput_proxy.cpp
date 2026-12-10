@@ -147,7 +147,12 @@ const char* target_path() {
 
 }  // namespace
 
+volatile LONG g_reads = 0;
+
+LONG xinput_reads() { return g_reads; }
+
 DWORD xinput_get_state(DWORD index, void* state) {
+    InterlockedIncrement(&g_reads);
     ensure();
     DWORD result = pGetState ? pGetState(index, state) : kNotConnected;
     remote_pad(index, state, &result);

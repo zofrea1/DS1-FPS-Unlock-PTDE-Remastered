@@ -60,6 +60,7 @@ std::string g_edit;
 int g_edit_page = -1, g_edit_row = -1;  // the row being typed into
 bool g_was_key[0x5B] = {};
 bool g_was_space = false, g_was_minus = false;
+bool g_pad_keys = false;  // SettingsPageInput::pad_has_keys, as last given
 
 volatile LONG g_dirty = 1;
 std::wstring g_hint_words = L"Y: FPS Unlock Settings", g_hint_whole;  // settingspage_hint_line
@@ -544,8 +545,10 @@ void build_panel(int screen_w, int screen_h) {
         }
     }
     text(s, smallf, kGrey, K(40), H - K(52), W - K(80), K(34),
-         L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
-         L"Keys: arrows   Q/E page   Esc close",
+         g_pad_keys ? L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
+                      L"Keys: arrows   PgUp/PgDn page   Esc close"
+                    : L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
+                      L"Keys: arrows   Q/E page   Esc close",
          DT_CENTER | DT_SINGLELINE);
     DeleteObject(title);
     DeleteObject(tab);
@@ -628,8 +631,14 @@ void open_page(bool open) {
 
 void update_input(const SettingsPageInput& in) {
     const ULONGLONG now = GetTickCount64();
-    const uint16_t pad = in.pad;
-    const int lx = in.lx, ly = in.ly;
+    // pad_has_keys: while a text row is typed, the buttons are another mod's reading of the same keys.
+    const bool typed_pad = in.pad_has_keys && g_editing;
+    const uint16_t pad = typed_pad ? 0 : in.pad;
+    const int lx = typed_pad ? 0 : in.lx, ly = typed_pad ? 0 : in.ly;
+    if (g_pad_keys != in.pad_has_keys) {
+        g_pad_keys = in.pad_has_keys;
+        InterlockedExchange(&g_dirty, 1);  // the keys named at the bottom
+    }
     const bool kb = in.keyboard && in.key;
     auto key = [&in](int vk) { return in.key(vk); };
     const bool open = g_open != 0;
@@ -718,8 +727,9 @@ void update_input(const SettingsPageInput& in) {
     const bool down = (pad & kDown) || ly < -16000 || (kb && key(VK_DOWN));
     const bool left = (pad & kLeft) || lx < -16000 || (kb && key(VK_LEFT));
     const bool right = (pad & kRight) || lx > 16000 || (kb && key(VK_RIGHT));
-    const bool prev_page = (pad & kLB) || (kb && (key('Q') || key(VK_PRIOR)));
-    const bool next_page = (pad & kRB) || (kb && (key('E') || key(VK_NEXT)));
+    const bool letters = !in.pad_has_keys;
+    const bool prev_page = (pad & kLB) || (kb && ((letters && key('Q')) || key(VK_PRIOR)));
+    const bool next_page = (pad & kRB) || (kb && ((letters && key('E')) || key(VK_NEXT)));
     const bool confirm = (pad & kA) || (kb && key(VK_RETURN));
     if (pressed(4, prev_page, false, now)) {
         g_page = (g_page + static_cast<int>(g_pages.size()) - 1) % static_cast<int>(g_pages.size());

@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include "atoc.h"
+#include "cursor.h"
 #include "drawdist.h"
 #include "foliage.h"
 #include "footik.h"
@@ -13,7 +14,9 @@
 #include "limiter.h"
 #include "log.h"
 #include "menuscale.h"
+#include "remote.h"
 #include "resolution.h"
+#include "xinput_proxy.h"
 #include "dxgipresent.h"
 
 #include <d3d9.h>
@@ -32,9 +35,10 @@
 // Present (state saved and put back with a state block, the render target and depth buffer by hand). The PC settings
 // screen and the rest of the System menu (kSystemDialogs) are noticed by their Draw (slot 0x48, thiscall(dlg, dc), on
 // the game thread): while one draws, Y opens the page and a line at the bottom says so. The keys come from the
-// game's DirectInput keyboard state (inputcache.cpp; no GetAsyncKeyState in the release DLL), the controller from
-// every XInput read (xinput_proxy.cpp), and while the page is open (until every button is let go after closing) the
-// game gets neither.
+// game's DirectInput keyboard state (inputcache.cpp; no GetAsyncKeyState in the release DLL) and from the game
+// window's key messages (cursor.cpp), the controller from every XInput read (xinput_proxy.cpp) or, when the game's
+// read does not come through this DLL, from the game's pad poll itself (settingsmenu_watch_poll), and while the page
+// is open (until every button is let go after closing) the game gets neither.
 namespace {
 
 // The System menu (2026-11-25, the user: the hint "whenever the player is in the system menu", for more visibility):
@@ -77,6 +81,9 @@ bool page_offered() {
 // Diagnostics (a Steam Deck player saw neither the hint nor the page, 2026-11-25): the first time the PC settings
 // screen draws, the first controller buttons the page reads, and each way its drawing can fail, once.
 volatile LONG g_told_pcoption = 0, g_told_pad = 0;
+// The game's controller read was seen not to come through this DLL (settingsmenu_watch_poll): another mod supplies
+// it, and may put keyboard keys into it as buttons of its own choosing.
+volatile LONG g_told_poll = 0;
 volatile LONG g_told_fail[6] = {};
 
 void tell_fail(int i, const char* what, HRESULT hr) {
@@ -433,7 +440,10 @@ int dik_of(int vk) {
     }
 }
 
+// Either source: the game's own keyboard read, or what its window was told (another mod may give the game's read no
+// keys at all: DSfix 3.0's DDTM Controller Fix reads the keyboard itself).
 bool key(int vk) {
+    if (window_key(vk)) return true;
     if (vk == VK_SHIFT) return inputcache_key(0x2A) || inputcache_key(0x36);
     if (vk == VK_CONTROL) return inputcache_key(0x1D) || inputcache_key(0x9D);
     if (vk == VK_RETURN && inputcache_key(0x9C)) return true;  // the keypad's Enter
@@ -452,6 +462,7 @@ SettingsPageInput read_input() {
     in.keyboard = game_window_focused();
     in.key = key;
     in.pad_opens = page_offered();
+    in.pad_has_keys = g_told_poll != 0;
     if (in.pad && InterlockedExchange(&g_told_pad, 1) == 0) {
         LOG_INFO("FPS Unlock Settings: the controller's buttons reach the page (first seen: 0x%04X)", in.pad);
     }
@@ -508,6 +519,63 @@ void settingsmenu_present(IDirect3DDevice9* device) {
     const bool open = settingspage_is_open();
     const bool hint = !open && page_offered();
     if (open || hint) render(device, open, hint);
+}
+
+// The game's pad poll (PadDevice: the call at 0x643B5B, XInputGetState through the import's thunk). Another mod can
+// take that read away from this DLL: DSfix 3.0 (2026-12, with DDTMControllerFix.dll) sends the import's thunk to its
+// own code and puts a jump on this DLL's XInputGetState, so a controller read by SDL (a DualSense over Bluetooth) and
+// the keyboard it turns into pad buttons never passed xinput_get_state: Y did not open the page, and the page could not
+// keep the buttons from the game. The call itself is wrapped, whatever it calls: when the read did not pass
+// xinput_get_state, what the game is about to get is taken here instead. Only with FixController false (with it on, the
+// poll's call is controller.cpp's own, which reads through xinput_get_state).
+namespace {
+constexpr uint32_t kPadPollCall = 0x00643B5B;
+using PollFn = DWORD(WINAPI*)(DWORD, void*);
+PollFn g_poll_next = nullptr;
+
+DWORD WINAPI poll_watch(DWORD index, void* state) {
+    const LONG before = xinput_reads();
+    DWORD result = g_poll_next(index, state);
+    if (xinput_reads() == before) {
+        if (InterlockedExchange(&g_told_poll, 1) == 0) {
+            LOG_INFO("FPS Unlock Settings: the game's controller read does not come through this DLL's XInputGetState "
+                     "(another mod supplies it); the page takes the controller from the game's own poll");
+        }
+        remote_pad(index, state, &result);
+        settingsmenu_pad(index, state, result);
+    }
+    return result;
+}
+}  // namespace
+
+void settingsmenu_watch_poll() {
+    if (!settingspage_enabled()) return;
+    if (reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) != 0x400000) return;
+    uint8_t cur[5] = {};
+    __try {
+        std::memcpy(cur, reinterpret_cast<const void*>(kPadPollCall), sizeof(cur));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (cur[0] != 0xE8) {
+        LOG_INFO("FPS Unlock Settings: the game's pad poll is not the call expected at 0x643B5B; the controller is "
+                 "read through XInputGetState only");
+        return;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    const uint32_t target = kPadPollCall + 5 + static_cast<uint32_t>(rel);
+    const uint32_t mine = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&poll_watch));
+    if (target == mine) return;
+    g_poll_next = reinterpret_cast<PollFn>(target);
+    const int32_t to = static_cast<int32_t>(mine - (kPadPollCall + 5));
+    DWORD old = 0;
+    auto* site = reinterpret_cast<uint8_t*>(kPadPollCall);
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) return;
+    std::memcpy(site + 1, &to, 4);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    VirtualProtect(site, 5, old, &old);
+    LOG_INFO("FPS Unlock Settings: the game's pad poll is watched (0x643B5B, it called %08X)", target);
 }
 
 void settingsmenu_reset() {

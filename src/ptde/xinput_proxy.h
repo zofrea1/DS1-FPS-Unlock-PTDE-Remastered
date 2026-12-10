@@ -15,6 +15,10 @@
 // slot is empty or no real library could be loaded. `state` is 16 bytes.
 DWORD xinput_get_state(DWORD index, void* state);
 
+// How many times xinput_get_state has run. The game's pad poll compares it before and after its read: unchanged means
+// the read did not come through this DLL (another mod took the game's XInput import or this DLL's export over).
+LONG xinput_reads();
+
 // Real XInputGetCapabilities. Same return codes. `caps` is 20 bytes; byte 1 is the
 // device subtype. 1167 when the loaded library has no such export.
 DWORD xinput_get_caps(DWORD index, void* caps);
