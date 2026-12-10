@@ -422,6 +422,15 @@ constexpr SystemScreen kSystemScreens[] = {
 };
 constexpr int kScreenCount = sizeof(kSystemScreens) / sizeof(kSystemScreens[0]);
 volatile LONG* g_screen_counts = nullptr;  // one a screen (0 for a screen not found)
+// The start menu's row of tabs says itself what it is doing (FrpgMenuDlgStartTab; 2026-12-10, the user: after the
+// start menu was closed the hint stayed and Y still opened the page, "pressing Y when start is closed"). Seen with a
+// trace of the object against the buttons, as in Prepare to Die Edition (its +0xF4): +0x20C is 1 while the row itself
+// has the controls, from 8 ms after it opens; 0 from the press that opens one of its screens or closes the menu; 1
+// again ~40 ms after a screen is left. The object is freed within 10 ms of the closing press, so the word is copied
+// by the row's own thunk as it runs, never read from here.
+constexpr int32_t kStartTabOwn = 0x20C;
+volatile LONG* g_start_own = nullptr;
+ULONGLONG g_start_ran = 0;  // the last time the row ran
 LONG g_screen_seen_calls[kScreenCount] = {};
 LONG g_screen_report[kScreenCount] = {};
 ULONGLONG g_kind_seen[5] = {};  // by SystemScreen kind: the last time one of its screens ran
@@ -520,12 +529,14 @@ void** safe_find_vtable(const char* name) {
     }
 }
 
-// One page: a 16-byte thunk a screen, then their counts (+0x1000) and the original methods (+0x1400).
+// One page: a 32-byte thunk a screen, then their counts (+0x1000), the original methods (+0x1400) and, for the start
+// menu's row of tabs, its own word on whether it has the controls (+0x1800, kStartTabOwn).
 int hook_system_screens() {
     auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     if (!page) return 0;
     auto* counts = reinterpret_cast<volatile LONG*>(page + 0x1000);
     auto* originals = reinterpret_cast<void**>(page + 0x1400);
+    auto* start_own = reinterpret_cast<volatile LONG*>(page + 0x1800);
     void** slots[kScreenCount] = {};
     std::string found, missing;
     for (int i = 0; i < kScreenCount; ++i) {
@@ -537,7 +548,19 @@ int hook_system_screens() {
         if (i == 4) g_pc_vtable = vtable;  // `pcprobe`
         slots[i] = vtable + kScreenSlot;
         originals[i] = *slots[i];
-        uint8_t* code = page + i * 16;
+        uint8_t* code = page + i * 32;
+        if (kSystemScreens[i].kind == 3) {
+            // mov eax, [rcx+kStartTabOwn] ; mov [rip+to_own], eax (rax is free at a method's entry)
+            const int32_t to_own =
+                static_cast<int32_t>(reinterpret_cast<uint8_t*>(const_cast<LONG*>(start_own)) - (code + 12));
+            code[0] = 0x8B;
+            code[1] = 0x81;
+            std::memcpy(code + 2, &kStartTabOwn, 4);
+            code[6] = 0x89;
+            code[7] = 0x05;
+            std::memcpy(code + 8, &to_own, 4);
+            code += 12;
+        }
         const int32_t to_count =
             static_cast<int32_t>(reinterpret_cast<uint8_t*>(const_cast<LONG*>(&counts[i])) - (code + 7));
         const int32_t to_orig = static_cast<int32_t>(reinterpret_cast<uint8_t*>(&originals[i]) - (code + 13));
@@ -556,11 +579,12 @@ int hook_system_screens() {
     int hooked = 0;
     for (int i = 0; i < kScreenCount; ++i) {
         if (!slots[i] || !VirtualProtect(slots[i], sizeof(void*), PAGE_READWRITE, &old)) continue;
-        InterlockedExchangePointer(reinterpret_cast<void* volatile*>(slots[i]), page + i * 16);
+        InterlockedExchangePointer(reinterpret_cast<void* volatile*>(slots[i]), page + i * 32);
         VirtualProtect(slots[i], sizeof(void*), old, &old);
         ++hooked;
     }
     g_screen_counts = counts;
+    g_start_own = start_own;
     LOG_INFO("FPS Unlock Settings: the System menu's screens watched (slot %d of each): %s%s%s", kScreenSlot,
              found.c_str(), missing.empty() ? "" : "; not found: ", missing.c_str());
     return hooked;
@@ -1107,12 +1131,17 @@ void frame(int width, int height) {
         if (calls != g_screen_seen_calls[i]) {
             g_screen_seen_calls[i] = calls;
             g_kind_seen[kSystemScreens[i].kind] = now;
+            if (kSystemScreens[i].kind == 3) g_start_ran = now;
         }
     }
     // The hint shows and Y opens the page: in the System menu, on the title menu while the saved characters' list is
     // not up over it, and on the start menu while none of its screens is open.
     const auto up = [now](int kind) { return g_kind_seen[kind] && now - g_kind_seen[kind] < 300; };
-    const bool system_screen = up(0) || (up(1) && !up(2)) || (up(3) && !up(4));
+    // The start menu at once, by its row's own word: there while the row has the controls (so not under Inventory,
+    // Equipment or Status), and gone with the press that closes the menu. The row stops running with that press: 80
+    // ms without it is "closed" (five frames at 60 FPS), where the other screens keep their 300.
+    const bool start_menu = g_start_ran && now - g_start_ran < 80 && g_start_own && *g_start_own == 1;
+    const bool system_screen = up(0) || (up(1) && !up(2)) || start_menu;
     SettingsPageInput in;
     for (int i = 0; i < 4; ++i) {
         in.pad = static_cast<uint16_t>(in.pad | static_cast<uint16_t>(g_pad_buttons[i]));

@@ -79,6 +79,17 @@ using DrawFn = void*(__fastcall*)(void* dlg, void* edx, void* dc);
 DrawFn g_pcoption_draw = nullptr;  // the base class's Draw, the same for every one of them
 volatile LONGLONG g_dialog_seen[kDialogCount] = {};  // the last time each one drew
 volatile LONG g_told_title = 0, g_told_start = 0;
+// The start menu's row of tabs says itself what it is doing (FrpgMenuDlgStartTab, read as it draws; 2026-12-10, the
+// user: after the start menu was closed the hint stayed and Y still opened the page for about a second, "pressing Y
+// when start is closed". The row goes on drawing for ~0.45 s while it fades out, and 0.3 s more passed here before a
+// dialog counted as gone). Seen with a trace of the object against the buttons:
+//   +0xF4   1 while the row itself has the controls: from 5 ms after its first draw, 0 from the press that opens
+//           one of its screens or closes the menu, 1 again ~20 ms after a screen is left
+//   +0x114  low word 0x101 on the start menu alone, 0x100 under one of its screens, 0 from the press that closes
+//           the menu (and for ~5 ms on the way back from a screen)
+constexpr uintptr_t kStartTabOwn = 0xF4, kStartTabState = 0x114;
+volatile LONG g_start_own = 0;           // the row has the controls
+volatile LONGLONG g_start_closing = 0;   // since when it has said "closing" without a break; 0: it does not
 
 bool seen_kind(int kind, ULONGLONG now) {
     for (int i = 0; i < kDialogCount; ++i) {
@@ -91,9 +102,17 @@ bool seen_kind(int kind, ULONGLONG now) {
 // not up over it, and on the start menu while none of its screens is open.
 bool page_offered() {
     const ULONGLONG now = GetTickCount64();
+    // The start menu by its own word, at once: there while its row of tabs has the controls, gone with the press
+    // that closes it. The System menu's screens, opened from it, go with it too (60 ms of "closing": the row says
+    // so for a few ms on the way back from a screen as well). On the title screen there is no start menu.
+    const bool start = seen_kind(3, now);
+    const LONGLONG closing = g_start_closing;
+    if (start && closing && now - static_cast<ULONGLONG>(closing) >= 60) return false;
     if (seen_kind(0, now)) return true;
     if (seen_kind(1, now) && !seen_kind(2, now)) return true;
-    return seen_kind(3, now) && !seen_kind(4, now);
+    // (Inventory, Equipment and Status take the controls from the row, and give them back ~20 ms after they are
+    // left, while they still fade out: the row's word is enough, and brings the hint back at once.)
+    return start && g_start_own;
 }
 
 // Diagnostics (a Steam Deck player saw neither the hint nor the page, 2026-11-25): the first time the PC settings
@@ -123,6 +142,16 @@ void* __fastcall hk_pcoption_draw(void* dlg, void* edx, void* dc) {
             LOG_INFO("FPS Unlock Settings: the start menu is up: its hint is shown and Y opens the page");
         } else if (kind == 0 && InterlockedExchange(&g_told_pcoption, 1) == 0) {
             LOG_INFO("FPS Unlock Settings: the System menu is up: its hint is shown and Y opens the page");
+        }
+        if (kind == 3) {
+            const uint32_t* w = static_cast<const uint32_t*>(dlg);
+            const uint32_t own = w[kStartTabOwn / 4], state = w[kStartTabState / 4] & 0xFFFF;
+            InterlockedExchange(&g_start_own, own == 1);
+            if (own == 0 && state == 0) {
+                InterlockedCompareExchange64(&g_start_closing, now, 0);
+            } else {
+                InterlockedExchange64(&g_start_closing, 0);
+            }
         }
         break;
     }
