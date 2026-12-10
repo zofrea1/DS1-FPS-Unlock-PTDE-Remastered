@@ -12,3 +12,6 @@ extern "C" __declspec(dllexport) HRESULT WINAPI DirectInput8Create(
 // the game gets no keyboard or mouse input (while the page is open).
 bool proxy_key(int dik);
 void proxy_set_blank(bool on);
+// ChainDll: loads the other mod's renamed dinput8.dll named in the INI (once; also at the game's first
+// DirectInput8Create) and says in the log what happened. Call after the log is open.
+void proxy_chain_load();

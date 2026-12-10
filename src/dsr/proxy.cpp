@@ -2,11 +2,13 @@
 
 #include "extension.h"
 #include "log.h"
+#include "settings.h"
 #include "state.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace {
 
@@ -470,8 +472,67 @@ bool hook_interface(void* direct_input) {
     return false;
 }
 
-BOOL CALLBACK load_system(PINIT_ONCE, PVOID, PVOID*) {
-    wchar_t path[MAX_PATH];
+// ChainDll: another mod that is also a dinput8.dll (Remastered imports only that name, so two such mods cannot both
+// carry it). The other mod's file is renamed and named in the INI; this DLL loads it at start, and the game's
+// DirectInput8Create goes to it (it passes it on to Windows' own, as it would have under its own name), so both mods
+// are in the game. Loaded once: from the worker thread at start, or at the game's first DirectInput8Create if that
+// comes first.
+HMODULE g_chain = nullptr;
+CreateFn g_chain_create = nullptr;
+INIT_ONCE g_chain_once = INIT_ONCE_STATIC_INIT;
+wchar_t g_chain_path[MAX_PATH] = L"";
+DWORD g_chain_error = 0;
+int g_chain_state = 0;  // 0 not asked for, 1 loaded, 2 could not be loaded, 3 names this DLL itself
+
+BOOL CALLBACK load_chain(PINIT_ONCE, PVOID, PVOID*) {
+    HMODULE self = nullptr;
+    wchar_t own[MAX_PATH] = L"";
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&load_chain), &self) ||
+        !GetModuleFileNameW(self, own, MAX_PATH)) {
+        return TRUE;
+    }
+    std::string name;
+    settings_read_keys(own, [&name](const std::string& key, const std::string& value) {
+        if (key != "chaindll") return;
+        size_t a = 0, b = value.size();
+        while (a < b && (value[a] == ' ' || value[a] == '\t' || value[a] == '"')) ++a;
+        while (b > a && (value[b - 1] == ' ' || value[b - 1] == '\t' || value[b - 1] == '\r' || value[b - 1] == '"')) --b;
+        name = value.substr(a, b - a);
+    });
+    if (name.empty()) return TRUE;
+    wchar_t wide[MAX_PATH] = L"";
+    if (!MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide, MAX_PATH)) return TRUE;
+    // Beside this DLL unless a whole path is given.
+    if (wcschr(wide, L':') || wide[0] == L'\\') {
+        lstrcpynW(g_chain_path, wide, MAX_PATH);
+    } else {
+        lstrcpynW(g_chain_path, own, MAX_PATH);
+        wchar_t* slash = wcsrchr(g_chain_path, L'\\');
+        if (!slash || (slash - g_chain_path) + 1 + lstrlenW(wide) >= MAX_PATH) return TRUE;
+        lstrcpyW(slash + 1, wide);
+    }
+    if (_wcsicmp(g_chain_path, own) == 0) {
+        g_chain_state = 3;
+        return TRUE;
+    }
+    g_chain = LoadLibraryW(g_chain_path);
+    if (!g_chain) {
+        g_chain_error = GetLastError();
+        g_chain_state = 2;
+        return TRUE;
+    }
+    if (g_chain == self) {  // the same file under another spelling
+        g_chain = nullptr;
+        g_chain_state = 3;
+        return TRUE;
+    }
+    g_chain_create = reinterpret_cast<CreateFn>(GetProcAddress(g_chain, "DirectInput8Create"));
+    g_chain_state = 1;
+    return TRUE;
+}
+
+BOOL CALLBACK load_system(PINIT_ONCE, PVOID, PVOID*) {    wchar_t path[MAX_PATH];
     const UINT length = GetSystemDirectoryW(path, MAX_PATH);
     if (!length || length + 16 >= MAX_PATH) {
         return FALSE;
@@ -490,12 +551,36 @@ BOOL CALLBACK load_system(PINIT_ONCE, PVOID, PVOID*) {
 bool proxy_key(int dik) { return dik > 0 && dik < 256 && (g_keys[dik] & 0x80) != 0; }
 void proxy_set_blank(bool on) { g_blank.store(on ? 1 : 0, std::memory_order_release); }
 
+void proxy_chain_load() {
+    InitOnceExecuteOnce(&g_chain_once, load_chain, nullptr, nullptr);
+    char path[MAX_PATH * 3] = "";
+    WideCharToMultiByte(CP_UTF8, 0, g_chain_path, -1, path, sizeof(path), nullptr, nullptr);
+    switch (g_chain_state) {
+        case 1:
+            LOG_INFO("ChainDll: %s is loaded%s", path,
+                     g_chain_create ? "; the game's DirectInput8Create goes through it"
+                                    : " (it has no DirectInput8Create of its own; the game's goes to Windows')");
+            break;
+        case 2:
+            LOG_ERROR("ChainDll: %s could not be loaded (Win32=%lu); the other mod is not in the game", path,
+                      g_chain_error);
+            break;
+        case 3:
+            LOG_ERROR("ChainDll names this mod's own file (%s); rename the other mod's dinput8.dll and name that", path);
+            break;
+        default:
+            break;
+    }
+}
+
 extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE instance, DWORD version,
                                               const GUID* interface_id, void** output, void* outer) {
+    InitOnceExecuteOnce(&g_chain_once, load_chain, nullptr, nullptr);
     if (!InitOnceExecuteOnce(&g_once, load_system, nullptr, nullptr) || !g_create) {
         return E_FAIL;
     }
-    const HRESULT result = g_create(instance, version, interface_id, output, outer);
+    const CreateFn create = g_chain_create ? g_chain_create : g_create;
+    const HRESULT result = create(instance, version, interface_id, output, outer);
     if (SUCCEEDED(result) && output && *output && g_is_game.load(std::memory_order_acquire) != 0 &&
         !hook_interface(*output)) {
         LOG_ERROR("Could not watch DirectInput device creation (Win32=%lu)", GetLastError());

@@ -3,6 +3,7 @@
 #include "diag.h"
 #include "extension.h"
 #include "log.h"
+#include "proxy.h"
 #include "patches.h"
 #include "settings.h"
 #include "remote.h"
@@ -43,6 +44,7 @@ DWORD WINAPI worker(void*) {
     char exe_narrow[MAX_PATH];
     WideCharToMultiByte(CP_UTF8, 0, exe_path, -1, exe_narrow, MAX_PATH, nullptr, nullptr);
     LOG_INFO("EXE: %s", exe_narrow);
+    proxy_chain_load();
 
     Settings settings = settings_load(dll_path);
 #if !FPSU_DIAGNOSTICS
