@@ -503,8 +503,6 @@ void build_panel(int screen_w, int screen_h) {
             const bool sel = i == g_row;
             if (sel) fill(s, K(30), y, W - K(60), row_h - K(4), kSel);
             std::wstring label = tr(r.def.label);
-            text(s, rowf, kWhite, K(50), y, r.def.live ? W / 3 - K(60) : W / 2 - K(60), row_h - K(4), label.c_str(),
-                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             std::wstring value;
             if (r.def.text) {
                 // Shown only while it is typed (a password on a stream or a screenshot stays private).
@@ -519,8 +517,24 @@ void build_panel(int screen_w, int screen_h) {
                 value = std::wstring(sel ? L"\x2039  " : L"") + tr(r.choices[r.current].label) +
                         (sel ? L"  \x203A" : L"");
             }
-            // A live line's value may be long: it takes what the label leaves.
-            const int value_x = r.def.live ? W / 3 : W / 2;
+            // A live line's value may be long: it takes what the label leaves. A label longer than its share (a
+            // translation's) takes what a short value leaves.
+            int value_x = r.def.live ? W / 3 : W / 2;
+            int label_w = value_x - K(60);
+            {
+                HGDIOBJ was = SelectObject(s.dc, rowf);
+                SIZE ls{}, vs{};
+                GetTextExtentPoint32W(s.dc, label.c_str(), static_cast<int>(label.size()), &ls);
+                GetTextExtentPoint32W(s.dc, value.c_str(), static_cast<int>(value.size()), &vs);
+                SelectObject(s.dc, was);
+                const int room = W - K(100) - vs.cx - K(30);
+                if (!r.restart && ls.cx > label_w && room > label_w) {  // (the "restart" mark keeps its place)
+                    label_w = ls.cx < room ? ls.cx + K(4) : room;
+                    if (K(50) + label_w + K(20) > value_x) value_x = K(50) + label_w + K(20);
+                }
+            }
+            text(s, rowf, kWhite, K(50), y, label_w, row_h - K(4), label.c_str(),
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             text(s, rowf, sel ? kGold : r.def.live ? kLive : kWhite, value_x, y, W - value_x - K(50), row_h - K(4),
                  value.c_str(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             if (r.restart) {
@@ -548,12 +562,28 @@ void build_panel(int screen_w, int screen_h) {
                  DT_LEFT | DT_SINGLELINE);
         }
     }
-    text(s, smallf, kGrey, K(40), H - K(52), W - K(80), K(34),
-         g_pad_keys ? tr(L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
-                         L"Keys: arrows   PgUp/PgDn page   Esc close")
-                    : tr(L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
-                         L"Keys: arrows   Q/E page   Esc close"),
-         DT_CENTER | DT_SINGLELINE);
+    {
+        // The keys' line, at its own size when it fits (as it always was), else smaller: a translation's is longer
+        // (the Russian one lost both ends).
+        const std::wstring keys =
+            g_pad_keys ? tr(L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
+                            L"Keys: arrows   PgUp/PgDn page   Esc close")
+                       : tr(L"Controller: \x2191\x2193 choose   \x2190\x2192 change   LB/RB page   B close          "
+                            L"Keys: arrows   Q/E page   Esc close");
+        const int room = W - K(80), full = K(23), least = K(15);
+        HGDIOBJ was = SelectObject(s.dc, smallf);
+        for (int px = full;; --px) {
+            HFONT kf = px == full ? smallf : font(px, false);
+            SelectObject(s.dc, kf);
+            SIZE ks{};
+            GetTextExtentPoint32W(s.dc, keys.c_str(), static_cast<int>(keys.size()), &ks);
+            SelectObject(s.dc, was);
+            const bool fits = ks.cx <= room || px <= least;
+            if (fits) text(s, kf, kGrey, K(40), H - K(52), room, K(34), keys.c_str(), DT_CENTER | DT_SINGLELINE);
+            if (kf != smallf) DeleteObject(kf);
+            if (fits) break;
+        }
+    }
     DeleteObject(title);
     DeleteObject(tab);
     DeleteObject(rowf);

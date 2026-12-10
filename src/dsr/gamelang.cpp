@@ -14,9 +14,11 @@
 // Remastered's language. The game picks it once at start (+0xC99F0: Steam's language for the game matched against
 // its names, else Windows' language) and keeps its number at +0x1A25118, -1 until then. The number is read, never
 // asked for.
-//   1 English, 2 German, 3 French, 4 Spanish, 5 Italian, 6 Korean, 7 Traditional Chinese, 8 Simplified Chinese,
-//   0xA Polish, 0xB Russian, 0x11 Brazilian Portuguese, 0x14 Latin American Spanish; 0 is taken as Japanese (the
-//   one name the function's listing sets without a number of its own).
+//   0 English (and any name it does not know), 1 Japanese, 2 German, 3 French, 4 Spanish, 5 Italian, 6 Korean,
+//   7 Traditional Chinese, 8 Simplified Chinese, 0xA Polish, 0xB Russian, 0x11 Brazilian Portuguese, 0x14 Latin
+//   American Spanish. English and Japanese were the other way round here until the first run in the game
+//   (2026-12-10, GameLanguage = japanese: the game in Japanese said 1): "english" stores the zeroed register
+//   (+0xC9A73), and "japanese", the last name tried, stores its match as 1 or 0 (+0xC9CFC: sete bl).
 namespace {
 
 constexpr uintptr_t kLanguageRead = 0xC99FA;  // mov ebx, [rip+0x195B718]
@@ -28,7 +30,7 @@ const uint8_t* g_base = nullptr;
 
 const char* code_of(int id) {
     switch (id) {
-        case 0: return "ja";
+        case 1: return "ja";
         case 2: return "de";
         case 3: return "fr";
         case 4: return "es";

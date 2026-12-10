@@ -50,8 +50,14 @@ namespace {
 struct SystemDialog {
     uintptr_t vtable;
     const char* name;
-    int kind = 0;  // 0 the System menu, 1 the title screen's menu, 2 the saved characters' list
+    // 0 the System menu, 1 the title screen's menu, 2 the saved characters' list, 3 the start menu's tabs, 4 a screen
+    // opened from the start menu
+    int kind = 0;
 };
+// The start menu (the user, 2026-12-10: the hint there too, gone while Inventory, Equipment or Status is open and
+// back with the start menu). Its row of tabs, FrpgMenuDlgStartTab, draws for as long as the start menu is up, under
+// its screens too (seen with RemoteControl `dialogs`: alone on the start menu, with Inventory, with Equipment, with
+// IngameStatus, and with the System tab and its screens, where the hint stays).
 constexpr SystemDialog kSystemDialogs[] = {
     {0x011D0A1C, "the System tab"},        // FrpgMenuDlgSystem
     {0x011D251C, "Options"},               // FrpgMenuDlgEnvOption
@@ -61,21 +67,33 @@ constexpr SystemDialog kSystemDialogs[] = {
     {0x011D2C14, "Key settings"},          // FrpgMenuDlgKeyOption
     {0x011C28D4, "the title menu", 1},     // FrpgMenuDlgTitle
     {0x011C4094, "the saved characters", 2},  // FrpgMenuDlgProfileSelect
+    {0x011BF104, "the start menu", 3},     // FrpgMenuDlgStartTab
+    {0x011C4DEC, "Inventory", 4},          // FrpgMenuDlgInventory
+    {0x011B92F4, "Equipment", 4},          // FrpgMenuDlgEquipment
+    {0x011C4FA4, "Status", 4},             // FrpgMenuDlgIngameStatus
 };
+constexpr int kDialogCount = sizeof(kSystemDialogs) / sizeof(kSystemDialogs[0]);
 constexpr int kDrawSlot = 0x48 / 4;
 
 using DrawFn = void*(__fastcall*)(void* dlg, void* edx, void* dc);
 DrawFn g_pcoption_draw = nullptr;  // the base class's Draw, the same for every one of them
-volatile LONGLONG g_pcoption_seen = 0;  // the last time a System menu dialog drew
-volatile LONGLONG g_title_seen = 0, g_profiles_seen = 0;  // the title menu, the saved characters' list
-volatile LONG g_told_title = 0;
+volatile LONGLONG g_dialog_seen[kDialogCount] = {};  // the last time each one drew
+volatile LONG g_told_title = 0, g_told_start = 0;
 
-// The hint shows and Y opens the page: in the System menu, and on the title menu while the saved characters' list is
-// not up over it.
+bool seen_kind(int kind, ULONGLONG now) {
+    for (int i = 0; i < kDialogCount; ++i) {
+        if (kSystemDialogs[i].kind == kind && now - static_cast<ULONGLONG>(g_dialog_seen[i]) < 300) return true;
+    }
+    return false;
+}
+
+// The hint shows and Y opens the page: in the System menu, on the title menu while the saved characters' list is
+// not up over it, and on the start menu while none of its screens is open.
 bool page_offered() {
     const ULONGLONG now = GetTickCount64();
-    if (now - static_cast<ULONGLONG>(g_pcoption_seen) < 300) return true;
-    return now - static_cast<ULONGLONG>(g_title_seen) < 300 && now - static_cast<ULONGLONG>(g_profiles_seen) >= 300;
+    if (seen_kind(0, now)) return true;
+    if (seen_kind(1, now) && !seen_kind(2, now)) return true;
+    return seen_kind(3, now) && !seen_kind(4, now);
 }
 
 // Diagnostics (a Steam Deck player saw neither the hint nor the page, 2026-11-25): the first time the PC settings
@@ -94,23 +112,19 @@ void tell_fail(int i, const char* what, HRESULT hr) {
 
 void* __fastcall hk_pcoption_draw(void* dlg, void* edx, void* dc) {
     const uintptr_t table = *static_cast<uintptr_t*>(dlg);
-    int kind = 0;
-    for (const auto& d : kSystemDialogs) {
-        if (d.vtable == table) kind = d.kind;
-    }
     const LONGLONG now = static_cast<LONGLONG>(GetTickCount64());
-    if (kind == 1) {
-        InterlockedExchange64(&g_title_seen, now);
-        if (InterlockedExchange(&g_told_title, 1) == 0) {
+    for (int i = 0; i < kDialogCount; ++i) {
+        if (kSystemDialogs[i].vtable != table) continue;
+        InterlockedExchange64(&g_dialog_seen[i], now);
+        const int kind = kSystemDialogs[i].kind;
+        if (kind == 1 && InterlockedExchange(&g_told_title, 1) == 0) {
             LOG_INFO("FPS Unlock Settings: the title menu is up: its hint is shown and Y opens the page");
-        }
-    } else if (kind == 2) {
-        InterlockedExchange64(&g_profiles_seen, now);
-    } else {
-        InterlockedExchange64(&g_pcoption_seen, now);
-        if (InterlockedExchange(&g_told_pcoption, 1) == 0) {
+        } else if (kind == 3 && InterlockedExchange(&g_told_start, 1) == 0) {
+            LOG_INFO("FPS Unlock Settings: the start menu is up: its hint is shown and Y opens the page");
+        } else if (kind == 0 && InterlockedExchange(&g_told_pcoption, 1) == 0) {
             LOG_INFO("FPS Unlock Settings: the System menu is up: its hint is shown and Y opens the page");
         }
+        break;
     }
     return g_pcoption_draw(dlg, edx, dc);
 }
@@ -504,12 +518,23 @@ void settingsmenu_install(const wchar_t* ini_path, int key) {
     }
     char k[16] = "none";
     if (key >= VK_F1 && key <= VK_F24) std::snprintf(k, sizeof(k), "F%d", key - VK_F1 + 1);
-    LOG_INFO("FPS Unlock Settings: open with %s, or Y on a controller anywhere in the System menu and on the title "
-             "menu (%d of %d of their screens)%s", k, hooked, static_cast<int>(sizeof(kSystemDialogs) / sizeof(kSystemDialogs[0])),
+    LOG_INFO("FPS Unlock Settings: open with %s, or Y on a controller on the start menu, anywhere in the System menu "
+             "and on the title menu (%d of %d of their screens)%s", k, hooked, static_cast<int>(sizeof(kSystemDialogs) / sizeof(kSystemDialogs[0])),
              hooked ? "" : " (not found: the key only)");
 }
 
 bool settingsmenu_enabled() { return settingspage_enabled(); }
+
+// RemoteControl `dialogs`: the watched dialogs that drew in the last 300 ms.
+void settingsmenu_dialogs(char* out, int size) {
+    const ULONGLONG now = GetTickCount64();
+    std::string line;
+    for (int i = 0; i < kDialogCount; ++i) {
+        if (now - static_cast<ULONGLONG>(g_dialog_seen[i]) < 300) line += std::string(" [") + kSystemDialogs[i].name + "]";
+    }
+    std::snprintf(out, size, "dialogs:%s; page %s", line.empty() ? " none" : line.c_str(),
+                  page_offered() ? "offered" : "not offered");
+}
 void settingsmenu_set_open(bool open) { settingspage_set_open(open); }
 bool settingsmenu_is_open() { return settingspage_is_open(); }
 

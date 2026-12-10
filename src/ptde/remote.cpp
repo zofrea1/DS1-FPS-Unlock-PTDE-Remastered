@@ -2696,6 +2696,13 @@ std::vector<uintptr_t> g_chrs_found;  // the "chrs" command's characters
 bool run_more(const std::vector<std::string>& t) {
     const std::string& c = t[0];
     auto num = [&](size_t k, long dflt) { return k < t.size() ? std::strtol(t[k].c_str(), nullptr, 0) : dflt; };
+    if (c == "dialogs") {
+        // dialogs: the watched menu dialogs drawing now, and whether FPS Unlock Settings is offered there.
+        char line[512];
+        settingsmenu_dialogs(line, sizeof(line));
+        out("%s", line);
+        return true;
+    }
     if (c == "presents") {
         // presents MS: record when each Present returns for MS ms; presents (alone): the gaps between them (median,
         // 99th, max) and every gap over 2.5x the median and 12 ms, timed from the last `track` start (trk lines).

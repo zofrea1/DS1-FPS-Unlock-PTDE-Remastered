@@ -21,6 +21,7 @@ void settingsmenu_pad(unsigned long index, void* state, unsigned long result);
 void settingsmenu_watch_poll();
 bool settingsmenu_is_open();
 void settingsmenu_set_open(bool open);  // RemoteControl `settings 0|1`
+void settingsmenu_dialogs(char* out, int size);  // RemoteControl `dialogs`: the watched dialogs drawing now
 
 // The rows of a page (SettingsMenuRow, SettingsMenuChoice) are settingspage.h's. A bundled mod (Prepare to Co-op
 // Edition) adds a page of its own.

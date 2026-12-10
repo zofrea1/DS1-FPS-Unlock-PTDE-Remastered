@@ -398,8 +398,13 @@ constexpr int kScreenSlot = 16;
 struct SystemScreen {
     const char* rtti;
     const char* what;
-    int kind = 0;  // 0 the System menu, 1 the title screen's menu, 2 the saved characters' list
+    // 0 the System menu, 1 the title screen's menu, 2 the saved characters' list, 3 the start menu's tabs, 4 a screen
+    // opened from the start menu
+    int kind = 0;
 };
+// The start menu (the user, 2026-12-10: the hint there too, gone while Inventory, Equipment or Status is open and
+// back with the start menu), as in Prepare to Die Edition (src/ptde/settingsmenu.cpp): its row of tabs is
+// FrpgMenuDlgStartTab, up for as long as the start menu is, under its screens too.
 constexpr SystemScreen kSystemScreens[] = {
     {".?AVFrpgMenuDlgSystem@NS_FRPG@@", "System list"},
     {".?AVFrpgMenuDlgEnvOption@NS_FRPG@@", "game options"},
@@ -410,13 +415,16 @@ constexpr SystemScreen kSystemScreens[] = {
     {".?AVFrpgMenuDlgNetworkOption@NS_FRPG@@", "network"},
     {".?AVFrpgMenuDlgTitle@NS_FRPG@@", "title menu", 1},
     {".?AVFrpgMenuDlgProfileSelect@NS_FRPG@@", "saved characters", 2},
+    {".?AVFrpgMenuDlgStartTab@NS_FRPG@@", "start menu", 3},
+    {".?AVFrpgMenuDlgInventory@NS_FRPG@@", "inventory", 4},
+    {".?AVFrpgMenuDlgEquipment@NS_FRPG@@", "equipment", 4},
+    {".?AVFrpgMenuDlgIngameStatus@NS_FRPG@@", "status", 4},
 };
 constexpr int kScreenCount = sizeof(kSystemScreens) / sizeof(kSystemScreens[0]);
 volatile LONG* g_screen_counts = nullptr;  // one a screen (0 for a screen not found)
 LONG g_screen_seen_calls[kScreenCount] = {};
 LONG g_screen_report[kScreenCount] = {};
-ULONGLONG g_title_seen = 0, g_profiles_seen = 0;
-ULONGLONG g_screen_seen = 0;
+ULONGLONG g_kind_seen[5] = {};  // by SystemScreen kind: the last time one of its screens ran
 
 const uint8_t* find_bytes(const uint8_t* from, const uint8_t* to, const void* what, size_t n) {
     const auto* w = static_cast<const uint8_t*>(what);
@@ -1098,15 +1106,13 @@ void frame(int width, int height) {
         const LONG calls = g_screen_counts[i];
         if (calls != g_screen_seen_calls[i]) {
             g_screen_seen_calls[i] = calls;
-            const int kind = kSystemScreens[i].kind;
-            (kind == 1 ? g_title_seen : kind == 2 ? g_profiles_seen : g_screen_seen) = now;
+            g_kind_seen[kSystemScreens[i].kind] = now;
         }
     }
-    // The hint shows and Y opens the page: in the System menu, and on the title menu while the saved characters' list
-    // is not up over it.
-    const bool system_screen =
-        (g_screen_seen && now - g_screen_seen < 300) ||
-        (g_title_seen && now - g_title_seen < 300 && !(g_profiles_seen && now - g_profiles_seen < 300));
+    // The hint shows and Y opens the page: in the System menu, on the title menu while the saved characters' list is
+    // not up over it, and on the start menu while none of its screens is open.
+    const auto up = [now](int kind) { return g_kind_seen[kind] && now - g_kind_seen[kind] < 300; };
+    const bool system_screen = up(0) || (up(1) && !up(2)) || (up(3) && !up(4));
     SettingsPageInput in;
     for (int i = 0; i < 4; ++i) {
         in.pad = static_cast<uint16_t>(in.pad | static_cast<uint16_t>(g_pad_buttons[i]));
@@ -1170,7 +1176,7 @@ void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
     const int key_vk = settings.settings_menu_key;
     if (key_vk >= VK_F1 && key_vk <= VK_F24) std::snprintf(k, sizeof(k), "F%d", key_vk - VK_F1 + 1);
     LOG_INFO("FPS Unlock Settings: open with %s%s%s", k,
-             pad && pc ? ", or Y on a controller in the System menu" : "",
+             pad && pc ? ", or Y on a controller on the start menu, in the System menu and on the title menu" : "",
              !pad ? " (the controller's import was not found: keyboard only)"
              : !pc ? " (the System menu's screens were not found: the key only)"
                    : "");
