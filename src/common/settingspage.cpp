@@ -431,6 +431,7 @@ float scale(int screen_w, int screen_h) {
 }
 
 void build_panel(int screen_w, int screen_h) {
+    const LangPage own_text;  // drawn with a Windows font: the INI's Language (lang.h)
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     const float k = scale(screen_w, screen_h);
     auto K = [k](int v) { return static_cast<int>(v * k + 0.5f); };
@@ -593,6 +594,7 @@ void build_panel(int screen_w, int screen_h) {
 }
 
 void build_hint(int screen_w, int screen_h, const wchar_t* line) {
+    const LangPage own_text;
     const float k = scale(screen_w, screen_h);
     auto K = [k](int v) { return static_cast<int>(v * k + 0.5f); };
     const int H = K(44);
@@ -868,6 +870,7 @@ void settingspage_set_hint_words(const wchar_t* words) {
 
 const wchar_t* settingspage_hint_line() {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    const LangPage own_text;
     // Made each time: the language may have been set since.
     g_hint_whole = tr(g_hint_words.c_str());
     if (g_key >= VK_F1 && g_key <= VK_F12) {

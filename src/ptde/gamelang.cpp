@@ -23,6 +23,18 @@ constexpr uintptr_t kLanguage = 0x012E3CB0;
 constexpr uint8_t kLanguageFnExpect[5] = {0xA1, 0xB0, 0x3C, 0x2E, 0x01};  // mov eax, [0x12E3CB0]
 
 std::wstring g_dir;
+const char* g_asked = nullptr;  // the INI's Language, when it names one
+
+// Whether text in language `asked` can be drawn by the game running in language `game`: the same one, or the two
+// Spanish ones (the same letters). Any other pair loses letters in the game's font (lang.h).
+bool game_draws(const char* asked, const char* game) {
+    if (std::strcmp(asked, game) == 0) return true;
+    const auto spanish = [](const char* c) { return std::strcmp(c, "es") == 0 || std::strcmp(c, "es-419") == 0; };
+    if (spanish(asked) && spanish(game)) return true;
+    // Brazilian Portuguese, which this game does not ship, on the English game: its font drew every letter of it in
+    // the message box (2026-12-10: a-tilde, o-tilde, c-cedilla and the accented vowels).
+    return std::strcmp(asked, "pt-BR") == 0 && std::strcmp(game, "en") == 0;
+}
 bool g_known_build = false;
 
 const char* code_of(int id) {
@@ -46,7 +58,13 @@ DWORD WINAPI watch(void*) {
         const int id = *reinterpret_cast<const volatile int*>(kLanguage);
         if (id != -1) {
             LOG_INFO("Language: the game runs in its language %d", id);
-            lang_set(code_of(id), g_dir.c_str());
+            const char* game = code_of(id);
+            if (g_asked && !game_draws(g_asked, game)) {
+                LOG_INFO("Language: the INI's Language (%s) is used for the mod's own page; the text the game draws "
+                         "stays in the game's language (%s), as its font lacks the other's letters",
+                         g_asked, game);
+            }
+            lang_set(g_asked && game_draws(g_asked, game) ? g_asked : game, g_dir.c_str());
             settingspage_refresh();
             return 0;
         }
@@ -61,9 +79,9 @@ DWORD WINAPI watch(void*) {
 void gamelang_init(const char* override_name, const wchar_t* game_dir) {
     g_dir = game_dir ? game_dir : L"";
     if (const char* code = lang_from_name(override_name)) {
-        LOG_INFO("Language: the INI's Language key decides (%s)", override_name);
-        lang_set(code, g_dir.c_str());
-        return;
+        LOG_INFO("Language: the INI's Language key names %s (%s)", code, override_name);
+        g_asked = code;
+        lang_set_page(code, g_dir.c_str());
     }
     __try {
         g_known_build = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) == 0x400000 &&

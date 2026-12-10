@@ -19,25 +19,36 @@ extern const LangBlob kFpsUnlockLang[];  // lang_data.cpp
 namespace {
 
 std::mutex g_lock;
-// English -> translation. An entry, once in, is never changed or removed (the file is read first and the built-in
-// lines only fill what it left), and a change of language moves the old table to g_retired: a pointer tr() once gave
-// stays valid.
-std::unordered_map<std::wstring, std::wstring>* g_table = nullptr;
-std::vector<std::unordered_map<std::wstring, std::wstring>*> g_retired;
-std::vector<const LangBlob*> g_sets;
-// The templates of the table (keys with {}), split at their holes: tr_line. Longest fixed text first.
+// The templates of a table (keys with {}), split at their holes: tr_line. Longest fixed text first.
 struct Template {
     const std::wstring* key;
     const std::wstring* to;
     std::vector<std::wstring> parts;  // holes + 1
     size_t fixed = 0;                 // letters outside the holes
 };
-std::vector<Template> g_templates;
-bool g_templates_made = false;
-char g_code[12] = "en";
+// One language's text. English -> translation: an entry, once in, is never changed or removed (the file is read first
+// and the built-in lines only fill what it left), and a change of language moves the old table to g_retired: a
+// pointer tr() once gave stays valid.
+struct Lang {
+    std::unordered_map<std::wstring, std::wstring>* table = nullptr;
+    std::vector<Template> templates;
+    bool templates_made = false;
+    char code[12] = "en";
+    bool set = false;
+};
+// g_game: the language of all text, and the only one unless the INI names another. g_page: the INI's, for the text
+// the mod draws with a font of its own (lang_set_page), used inside a LangPage scope while g_split.
+Lang g_game, g_page;
+bool g_split = false;
+std::vector<std::unordered_map<std::wstring, std::wstring>*> g_retired;
+std::vector<const LangBlob*> g_sets;
 std::wstring g_dir;
-bool g_set = false;
 volatile LONG g_generation = 0;
+// How deep this thread is in LangPage scopes (a TLS slot: the 32-bit DLL keeps clear of thread_local).
+DWORD g_page_slot = TlsAlloc();
+
+bool in_page() { return g_page_slot != TLS_OUT_OF_INDEXES && TlsGetValue(g_page_slot) != nullptr; }
+Lang& cur() { return g_split && g_page.set && in_page() ? g_page : g_game; }
 
 std::wstring widen(const char* s, size_t n) {
     if (!n) return std::wstring();
@@ -63,7 +74,7 @@ std::wstring unescape(const std::wstring& s) {
 }
 
 // One file's pairs into the table. Returns how many.
-int load_text(const char* text, size_t size) {
+int load_text(Lang& L, const char* text, size_t size) {
     if (size >= 3 && static_cast<unsigned char>(text[0]) == 0xEF && static_cast<unsigned char>(text[1]) == 0xBB &&
         static_cast<unsigned char>(text[2]) == 0xBF) {
         text += 3;
@@ -85,9 +96,9 @@ int load_text(const char* text, size_t size) {
             } else if (text[at] == '=' && have) {
                 std::wstring to = unescape(widen(text + at + 2, e - at - 2));
                 if (!to.empty() && !english.empty()) {
-                    if (g_table->emplace(english, std::move(to)).second) {
+                    if (L.table->emplace(english, std::move(to)).second) {
                         ++count;
-                        g_templates_made = false;
+                        L.templates_made = false;
                     }
                 }
                 have = false;
@@ -98,18 +109,18 @@ int load_text(const char* text, size_t size) {
     return count;
 }
 
-int load_blobs(const LangBlob* blobs) {
+int load_blobs(Lang& L, const LangBlob* blobs) {
     int n = 0;
     for (const LangBlob* b = blobs; b && b->code; ++b) {
-        if (std::strcmp(b->code, g_code) == 0) n += load_text(reinterpret_cast<const char*>(b->text), b->size);
+        if (std::strcmp(b->code, L.code) == 0) n += load_text(L, reinterpret_cast<const char*>(b->text), b->size);
     }
     return n;
 }
 
-int load_file() {
+int load_file(Lang& L) {
     if (g_dir.empty()) return -1;
     wchar_t name[16] = L"";
-    for (size_t i = 0; g_code[i] && i < 11; ++i) name[i] = static_cast<wchar_t>(g_code[i]);
+    for (size_t i = 0; L.code[i] && i < 11; ++i) name[i] = static_cast<wchar_t>(L.code[i]);
     const std::wstring path = g_dir + L"Translations\\" + name + L".txt";
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0,
                            nullptr);
@@ -120,14 +131,14 @@ int load_file() {
     const BOOL ok = text.empty() || ReadFile(f, &text[0], static_cast<DWORD>(text.size()), &got, nullptr);
     CloseHandle(f);
     if (!ok) return -1;
-    return load_text(text.data(), got);
+    return load_text(L, text.data(), got);
 }
 
-void make_templates() {
-    g_templates.clear();
-    g_templates_made = true;
-    if (!g_table) return;
-    for (const auto& kv : *g_table) {
+void make_templates(Lang& L) {
+    L.templates.clear();
+    L.templates_made = true;
+    if (!L.table) return;
+    for (const auto& kv : *L.table) {
         if (kv.first.find(L"{}") == std::wstring::npos) continue;
         Template t;
         t.key = &kv.first;
@@ -140,9 +151,9 @@ void make_templates() {
             if (hole == std::wstring::npos) break;
             pos = hole + 2;
         }
-        if (t.fixed >= 4) g_templates.push_back(std::move(t));  // "{}: {}" and the like would match anything
+        if (t.fixed >= 4) L.templates.push_back(std::move(t));  // "{}: {}" and the like would match anything
     }
-    std::sort(g_templates.begin(), g_templates.end(),
+    std::sort(L.templates.begin(), L.templates.end(),
               [](const Template& a, const Template& b) { return a.fixed != b.fixed ? a.fixed > b.fixed : *a.key < *b.key; });
 }
 
@@ -208,15 +219,45 @@ const Name kNames[] = {
     {"zh-cn", "zh-CN"}, {"schinese", "zh-CN"},
 };
 
+// Makes L the language `known` (g_lock held). False when it is that already.
+bool set_lang(Lang& L, const char* known, int* built_in, int* from_file) {
+    bool has_own = false;
+    for (const LangBlob* b : g_sets) has_own = has_own || b == kFpsUnlockLang;
+    if (!has_own) g_sets.insert(g_sets.begin(), kFpsUnlockLang);
+    if (L.set && std::strcmp(L.code, known) == 0) return false;
+    if (L.table) g_retired.push_back(L.table);
+    L.table = new std::unordered_map<std::wstring, std::wstring>();
+    L.templates.clear();
+    L.templates_made = false;
+    lstrcpynA(L.code, known, sizeof(L.code));
+    L.set = true;
+    InterlockedIncrement(&g_generation);
+    *from_file = load_file(L);  // first: its lines win. English too: a file may reword the mod's own text
+    if (std::strcmp(L.code, "en") != 0) {
+        for (const LangBlob* b : g_sets) *built_in += load_blobs(L, b);
+    }
+    return true;
+}
+
+void report(const char* what, const char* known, int built_in, int from_file) {
+    if (from_file >= 0) {
+        LOG_INFO("%s: %s (%d lines built in, %d from Translations\\%s.txt)", what, known, built_in, from_file, known);
+    } else {
+        LOG_INFO("%s: %s (%d lines built in)", what, known, built_in);
+    }
+}
+
 }  // namespace
 
 void lang_register(const LangBlob* blobs) {
     std::lock_guard<std::mutex> lock(g_lock);
-    for (const LangBlob* s : g_sets) {
-        if (s == blobs) return;
+    for (const LangBlob* b : g_sets) {
+        if (b == blobs) return;
     }
     g_sets.push_back(blobs);
-    if (g_set && g_table && std::strcmp(g_code, "en") != 0) load_blobs(blobs);  // the file's lines are in already
+    // (the file's lines are in already)
+    if (g_game.set && g_game.table && std::strcmp(g_game.code, "en") != 0) load_blobs(g_game, blobs);
+    if (g_page.set && g_page.table && std::strcmp(g_page.code, "en") != 0) load_blobs(g_page, blobs);
     InterlockedIncrement(&g_generation);
 }
 
@@ -226,61 +267,78 @@ void lang_set(const char* code, const wchar_t* game_dir) {
     int built_in = 0, from_file = -1;
     {
         std::lock_guard<std::mutex> lock(g_lock);
-        bool has_own = false;
-        for (const LangBlob* s : g_sets) has_own = has_own || s == kFpsUnlockLang;
-        if (!has_own) g_sets.insert(g_sets.begin(), kFpsUnlockLang);
         if (game_dir) g_dir = game_dir;
-        if (g_set && std::strcmp(g_code, known) == 0) return;
-        if (g_table) g_retired.push_back(g_table);
-        g_table = new std::unordered_map<std::wstring, std::wstring>();
-        g_templates.clear();
-        g_templates_made = false;
-        lstrcpynA(g_code, known, sizeof(g_code));
-        g_set = true;
-        InterlockedIncrement(&g_generation);
-        from_file = load_file();  // first: its lines win. English too: a file may reword the mod's own text
-        if (std::strcmp(g_code, "en") != 0) {
-            for (const LangBlob* s : g_sets) built_in += load_blobs(s);
+        if (!set_lang(g_game, known, &built_in, &from_file)) return;
+    }
+    report("Language", known, built_in, from_file);
+}
+
+void lang_set_page(const char* code, const wchar_t* game_dir) {
+    const char* known = lang_from_name(code);
+    int built_in = 0, from_file = -1;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        if (game_dir) g_dir = game_dir;
+        if (!known) {
+            if (g_split) InterlockedIncrement(&g_generation);
+            g_split = false;
+            return;
+        }
+        const bool was = g_split;
+        g_split = true;
+        if (!set_lang(g_page, known, &built_in, &from_file)) {
+            if (!was) InterlockedIncrement(&g_generation);
+            return;
         }
     }
-    if (from_file >= 0) {
-        LOG_INFO("Language: %s (%d lines built in, %d from Translations\\%s.txt)", known, built_in, from_file, known);
-    } else {
-        LOG_INFO("Language: %s (%d lines built in)", known, built_in);
+    report("Language of the mod's own page", known, built_in, from_file);
+}
+
+LangPage::LangPage() {
+    if (g_page_slot != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_page_slot, reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(TlsGetValue(g_page_slot)) + 1));
+    }
+}
+LangPage::~LangPage() {
+    if (g_page_slot != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_page_slot, reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(TlsGetValue(g_page_slot)) - 1));
     }
 }
 
-const char* lang_code() { return g_code; }
+const char* lang_code() { return cur().code; }
 
 unsigned lang_generation() { return static_cast<unsigned>(g_generation); }
 
 const wchar_t* tr(const wchar_t* english) {
-    if (!english || !g_table) return english;
+    if (!english) return english;
     std::lock_guard<std::mutex> lock(g_lock);
-    if (g_table->empty()) return english;
-    const auto it = g_table->find(english);
-    return it == g_table->end() ? english : it->second.c_str();
+    Lang& L = cur();
+    if (!L.table || L.table->empty()) return english;
+    const auto it = L.table->find(english);
+    return it == L.table->end() ? english : it->second.c_str();
 }
 
 std::wstring tr_line(const std::wstring& english) {
-    if (!g_table || english.empty()) return english;
+    if (english.empty()) return english;
     std::lock_guard<std::mutex> lock(g_lock);
-    if (g_table->empty()) return english;
-    const auto it = g_table->find(english);
-    if (it != g_table->end()) return it->second;
-    if (!g_templates_made) make_templates();
+    Lang& L = cur();
+    if (!L.table || L.table->empty()) return english;
+    const auto it = L.table->find(english);
+    if (it != L.table->end()) return it->second;
+    if (!L.templates_made) make_templates(L);
     std::vector<std::wstring> args;
-    for (const Template& t : g_templates) {
+    for (const Template& t : L.templates) {
         if (match(t, english, &args)) return fill(*t.to, args);
     }
     return english;
 }
 
 const wchar_t* lang_font(const wchar_t* usual) {
-    if (std::strcmp(g_code, "ja") == 0) return L"Yu Gothic UI";
-    if (std::strcmp(g_code, "ko") == 0) return L"Malgun Gothic";
-    if (std::strcmp(g_code, "zh-TW") == 0) return L"Microsoft JhengHei UI";
-    if (std::strcmp(g_code, "zh-CN") == 0) return L"Microsoft YaHei UI";
+    const char* code = cur().code;
+    if (std::strcmp(code, "ja") == 0) return L"Yu Gothic UI";
+    if (std::strcmp(code, "ko") == 0) return L"Malgun Gothic";
+    if (std::strcmp(code, "zh-TW") == 0) return L"Microsoft JhengHei UI";
+    if (std::strcmp(code, "zh-CN") == 0) return L"Microsoft YaHei UI";
     return usual;
 }
 

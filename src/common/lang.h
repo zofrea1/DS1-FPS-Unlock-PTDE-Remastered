@@ -11,7 +11,11 @@
 // is read after them: its lines replace or add to the built-in ones, so a translation can be corrected or a language
 // added without a new build.
 //
-// The language is the game's own (each game says which it runs in), or the INI's Language key.
+// The language is the game's own (each game says which it runs in). The INI's Language key names another for the text
+// the mod draws with a font of its own (the settings page, its hint line, the co-op's own boxes): a Windows font has
+// every language's letters. Text the game draws (the message box, item texts, dialogs) is drawn with the font the
+// game loaded for its own language, which lacks the letters of most others (Japanese on an English game: the kana
+// without the kanji), so that text stays in the game's language unless the two share their letters (gamelang.cpp).
 //
 // A translation file (UTF-8), pairs of lines:
 //     > English text, exactly as in the mod (\n for a line break, \\ for a backslash, \s for a space at the
@@ -34,6 +38,19 @@ void lang_register(const LangBlob* blobs);
 // Chooses the language: CODE as above (anything else, or "en": English). game_dir (with the final backslash) is where
 // Translations\<code>.txt is looked for. Called once the game's language is known; again only to change it.
 void lang_set(const char* code, const wchar_t* game_dir);
+
+// The language of the text the mod draws itself, when it is to differ from lang_set's: CODE as above, or nullptr for
+// none (lang_set's language everywhere). It is used by tr, tr_line, lang_code and lang_font inside a LangPage scope.
+void lang_set_page(const char* code, const wchar_t* game_dir);
+
+// While one lives on a thread, that thread's text is the page's (lang_set_page): around the drawing of the mod's own
+// text, and everything it calls for its words. Scopes nest.
+struct LangPage {
+    LangPage();
+    ~LangPage();
+    LangPage(const LangPage&) = delete;
+    LangPage& operator=(const LangPage&) = delete;
+};
 
 // The current language's code ("en" until lang_set).
 const char* lang_code();
