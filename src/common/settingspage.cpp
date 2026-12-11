@@ -79,7 +79,7 @@ ULONGLONG g_row_handed = 0;
 void settle_row(const Page& p) {
     const int chosen = g_row;
     g_row = nearest_row(p, g_row);
-    if (g_row != chosen) g_row_handed = GetTickCount64();
+    if (g_row != chosen) ++g_row_handed;
 }
 bool g_editing = false;
 std::string g_edit;
@@ -674,8 +674,10 @@ constexpr uint16_t kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008
 struct Held {
     bool down = false;
     ULONGLONG since = 0, next = 0;
+    bool ignore = false;  // down when its row went away: nothing more from it until it comes up
 };
 Held g_held[16];
+ULONGLONG g_row_handed_seen = 0;  // the g_row_handed the input last acted on
 // The page's key went down while Ctrl was held: ignored until it is let go (Prepare to Co-op's keys are Ctrl+F1 to
 // Ctrl+F4, and F1 is this page's key by default: Ctrl+F1, hosting, opened the page too).
 bool g_key_with_ctrl = false;
@@ -685,8 +687,10 @@ bool pressed(int i, bool down, bool repeats, ULONGLONG now) {
     Held& h = g_held[i];
     if (!down) {
         h.down = false;
+        h.ignore = false;
         return false;
     }
+    if (h.ignore) return false;
     if (!h.down) {
         h.down = true;
         h.since = now;
@@ -831,11 +835,16 @@ void update_input(const SettingsPageInput& in) {
     Page& page = g_pages[g_page];
     const int rows = static_cast<int>(page.rows.size());
     if (rows > 0) {
-        // A chosen row that went away hands the choice to its neighbour: a press held at that moment (a repeat of
-        // up, down, left or right, or A) was meant for the row that is gone, so presses do nothing for a moment
-        // after. Nor does any press while no row of the page is there.
+        // A chosen row that went away hands the choice to its neighbour: a control held at that moment (up, down,
+        // left, right or A) was meant for the row that is gone, so it does nothing more until it is let go; a new
+        // press acts at once (review of 2026-12-11: a 250 ms pause swallowed taps and let a held repeat through).
+        // Nor does any press act while no row of the page is there.
         settle_row(page);
-        const bool act = GetTickCount64() - g_row_handed >= 250 && row_there(page.rows[g_row]);
+        if (g_row_handed != g_row_handed_seen) {
+            g_row_handed_seen = g_row_handed;
+            for (int i = 6; i <= 10; ++i) g_held[i].ignore = g_held[i].down;
+        }
+        const bool act = row_there(page.rows[g_row]);
         if (pressed(6, up, true, now) && act) {
             for (int n = 0; n < rows; ++n) {
                 g_row = (g_row + rows - 1) % rows;
