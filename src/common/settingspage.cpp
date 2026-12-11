@@ -739,7 +739,20 @@ void update_input(const SettingsPageInput& in) {
         return;
     }
     if (!open) {
-        if (pressed(1, (pad & kY) != 0, false, now) && in.pad_opens) open_page(true);
+        if (pressed(1, (pad & kY) != 0, false, now) && in.pad_opens) {
+            open_page(true);
+        } else {
+            // The arrows and A are followed while the page is closed too, and do nothing: one held as the page opens
+            // was not meant for it and stays ignored until let go, and one let go while it was closed is new at its
+            // next press (review of 2026-12-11: their state was last seen when the page closed, so a stick held
+            // through the opening changed the row the page opened on, and a tap after it could be lost).
+            const bool held[5] = {(pad & kUp) || ly > 16000 || (kb && key(VK_UP)),
+                                  (pad & kDown) || ly < -16000 || (kb && key(VK_DOWN)),
+                                  (pad & kLeft) || lx < -16000 || (kb && key(VK_LEFT)),
+                                  (pad & kRight) || lx > 16000 || (kb && key(VK_RIGHT)),
+                                  (pad & kA) || (kb && key(VK_RETURN))};
+            for (int i = 0; i < 5; ++i) g_held[6 + i].down = g_held[6 + i].ignore = held[i];
+        }
         if (g_swallow && pad == 0 && !(kb && (key(VK_ESCAPE) || key(VK_BACK) || key(VK_RETURN)))) {
             InterlockedExchange(&g_swallow, 0);
             if (g_blank) g_blank(false);
