@@ -73,6 +73,14 @@ int nearest_row(const Page& p, int row) {
     }
     return row;
 }
+// The chosen row kept on a row that is there (the drawing and the input both call it); g_row_handed: when the choice
+// was last handed on from a row that went away.
+ULONGLONG g_row_handed = 0;
+void settle_row(const Page& p) {
+    const int chosen = g_row;
+    g_row = nearest_row(p, g_row);
+    if (g_row != chosen) g_row_handed = GetTickCount64();
+}
 bool g_editing = false;
 std::string g_edit;
 int g_edit_page = -1, g_edit_row = -1;  // the row being typed into
@@ -518,7 +526,7 @@ void build_panel(int screen_w, int screen_h) {
         for (int i = 0; i < static_cast<int>(p.rows.size()); ++i) {
             if (row_there(p.rows[i])) there.push_back(i);
         }
-        g_row = nearest_row(p, g_row);
+        settle_row(p);
         int at = 0;
         for (int i = 0; i < static_cast<int>(there.size()); ++i) {
             if (there[i] == g_row) at = i;
@@ -543,7 +551,7 @@ void build_panel(int screen_w, int screen_h) {
             std::wstring value;
             if (r.def.text) {
                 // Shown only while it is typed (a password on a stream or a screenshot stays private).
-                value = sel && g_editing ? widen(g_edit) + L"_"
+                value = sel && g_editing && g_edit_page == g_page && g_edit_row == i ? widen(g_edit) + L"_"
                         : r.text.empty() ? std::wstring(tr(L"(none)"))
                                          : std::wstring(r.text.size(), L'\x2022');
             } else if (r.def.live) {
@@ -757,6 +765,11 @@ void update_input(const SettingsPageInput& in) {
             return;
         }
         Row& r = g_pages[g_edit_page].rows[g_edit_row];
+        if (!row_there(r)) {  // the row went away while it was typed in: nothing is kept
+            g_editing = false;
+            InterlockedExchange(&g_dirty, 1);
+            return;
+        }
         if (pressed(10, (pad & kA) || (kb && key(VK_RETURN)), false, now)) {
             g_editing = false;
             r.text = g_edit;
@@ -818,15 +831,19 @@ void update_input(const SettingsPageInput& in) {
     Page& page = g_pages[g_page];
     const int rows = static_cast<int>(page.rows.size());
     if (rows > 0) {
-        g_row = nearest_row(page, g_row);
-        if (pressed(6, up, true, now)) {
+        // A chosen row that went away hands the choice to its neighbour: a press held at that moment (a repeat of
+        // up, down, left or right, or A) was meant for the row that is gone, so presses do nothing for a moment
+        // after. Nor does any press while no row of the page is there.
+        settle_row(page);
+        const bool act = GetTickCount64() - g_row_handed >= 250 && row_there(page.rows[g_row]);
+        if (pressed(6, up, true, now) && act) {
             for (int n = 0; n < rows; ++n) {
                 g_row = (g_row + rows - 1) % rows;
                 if (row_there(page.rows[g_row])) break;
             }
             moved = true;
         }
-        if (pressed(7, down, true, now)) {
+        if (pressed(7, down, true, now) && act) {
             for (int n = 0; n < rows; ++n) {
                 g_row = (g_row + 1) % rows;
                 if (row_there(page.rows[g_row])) break;
@@ -834,9 +851,9 @@ void update_input(const SettingsPageInput& in) {
             moved = true;
         }
         Row& r = page.rows[g_row];
-        if (pressed(8, left, true, now)) change(r, -1);
-        if (pressed(9, right, true, now)) change(r, +1);
-        if (pressed(10, confirm, false, now)) {
+        if (pressed(8, left, true, now) && act) change(r, -1);
+        if (pressed(9, right, true, now) && act) change(r, +1);
+        if (pressed(10, confirm, false, now) && act) {
             if (!r.def.key) {
                 if (r.def.action) r.def.action();
             } else if (r.def.text) {
