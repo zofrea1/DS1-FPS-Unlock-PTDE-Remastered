@@ -1140,7 +1140,7 @@ void frame(int width, int height) {
     // The start menu at once, by its row's own word: there while the row has the controls (so not under Inventory,
     // Equipment or Status), and gone with the press that closes the menu. The row stops running with that press: 80
     // ms without it is "closed" (five frames at 60 FPS), where the other screens keep their 300.
-    const bool start_menu = g_start_ran && now - g_start_ran < 80 && g_start_own && *g_start_own == 1;
+    const bool start_menu = g_start_ran && now - g_start_ran < 80 && g_start_own && (*g_start_own & 0xFF) == 1;  // one byte: the rest is not the game's
     // A System screen opened from the start menu goes with it: the row runs under such a screen, so once the row
     // has stopped (80 ms) the screen's 300 ms count for nothing (review of 2026-12-10: Y opened the page for 0.3 s
     // after the menu was closed from a System screen). On the title screen the row never runs: there the System

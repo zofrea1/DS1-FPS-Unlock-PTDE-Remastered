@@ -145,7 +145,10 @@ void* __fastcall hk_pcoption_draw(void* dlg, void* edx, void* dc) {
         }
         if (kind == 3) {
             const uint32_t* w = static_cast<const uint32_t*>(dlg);
-            const uint32_t own = w[kStartTabOwn / 4], state = w[kStartTabState / 4] & 0xFFFF;
+            // One byte and two: the bytes above them are whatever the heap held (2026-12-10, the user: the start
+            // menu's hint "disappeared mid-play", the System menu's did not. Read as 32 bits, the word was 1 in
+            // a fresh game's memory and 0x10F0EB01 on a later opening of the menu).
+            const uint32_t own = w[kStartTabOwn / 4] & 0xFF, state = w[kStartTabState / 4] & 0xFFFF;
             InterlockedExchange(&g_start_own, own == 1);
             if (own == 0 && state == 0) {
                 InterlockedCompareExchange64(&g_start_closing, now, 0);
