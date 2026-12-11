@@ -1141,7 +1141,13 @@ void frame(int width, int height) {
     // Equipment or Status), and gone with the press that closes the menu. The row stops running with that press: 80
     // ms without it is "closed" (five frames at 60 FPS), where the other screens keep their 300.
     const bool start_menu = g_start_ran && now - g_start_ran < 80 && g_start_own && *g_start_own == 1;
-    const bool system_screen = up(0) || (up(1) && !up(2)) || start_menu;
+    // A System screen opened from the start menu goes with it: the row runs under such a screen, so once the row
+    // has stopped (80 ms) the screen's 300 ms count for nothing (review of 2026-12-10: Y opened the page for 0.3 s
+    // after the menu was closed from a System screen). On the title screen the row never runs: there the System
+    // screens' own calls are the newer ones, by far.
+    const bool row_runs = g_start_ran && now - g_start_ran < 80;
+    const bool system_menu = up(0) && (row_runs || g_kind_seen[0] > g_start_ran + 1000);
+    const bool system_screen = system_menu || (up(1) && !up(2)) || start_menu;
     SettingsPageInput in;
     for (int i = 0; i < 4; ++i) {
         in.pad = static_cast<uint16_t>(in.pad | static_cast<uint16_t>(g_pad_buttons[i]));

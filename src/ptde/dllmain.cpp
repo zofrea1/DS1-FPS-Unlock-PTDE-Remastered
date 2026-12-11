@@ -76,6 +76,12 @@ DWORD WINAPI worker(void*) {
                   "over its first 60 seconds. "
                   "Older builds, the debug build and copies from outside Steam have their code at other addresses.",
                   timestamp, image_size, ext ? ", and that goes for " : "", ext ? ext->name : "");
+        // The notice in the player's language (the INI's, else Windows'): no address of the game is asked.
+        const Settings ini = settings_load(dll_path);
+        wchar_t game_dir[MAX_PATH];
+        lstrcpynW(game_dir, exe_path, MAX_PATH);
+        if (wchar_t* slash = wcsrchr(game_dir, L'\\')) slash[1] = 0;
+        gamelang_init_no_game(ini.language, game_dir);
         return 0;
     }
     // After the test above: on another build not even the crash handlers are put in.

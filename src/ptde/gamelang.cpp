@@ -11,11 +11,15 @@
 #include <cstring>
 #include <string>
 
-// Prepare to Die Edition's language. The game picks it once (0xF93A70: Steam's language for the game, mapped to its
-// own numbers) and keeps the number at 0x12E3CB0, -1 until then; its boot line prints the name from the same number
-// ("BOOT:REGION_%s LANG_%s", 0xF94120). The number is read, never asked for: the game asks Steam itself at start.
+// Prepare to Die Edition's language. The game picks it once (0xF93A70) and keeps the number at 0x12E3CB0, -1 until
+// then; its boot line prints the name from the same number ("BOOT:REGION_%s LANG_%s", 0xF94120). The number is read,
+// never asked for.
 //   0 Japanese, 1/4/11/12 English (by region), 2/5 French, 3/6 Spanish, 7 German, 8 Italian, 9 Polish, 10 Russian,
 //   13 Korean, 14 Traditional Chinese.
+// This build stores only 4 to 10, 13 and 14 (review of 2026-12-10, read in the exe): 0xF93A70 folds the number of
+// 0xF93860 (kept at 0x12E3CAC, read by nothing else), and what it does not know becomes 4, Japanese (1 there) too.
+// So this exe runs in English where Windows is Japanese, with its English font, and English is right for the text it
+// draws; code_of's 0 is for a build that stores it.
 namespace {
 
 constexpr uintptr_t kLanguageFn = 0x00F93A70;
@@ -75,6 +79,34 @@ DWORD WINAPI watch(void*) {
 }
 
 }  // namespace
+
+void gamelang_init_no_game(const char* override_name, const wchar_t* game_dir) {
+    if (const char* code = lang_from_name(override_name)) {
+        LOG_INFO("Language: the INI's Language key names %s (%s)", code, override_name);
+        lang_set(code, game_dir);
+        return;
+    }
+    const LANGID id = GetUserDefaultUILanguage();
+    const int sub = SUBLANGID(id);
+    const char* code = "en";
+    switch (PRIMARYLANGID(id)) {
+        case LANG_JAPANESE: code = "ja"; break;
+        case LANG_FRENCH: code = "fr"; break;
+        case LANG_GERMAN: code = "de"; break;
+        case LANG_ITALIAN: code = "it"; break;
+        case LANG_SPANISH: code = sub == SUBLANG_SPANISH || sub == SUBLANG_SPANISH_MODERN ? "es" : "es-419"; break;
+        case LANG_PORTUGUESE: code = "pt-BR"; break;
+        case LANG_POLISH: code = "pl"; break;
+        case LANG_RUSSIAN: code = "ru"; break;
+        case LANG_KOREAN: code = "ko"; break;
+        case LANG_CHINESE:
+            code = sub == SUBLANG_CHINESE_SIMPLIFIED || sub == SUBLANG_CHINESE_SINGAPORE ? "zh-CN" : "zh-TW";
+            break;
+        default: break;
+    }
+    LOG_INFO("Language: Windows' own (0x%04X), for the notice", static_cast<unsigned>(id));
+    lang_set(code, game_dir);
+}
 
 void gamelang_init(const char* override_name, const wchar_t* game_dir) {
     g_dir = game_dir ? game_dir : L"";

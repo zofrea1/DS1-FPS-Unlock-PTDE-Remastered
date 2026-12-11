@@ -106,7 +106,7 @@ bool page_offered() {
     // that closes it. The System menu's screens, opened from it, go with it too (60 ms of "closing": the row says
     // so for a few ms on the way back from a screen as well). On the title screen there is no start menu.
     const bool start = seen_kind(3, now);
-    const LONGLONG closing = g_start_closing;
+    const LONGLONG closing = InterlockedCompareExchange64(&g_start_closing, 0, 0);  // a whole read (32-bit)
     if (start && closing && now - static_cast<ULONGLONG>(closing) >= 60) return false;
     if (seen_kind(0, now)) return true;
     if (seen_kind(1, now) && !seen_kind(2, now)) return true;

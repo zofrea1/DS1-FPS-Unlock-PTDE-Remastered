@@ -25,6 +25,19 @@ CreateFn g_create = nullptr;
 CreateDeviceFn g_create_device = nullptr;
 PresentFn g_present = nullptr;
 std::vector<std::wstring> g_lines;
+std::wstring g_name;       // the mod's name in the first line
+unsigned g_for_lang = 0;   // lang_generation() the picture was made with
+
+// The four lines in the language known by now (gamelang_init_no_game, from the worker thread: the INI's Language, else
+// Windows' own; English until then, and the picture is made again when it changes).
+void make_lines() {
+    wchar_t first[192] = L"";
+    _snwprintf_s(first, _TRUNCATE, tr(L"%s is not running"), g_name.c_str());
+    g_lines = {first,
+               tr(L"This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:"),
+               tr(L"Prepare to Die Edition that was released on Steam June 15 2015."),
+               tr(L"The game runs as it does without the mod.")};
+}
 ULONGLONG g_first = 0;
 bool g_over = false;
 IDirect3DTexture9* g_tex = nullptr;
@@ -152,12 +165,17 @@ void draw(IDirect3DDevice9* dev) {
     D3DSURFACE_DESC bd{};
     back->GetDesc(&bd);
     const int sw = static_cast<int>(bd.Width), sh = static_cast<int>(bd.Height);
-    if ((!g_tex || g_for_w != sw || g_for_h != sh) && !build(dev, sw, sh)) {
-        back->Release();
-        return;
+    const unsigned lang = lang_generation();
+    if (!g_tex || g_for_w != sw || g_for_h != sh || g_for_lang != lang) {
+        make_lines();
+        if (!build(dev, sw, sh)) {
+            back->Release();
+            return;
+        }
     }
     g_for_w = sw;
     g_for_h = sh;
+    g_for_lang = lang;
     // Made and released each frame: a state block left alive would fail the game's next Reset, which is not hooked.
     IDirect3DStateBlock9* state = nullptr;
     if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &state)) || !state) {
@@ -279,12 +297,7 @@ void buildnotice_install(const char* mod) {
         wchar_t wide[128] = L"";
         if (MultiByteToWideChar(CP_UTF8, 0, mod, -1, wide, 128) > 0) name = wide;
     }
-    wchar_t first[192] = L"";
-    _snwprintf_s(first, _TRUNCATE, tr(L"%s is not running"), name.c_str());
-    g_lines = {first,
-               tr(L"This DARKSOULS.exe is not the build the mod supports: the final version of Dark Souls:"),
-               tr(L"Prepare to Die Edition that was released on Steam June 15 2015."),
-               tr(L"The game runs as it does without the mod.")};
+    g_name = name;  // the lines are made with the picture (make_lines): no language is known under the loader lock
     void** slot = import_slot();
     if (!slot) return;
     g_create = reinterpret_cast<CreateFn>(*slot);
