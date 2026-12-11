@@ -31,6 +31,11 @@ struct SettingsMenuRow {
     // A choice the mod keeps itself: key only names the row (settingspage_set), nothing is read from or written to
     // the INI under it; apply gets each change.
     bool own;
+    // A row that is there only at times (a friend who is playing): not drawn and stepped over while this says false.
+    // Asked each time the page is drawn or moved in (render thread); nullptr: always there.
+    bool (*shown)();
+    // The row's label, in place of label, when it is only known as the game runs (a player's name). Not translated.
+    void (*live_label)(wchar_t* out, int size);
 };
 
 // A picture of the page: 32-bit pixels (B, G, R, A in memory, alpha set), top row first. version changes whenever the

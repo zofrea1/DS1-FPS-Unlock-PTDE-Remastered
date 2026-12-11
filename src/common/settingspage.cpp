@@ -7,6 +7,7 @@
 #include "lang.h"
 #include "log.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,6 +57,22 @@ void (*g_blank)(bool) = nullptr;
 volatile LONG g_open = 0;
 volatile LONG g_swallow = 0;  // after closing: the game gets no input until every button is let go
 int g_page = 0, g_row = 0, g_scroll = 0;
+
+// A row is there unless its shown() says otherwise. nearest_row: `row` if it is there, else the next one that is
+// (then the one before), so the chosen row never rests on one that went away.
+bool row_there(const Row& r) { return !r.def.shown || r.def.shown(); }
+int nearest_row(const Page& p, int row) {
+    const int rows = static_cast<int>(p.rows.size());
+    if (rows <= 0) return 0;
+    if (row < 0 || row >= rows) row = 0;
+    for (int i = row; i < rows; ++i) {
+        if (row_there(p.rows[i])) return i;
+    }
+    for (int i = row - 1; i >= 0; --i) {
+        if (row_there(p.rows[i])) return i;
+    }
+    return row;
+}
 bool g_editing = false;
 std::string g_edit;
 int g_edit_page = -1, g_edit_row = -1;  // the row being typed into
@@ -496,14 +513,33 @@ void build_panel(int screen_w, int screen_h) {
     const int visible = (help_top - top) / row_h;
     if (g_page >= 0 && g_page < static_cast<int>(g_pages.size())) {
         Page& p = g_pages[g_page];
-        if (g_row < g_scroll) g_scroll = g_row;
-        if (g_row >= g_scroll + visible) g_scroll = g_row - visible + 1;
-        for (int i = g_scroll; i < static_cast<int>(p.rows.size()) && i < g_scroll + visible; ++i) {
+        // The rows that are there now (SettingsMenuRow::shown); the chosen one is always among them.
+        std::vector<int> there;
+        for (int i = 0; i < static_cast<int>(p.rows.size()); ++i) {
+            if (row_there(p.rows[i])) there.push_back(i);
+        }
+        g_row = nearest_row(p, g_row);
+        int at = 0;
+        for (int i = 0; i < static_cast<int>(there.size()); ++i) {
+            if (there[i] == g_row) at = i;
+        }
+        if (at < g_scroll) g_scroll = at;
+        if (at >= g_scroll + visible) g_scroll = at - visible + 1;
+        if (g_scroll > 0 && g_scroll + visible > static_cast<int>(there.size())) {
+            g_scroll = std::max(0, static_cast<int>(there.size()) - visible);
+        }
+        for (int n = g_scroll; n < static_cast<int>(there.size()) && n < g_scroll + visible; ++n) {
+            const int i = there[n];
             Row& r = p.rows[i];
-            const int y = top + (i - g_scroll) * row_h;
+            const int y = top + (n - g_scroll) * row_h;
             const bool sel = i == g_row;
             if (sel) fill(s, K(30), y, W - K(60), row_h - K(4), kSel);
             std::wstring label = tr(r.def.label);
+            if (r.def.live_label) {
+                wchar_t name[96] = L"";
+                r.def.live_label(name, _countof(name));
+                label = name;
+            }
             std::wstring value;
             if (r.def.text) {
                 // Shown only while it is typed (a password on a stream or a screenshot stays private).
@@ -545,7 +581,7 @@ void build_panel(int screen_w, int screen_h) {
         }
         // More rows above or below the ones shown.
         if (g_scroll > 0) text(s, smallf, kGrey, W - K(60), top - K(20), K(30), K(20), L"\x25B2", DT_CENTER);
-        if (g_scroll + visible < static_cast<int>(p.rows.size())) {
+        if (g_scroll + visible < static_cast<int>(there.size())) {
             text(s, smallf, kGrey, W - K(60), help_top - K(22), K(30), K(20), L"\x25BC", DT_CENTER);
         }
         fill(s, K(30), help_top, W - K(60), K(1), kEdge);
@@ -782,12 +818,19 @@ void update_input(const SettingsPageInput& in) {
     Page& page = g_pages[g_page];
     const int rows = static_cast<int>(page.rows.size());
     if (rows > 0) {
+        g_row = nearest_row(page, g_row);
         if (pressed(6, up, true, now)) {
-            g_row = (g_row + rows - 1) % rows;
+            for (int n = 0; n < rows; ++n) {
+                g_row = (g_row + rows - 1) % rows;
+                if (row_there(page.rows[g_row])) break;
+            }
             moved = true;
         }
         if (pressed(7, down, true, now)) {
-            g_row = (g_row + 1) % rows;
+            for (int n = 0; n < rows; ++n) {
+                g_row = (g_row + 1) % rows;
+                if (row_there(page.rows[g_row])) break;
+            }
             moved = true;
         }
         Row& r = page.rows[g_row];
