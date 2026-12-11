@@ -4,14 +4,14 @@
 param([string]$OutDir = "build\ptde")
 $ErrorActionPreference = 'Stop'
 
-# DXVK 3.2 (2026-11-26) was tried for 3.2.0 and left out: on this mod's DXGI presenting it rendered about 7% slower
-# than 3.1.1 (RTX 3090, fixed views in Quelaag's Domain: 287 against 309 FPS at native 4K, 155 against 165.5 with
-# Supersampling 1.5) with the same frame pacing; its present timing needs Gamescope or Wayland. 3.2's SHA-256s:
-# archive 17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692, x32/d3d9.dll
-# 6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb.
-$Version = '3.1.1'
-$ArchiveSha256 = '40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608'
-$DllSha256 = '265888c31ca78dffa290c39cb7e50bfb02762590e41927906e46fb32f01497fa'
+# DXVK 3.2 (2026-11-26) was left out of 3.2.0 to 3.4.0: it ran this game slower than 3.1.1 (it carried out the game's
+# two StretchRect calls a frame from a texture to itself, which Direct3D 9 refuses; DXVK issue #6087). 3.2.1
+# (2026-12-08) refuses them again. Earlier pins: 3.1.1 archive
+# 40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608, x32/d3d9.dll
+# 265888c31ca78dffa290c39cb7e50bfb02762590e41927906e46fb32f01497fa.
+$Version = '3.2.1'
+$ArchiveSha256 = '18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c'
+$DllSha256 = 'a55b3977be2d0772acdecab9c8dd77737ca796482cc9153ebd98e4a915bcfa99'
 $Url = "https://github.com/doitsujin/dxvk/releases/download/v$Version/dxvk-$Version.tar.gz"
 
 # Not Get-FileHash: it can fail to load when Windows PowerShell is started from PowerShell 7.
