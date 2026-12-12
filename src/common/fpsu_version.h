@@ -7,14 +7,14 @@
 // ptde_fps_unlock_version(), because Prepare to Co-op's tools\make_ini.ps1 reads it from there; a static_assert there
 // keeps the two equal.
 #define FPSU_VERSION_MAJOR 3
-#define FPSU_VERSION_MINOR 5
+#define FPSU_VERSION_MINOR 6
 #define FPSU_VERSION_PATCH 0
-#define FPSU_VERSION_STR "3.5.0"
+#define FPSU_VERSION_STR "3.6.0"
 
 // Remastered: 2.6.0 changed only Prepare to Die Edition (Remastered stayed 2.5.0); 2.7.0 gave both games the same
 // number; 2.8.0 and 2.9.0 again changed only Prepare to Die Edition (Remastered stayed 2.7.0); 3.0.0 and every
 // version since are both games'.
 #define FPSU_DSR_VERSION_MAJOR 3
-#define FPSU_DSR_VERSION_MINOR 5
+#define FPSU_DSR_VERSION_MINOR 6
 #define FPSU_DSR_VERSION_PATCH 0
-#define FPSU_DSR_VERSION_STR "3.5.0"
+#define FPSU_DSR_VERSION_STR "3.6.0"
