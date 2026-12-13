@@ -2,6 +2,7 @@
 
 #include "fpsu_buildcfg.h"
 #include "log.h"
+#include "saferead.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -66,14 +67,8 @@ ULONGLONG ms() {
     return GetTickCount64() - g_t0;
 }
 
-// No C++ objects here (__try).
 bool copy_bytes(void* dst, const void* src, size_t n) {
-    __try {
-        std::memcpy(dst, src, n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return safe_read(src, dst, n);
 }
 
 void hex(char* out, size_t cap, const uint8_t* b, size_t n) {

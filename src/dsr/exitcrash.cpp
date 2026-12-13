@@ -1,6 +1,7 @@
 #include "exitcrash.h"
 
 #include "log.h"
+#include "saferead.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -50,33 +51,40 @@ bool matches(const uint8_t* p, const uint8_t* expect, size_t n) {
 // filter, or the filter not among them), the objects not what this build has there, or a fault reading them.
 enum class Outcome { kTakenOut, kNone, kUnexpected, kFault };
 
+// Read through safe_read (saferead.h): a fault would reach other modules' vectored handlers first.
 Outcome take_filter_out(uint8_t* mgr) {
-    __try {
-        uint8_t* holder = *reinterpret_cast<uint8_t**>(mgr + kMgrHolder);
-        uint8_t* filter = *reinterpret_cast<uint8_t**>(mgr + kMgrFilter);
-        if (!holder || !filter) return Outcome::kNone;
-        uint8_t* world = *reinterpret_cast<uint8_t**>(holder + kHolderWorld);
-        if (!world) return Outcome::kNone;
-        if (*reinterpret_cast<uint8_t**>(world) != g_base + kWorldVtable ||
-            *reinterpret_cast<uint8_t**>(filter) != g_base + kFilterVtable ||
-            *reinterpret_cast<uint8_t**>(filter + kFilterListener) != g_base + kFilterListenerVtable) {
-            return Outcome::kUnexpected;
-        }
-        void** list = *reinterpret_cast<void***>(world + kWorldListeners);
-        const int32_t count = *reinterpret_cast<const int32_t*>(world + kWorldListenerCount);
-        if (!list || count <= 0) return Outcome::kNone;
-        if (count > kMaxListeners) return Outcome::kUnexpected;
-        void* listener = filter + kFilterListener;
-        for (int32_t i = 0; i < count; ++i) {
-            if (list[i] == listener) {
-                list[i] = nullptr;  // as removeConstraintListener does; the world's callbacks skip empty entries
-                return Outcome::kTakenOut;
-            }
-        }
-        return Outcome::kNone;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    const uintptr_t m = reinterpret_cast<uintptr_t>(mgr);
+    uintptr_t holder = 0, filter = 0, world = 0;
+    if (!safe_get(m + kMgrHolder, &holder) || !safe_get(m + kMgrFilter, &filter)) return Outcome::kFault;
+    if (!holder || !filter) return Outcome::kNone;
+    if (!safe_get(holder + kHolderWorld, &world)) return Outcome::kFault;
+    if (!world) return Outcome::kNone;
+    uintptr_t world_vtable = 0, filter_vtable = 0, listener_vtable = 0;
+    if (!safe_get(world, &world_vtable) || !safe_get(filter, &filter_vtable) ||
+        !safe_get(filter + kFilterListener, &listener_vtable)) {
         return Outcome::kFault;
     }
+    if (world_vtable != reinterpret_cast<uintptr_t>(g_base + kWorldVtable) ||
+        filter_vtable != reinterpret_cast<uintptr_t>(g_base + kFilterVtable) ||
+        listener_vtable != reinterpret_cast<uintptr_t>(g_base + kFilterListenerVtable)) {
+        return Outcome::kUnexpected;
+    }
+    uintptr_t list = 0;
+    int32_t count = 0;
+    if (!safe_get(world + kWorldListeners, &list) || !safe_get(world + kWorldListenerCount, &count)) return Outcome::kFault;
+    if (!list || count <= 0) return Outcome::kNone;
+    if (count > kMaxListeners) return Outcome::kUnexpected;
+    const uintptr_t listener = filter + kFilterListener;
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t entry = 0;
+        if (!safe_get(list + sizeof(uintptr_t) * static_cast<size_t>(i), &entry)) return Outcome::kFault;
+        if (entry == listener) {
+            // as removeConstraintListener does; the world's callbacks skip empty entries
+            return safe_set<uintptr_t>(list + sizeof(uintptr_t) * static_cast<size_t>(i), 0) ? Outcome::kTakenOut
+                                                                                              : Outcome::kFault;
+        }
+    }
+    return Outcome::kNone;
 }
 
 // In place of the game's call to 0x2A3970 (the game's thread, as it closes).

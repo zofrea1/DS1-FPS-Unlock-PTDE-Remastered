@@ -2,6 +2,7 @@
 
 #include "fpsu_buildcfg.h"
 #include "log.h"
+#include "saferead.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -189,28 +190,36 @@ bool g_readback_off = false;   // gave up (logged once)
 bool g_logged_first = false;
 
 // The tone map's luminance target and the device context the pass records into (game pointers, no references).
+// Read through safe_read (saferead.h): a fault would reach other modules' vectored handlers first.
 bool find_lum(uint8_t* ctx, ID3D11ShaderResourceView** srv, ID3D11DeviceContext** dc) {
+    const uintptr_t image = reinterpret_cast<uintptr_t>(g_image);
+    const uintptr_t c = reinterpret_cast<uintptr_t>(ctx);
+    uint8_t flip = 0;
+    if (!safe_get(image + kLumFlipRva, &flip)) return false;
+    const uintptr_t globals = safe_value<uintptr_t>(image + kLumGlobalsRva);
+    if (!globals) return false;
+    int handle = 0;
+    if (!safe_get(globals + (flip ? 0x130 : 0x134), &handle) || handle >= 0) return false;
+    const uintptr_t mgr = safe_value<uintptr_t>(c + 0x80);
+    const uintptr_t list = mgr ? safe_value<uintptr_t>(mgr + 0x30) : 0;
+    const uintptr_t table = list ? safe_value<uintptr_t>(list + 8) : 0;
+    const uintptr_t obj = table ? safe_value<uintptr_t>(table + 8 * static_cast<uintptr_t>(handle & 0xFFFFFF)) : 0;
+    if (!obj) return false;
+    const uintptr_t vtable = safe_value<uintptr_t>(obj);
+    using GetFn = uint8_t* (*)(uint8_t*);
+    const GetFn get = vtable ? reinterpret_cast<GetFn>(safe_value<uintptr_t>(vtable + 0x48)) : nullptr;
+    if (!get) return false;
+    uintptr_t tex = 0;
     __try {
-        const uint8_t flip = *(g_image + kLumFlipRva);
-        const uint8_t* globals = *reinterpret_cast<uint8_t* const*>(g_image + kLumGlobalsRva);
-        if (!globals) return false;
-        const int handle = *reinterpret_cast<const int*>(globals + (flip ? 0x130 : 0x134));
-        if (handle >= 0) return false;
-        const uint8_t* mgr = *reinterpret_cast<uint8_t* const*>(ctx + 0x80);
-        const uint8_t* list = *reinterpret_cast<uint8_t* const*>(mgr + 0x30);
-        uint8_t* const* table = *reinterpret_cast<uint8_t* const* const*>(list + 8);
-        uint8_t* obj = table[handle & 0xFFFFFF];
-        if (!obj) return false;
-        using GetFn = uint8_t* (*)(uint8_t*);
-        const GetFn get = *reinterpret_cast<const GetFn*>(*reinterpret_cast<uint8_t* const*>(obj) + 0x48);
-        uint8_t* tex = get(obj);
-        if (!tex) return false;
-        *srv = *reinterpret_cast<ID3D11ShaderResourceView* const*>(tex + 0x30);
-        *dc = *reinterpret_cast<ID3D11DeviceContext* const*>(*reinterpret_cast<uint8_t* const*>(ctx + 0x90) + 0x20);
-        return *srv != nullptr && *dc != nullptr;
+        tex = reinterpret_cast<uintptr_t>(get(reinterpret_cast<uint8_t*>(obj)));  // the game's own method
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+    if (!tex) return false;
+    const uintptr_t device = safe_value<uintptr_t>(c + 0x90);
+    *srv = reinterpret_cast<ID3D11ShaderResourceView*>(safe_value<uintptr_t>(tex + 0x30));
+    *dc = device ? reinterpret_cast<ID3D11DeviceContext*>(safe_value<uintptr_t>(device + 0x20)) : nullptr;
+    return *srv != nullptr && *dc != nullptr;
 }
 
 float half_to_float(uint16_t h) {

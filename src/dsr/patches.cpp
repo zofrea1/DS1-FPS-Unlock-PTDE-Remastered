@@ -1,6 +1,7 @@
 #include "patches.h"
 
 #include "diag.h"
+#include "saferead.h"
 #include "log.h"
 #include "profile.h"
 #include "effectlife.h"
@@ -31,7 +32,9 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 
 #pragma comment(lib, "user32.lib")
@@ -2231,17 +2234,13 @@ std::atomic<int> g_velocity_state{0};
 
 // The local player's physics body ([[[WorldChrMan] + 0x68] + 0x68] + 0x28), or nullptr.
 const uint8_t* local_player_body() {
-    __try {
-        const uintptr_t world = *reinterpret_cast<const uintptr_t*>(image_rva(0x1C77E50));
-        if (!world) return nullptr;
-        const uintptr_t chr = *reinterpret_cast<const uintptr_t*>(world + 0x68);
-        if (!chr) return nullptr;
-        const uintptr_t ctrl = *reinterpret_cast<const uintptr_t*>(chr + 0x68);
-        if (!ctrl) return nullptr;
-        return *reinterpret_cast<const uint8_t* const*>(ctrl + 0x28);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    const uintptr_t world = safe_value<uintptr_t>(reinterpret_cast<uintptr_t>(image_rva(0x1C77E50)));
+    if (!world) return nullptr;
+    const uintptr_t chr = safe_value<uintptr_t>(world + 0x68);
+    if (!chr) return nullptr;
+    const uintptr_t ctrl = safe_value<uintptr_t>(chr + 0x68);
+    if (!ctrl) return nullptr;
+    return reinterpret_cast<const uint8_t*>(safe_value<uintptr_t>(ctrl + 0x28));
 }
 
 // The velocity rules (the retail frame's gravity, the air and the jump on the retail clock, the held velocity's
@@ -4488,36 +4487,24 @@ ScriptMemory g_ai_script_memory;
 ScriptMemory g_other_script_memory;
 
 uint8_t* script_state(uint32_t global_rva, size_t manager_offset) {
-    __try {
-        const uint8_t* root = *reinterpret_cast<uint8_t* const*>(image_rva(global_rva));
-        if (!root) {
-            return nullptr;
-        }
-        const uint8_t* manager = *reinterpret_cast<uint8_t* const*>(root + manager_offset);
-        if (!manager) {
-            return nullptr;
-        }
-        const uint8_t* lua = *reinterpret_cast<uint8_t* const*>(manager + 8);
-        return lua ? *reinterpret_cast<uint8_t* const*>(lua + 0x30) : nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    const uintptr_t root = safe_value<uintptr_t>(reinterpret_cast<uintptr_t>(image_rva(global_rva)));
+    if (!root) {
         return nullptr;
     }
+    const uintptr_t manager = safe_value<uintptr_t>(root + manager_offset);
+    if (!manager) {
+        return nullptr;
+    }
+    const uintptr_t lua = safe_value<uintptr_t>(manager + 8);
+    return lua ? reinterpret_cast<uint8_t*>(safe_value<uintptr_t>(lua + 0x30)) : nullptr;
 }
 
 bool script_bytes(const uint8_t* state, uint32_t* bytes) {
     if (!state) {
         return false;
     }
-    __try {
-        const uint8_t* global = *reinterpret_cast<uint8_t* const*>(state + 0x20);
-        if (!global) {
-            return false;
-        }
-        *bytes = *reinterpret_cast<const uint32_t*>(global + 0x3C);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const uintptr_t global = safe_value<uintptr_t>(reinterpret_cast<uintptr_t>(state) + 0x20);
+    return global && safe_get(global + 0x3C, bytes);
 }
 
 void sample_script(ScriptMemory& m, uint32_t global_rva, size_t manager_offset) {
@@ -4569,21 +4556,20 @@ void log_script_panic(uint8_t* state, int code) {
     if (code == 1) {
         // A runtime error leaves its message on top of the stack: TObject {int tt; Value} at L->top - 16,
         // a string (tt 4) is a TString with the length at +0x10 and the characters at +0x18.
-        __try {
-            const uint8_t* top = *reinterpret_cast<uint8_t* const*>(state + 0x10);
-            if (*reinterpret_cast<const int*>(top - 0x10) == 4) {
-                const uint8_t* text = *reinterpret_cast<uint8_t* const*>(top - 0x08);
-                const size_t length = *reinterpret_cast<const size_t*>(text + 0x10);
-                const size_t n = length < sizeof(message) - 1 ? length : sizeof(message) - 1;
-                std::memcpy(message, text + 0x18, n);
+        const uintptr_t top = safe_value<uintptr_t>(reinterpret_cast<uintptr_t>(state) + 0x10);
+        if (top && safe_value<int>(top - 0x10) == 4) {
+            const uintptr_t text = safe_value<uintptr_t>(top - 0x08);
+            const size_t length = text ? safe_value<size_t>(text + 0x10) : 0;
+            const size_t n = length < sizeof(message) - 1 ? length : sizeof(message) - 1;
+            if (n && safe_read(text + 0x18, message, n)) {
                 for (size_t i = 0; i < n; ++i) {
                     if (message[i] < 0x20) {
                         message[i] = ' ';
                     }
                 }
+            } else {
+                message[0] = 0;
             }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            message[0] = 0;
         }
     }
     char in_use[48] = "unknown";
@@ -5303,7 +5289,8 @@ void write_slide_steer(float dt) {
 // direction timers) and its values at 0x1A2C0A4 (0.06 s), 0x1A2C0A8 (0.3), 0x1A2C0AC (0.2). It is called once,
 // from PadManipulator::Update (fn 0x396860, vtable 0x132F1E8 slot 8 at 0x132F228; rcx = manipulator, xmm1 = frame
 // time, r8 = character), at 0x397191. The call goes to the real-time version through a near stub, and the update
-// slot gets a wrapper that holds a fresh R1 / R2 press while it could still become a kick or a jumping attack.
+// slot gets a wrapper that holds a fresh R1 / R2 press while it could still become a kick or a jumping attack. When
+// another module already replaced that slot (its own wrapper), ours goes in front of it and calls it.
 constexpr uint32_t kFlickFnRva = 0x399290;
 constexpr uint32_t kFlickCallRva = 0x397191;  // call 140399290h
 constexpr uint32_t kPadUpdateFnRva = 0x396860;
@@ -5320,6 +5307,30 @@ void hook_pad_update(void* self, float dt, void* chr) {
     stickflick_after_update(static_cast<uint8_t*>(self));
 }
 
+// The module a code address belongs to ("an unnamed block" for code outside any module), for the log.
+void module_name_of(const void* address, char* out, size_t size) {
+    HMODULE module = nullptr;
+    char path[MAX_PATH] = {};
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<const char*>(address), &module) &&
+        GetModuleFileNameA(module, path, sizeof(path))) {
+        const char* slash = std::strrchr(path, '\\');
+        std::snprintf(out, size, "%s", slash ? slash + 1 : path);
+    } else {
+        std::snprintf(out, size, "an unnamed block");
+    }
+}
+
+// True when ADDRESS is in committed executable memory (another module's replacement for a game function).
+bool executable_code(const void* address) {
+    MEMORY_BASIC_INFORMATION info{};
+    if (!address || !VirtualQuery(address, &info, sizeof(info)) || info.State != MEM_COMMIT) {
+        return false;
+    }
+    const DWORD p = info.Protect & 0xFF;
+    return p == PAGE_EXECUTE || p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY;
+}
+
 bool patch_stick_flick() {
     static const uint8_t kCallExpect[5] = {0xE8, 0xFA, 0x20, 0x00, 0x00};
     static const uint8_t kFnExpect[16] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x0F, 0x29,
@@ -5330,12 +5341,18 @@ bool patch_stick_flick() {
     const auto* on = reinterpret_cast<const float*>(image_rva(kFlickOnRva));
     const auto* neutral = reinterpret_cast<const float*>(image_rva(kFlickNeutralRva));
     auto near_value = [](const float* p, float v) { return *p > v - 1e-4f && *p < v + 1e-4f; };
+    void* const in_slot = *slot;
+    const bool chained = in_slot != image_rva(kPadUpdateFnRva);
     if (std::memcmp(site, kCallExpect, sizeof(kCallExpect)) != 0 ||
         std::memcmp(image_rva(kFlickFnRva), kFnExpect, sizeof(kFnExpect)) != 0 ||
-        *slot != image_rva(kPadUpdateFnRva) || !near_value(window, 0.06f) || !near_value(on, 0.3f) ||
+        (chained && !executable_code(in_slot)) || !near_value(window, 0.06f) || !near_value(on, 0.3f) ||
         !near_value(neutral, 0.2f)) {
         LOG_ERROR("Stick flick at 0x%08X does not match this build. Not patching.", kFlickCallRva);
         return false;
+    }
+    char other[MAX_PATH] = {};
+    if (chained) {
+        module_name_of(in_slot, other, sizeof(other));
     }
     const bool ptde = g_stick_input_ptde_speed.load(std::memory_order_relaxed) != 0;
     StickFlickLayout layout;
@@ -5370,7 +5387,7 @@ bool patch_stick_flick() {
         LOG_ERROR("The stick flick stub is out of range");
         return false;
     }
-    g_pad_update = reinterpret_cast<PadUpdateFn>(*slot);
+    g_pad_update = reinterpret_cast<PadUpdateFn>(in_slot);
     if (!patch_pointer(slot, reinterpret_cast<void*>(&hook_pad_update))) {
         g_pad_update = nullptr;
         LOG_ERROR("Could not hook the pad update (Win32=%lu)", GetLastError());
@@ -5387,6 +5404,9 @@ bool patch_stick_flick() {
     }
     LOG_INFO("Kick and jumping attack input (stick flick) follow %s frames (call 0x%08X, pad update slot 0x%08X)",
              ptde ? "the original game's 30 FPS" : "Remastered's 60 FPS", kFlickCallRva, kPadUpdateSlotRva);
+    if (chained) {
+        LOG_INFO("Stick flick: the pad update was already replaced by %s; ours runs in front of it and calls it", other);
+    }
     return true;
 }
 
@@ -6646,27 +6666,22 @@ void try_install_hold_state() {
     if (g_hold_state.load(std::memory_order_relaxed) != 0 || ++g_hold_attempts > 3000) {
         return;
     }
-    void* object = nullptr;
-    __try {
-        object = *reinterpret_cast<void**>(image_rva(kInputObjectRva));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return;
-    }
+    const uintptr_t object = safe_value<uintptr_t>(reinterpret_cast<uintptr_t>(image_rva(kInputObjectRva)));
     if (!object) {
         return;
     }
-    void** slot = nullptr;
-    __try {
-        slot = *reinterpret_cast<void***>(object) + 6;
-        if (*slot != image_rva(kHoldStateFn)) {
-            LOG_ERROR("Input state slot does not match this build");
-            g_hold_state.store(-1);
-            return;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    const uintptr_t vtable = safe_value<uintptr_t>(object);
+    void* in_slot = nullptr;
+    if (!vtable || !safe_get(vtable + 6 * sizeof(void*), &in_slot)) {
         return;
     }
-    g_hold_orig = reinterpret_cast<HoldStateFn>(*slot);
+    void** slot = reinterpret_cast<void**>(vtable) + 6;
+    if (in_slot != image_rva(kHoldStateFn)) {
+        LOG_ERROR("Input state slot does not match this build");
+        g_hold_state.store(-1);
+        return;
+    }
+    g_hold_orig = reinterpret_cast<HoldStateFn>(in_slot);
     if (!patch_pointer(slot, reinterpret_cast<void*>(hook_hold_state))) {
         g_hold_orig = nullptr;
         LOG_ERROR("Could not hook the held-button counters (Win32=%lu)", GetLastError());
@@ -6733,45 +6748,76 @@ bool writable_private(const MEMORY_BASIC_INFORMATION& info) {
 }
 
 // Memory scans. The game keeps allocating and releasing memory while these walk it, so a page
-// that VirtualQuery reported as committed can be gone by the time it is read. Every read here is
-// inside a structured-exception guard: a vanished page ends that region's scan instead of taking
-// the game down with an access violation (the most likely cause of start-up crashes).
+// that VirtualQuery reported as committed can be gone by the time it is read. The regions are read
+// in chunks through safe_read (saferead.h), which cannot fault: a vanished page ends that region's
+// scan (counted as a fault) instead of raising an access violation. A structured guard caught those
+// too, but PvP Overhaul's crash handler ends the game on the first-chance exception before it runs.
 struct ScanStats {
     unsigned regions = 0;
     unsigned faults = 0;
     uint64_t bytes = 0;
 };
 
+constexpr size_t kScanChunk = 0x10000;  // bytes per read; a multiple of 8
+
+// Calls TEST(chunk, address of chunk[0], words) for each chunk of [begin, end) (8-aligned words, chunks overlapping by
+// OVERLAP words so a pattern of OVERLAP + 1 words is not cut in two) until it returns true. False when a chunk could
+// not be read (*faulted) or nothing matched.
+template <typename Test>
+bool scan_chunks(uintptr_t begin, uintptr_t end, size_t overlap, bool* faulted, Test test) {
+    std::unique_ptr<uintptr_t[]> buffer(new (std::nothrow) uintptr_t[kScanChunk / 8]);
+    uintptr_t* chunk = buffer.get();
+    if (!chunk) {
+        *faulted = true;
+        return false;
+    }
+    uintptr_t at = (begin + 7) & ~uintptr_t{7};
+    while (at + (overlap + 1) * 8 <= end) {
+        const size_t bytes = end - at < kScanChunk ? static_cast<size_t>((end - at) & ~uintptr_t{7}) : kScanChunk;
+        if (!safe_read(at, chunk, bytes)) {
+            *faulted = true;
+            return false;
+        }
+        const size_t words = bytes / 8;
+        if (test(chunk, at, words)) {
+            return true;
+        }
+        if (at + bytes >= end) {
+            break;
+        }
+        at += bytes - overlap * 8;
+    }
+    return false;
+}
+
 uint8_t* scan_region_for_scheduler(uintptr_t begin, uintptr_t end, uintptr_t vtable, bool* faulted) {
     uint8_t* found = nullptr;
-    __try {
-        auto cursor = (begin + 7) & ~uintptr_t{7};
-        for (; cursor + 16 <= end; cursor += 8) {
-            auto* candidate = reinterpret_cast<uintptr_t*>(cursor);
-            if (candidate[0] == vtable && candidate[1] == 0) {
-                found = reinterpret_cast<uint8_t*>(candidate);
-                break;
+    scan_chunks(begin, end, 1, faulted, [&](const uintptr_t* words, uintptr_t base, size_t n) {
+        for (size_t i = 0; i + 1 < n; ++i) {
+            if (words[i] == vtable && words[i + 1] == 0) {
+                found = reinterpret_cast<uint8_t*>(base + i * 8);
+                return true;
             }
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *faulted = true;
-    }
+        return false;
+    });
     return found;
 }
 
+// The mode word is the LONG 4 just before a pointer to the scheduler (the pointer at an 8-aligned address of at least
+// begin + 8, as the original walk had it).
 LONG* scan_region_for_mode(uintptr_t begin, uintptr_t end, const uint8_t* scheduler, bool* faulted) {
     LONG* found = nullptr;
-    __try {
-        auto cursor = (begin + 15) & ~uintptr_t{7};
-        for (; cursor + 8 <= end; cursor += 8) {
-            if (*reinterpret_cast<uint8_t**>(cursor) == scheduler && *reinterpret_cast<LONG*>(cursor - 8) == 4) {
-                found = reinterpret_cast<LONG*>(cursor - 8);
-                break;
+    const uintptr_t first = ((begin + 15) & ~uintptr_t{7}) - 8;
+    scan_chunks(first, end, 1, faulted, [&](const uintptr_t* words, uintptr_t base, size_t n) {
+        for (size_t i = 1; i < n; ++i) {
+            if (words[i] == reinterpret_cast<uintptr_t>(scheduler) && static_cast<LONG>(words[i - 1] & 0xFFFFFFFF) == 4) {
+                found = reinterpret_cast<LONG*>(base + (i - 1) * 8);
+                return true;
             }
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *faulted = true;
-    }
+        return false;
+    });
     return found;
 }
 
@@ -6945,12 +6991,8 @@ void flipper_tick() {
     uintptr_t vtable = 0;
     LONG mode = -1;
     bool ok = true;
-    __try {
-        vtable = *reinterpret_cast<uintptr_t*>(g_scheduler_object);
-        mode = *g_scheduler_mode;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        ok = false;
-    }
+    ok = safe_get(reinterpret_cast<uintptr_t>(g_scheduler_object), &vtable) &&
+         safe_get(reinterpret_cast<uintptr_t>(g_scheduler_mode), &mode);
     const uintptr_t v60 = reinterpret_cast<uintptr_t>(image_rva(kBuild.flipper60_vtable));
     const uintptr_t v140 = reinterpret_cast<uintptr_t>(image_rva(kBuild.flipper140_vtable));
     const int state = !ok ? 3 : (vtable == v140 ? 1 : (vtable == v60 ? 0 : 2)) + 10 * static_cast<int>(mode);
@@ -6965,12 +7007,8 @@ void describe_flipper(char* out, unsigned size) {
     uintptr_t vtable = 0;
     LONG mode = -1;
     bool ok = true;
-    __try {
-        vtable = *reinterpret_cast<uintptr_t*>(g_scheduler_object);
-        mode = *g_scheduler_mode;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        ok = false;
-    }
+    ok = safe_get(reinterpret_cast<uintptr_t>(g_scheduler_object), &vtable) &&
+         safe_get(reinterpret_cast<uintptr_t>(g_scheduler_mode), &mode);
     const uintptr_t v60 = reinterpret_cast<uintptr_t>(image_rva(kBuild.flipper60_vtable));
     const uintptr_t v140 = reinterpret_cast<uintptr_t>(image_rva(kBuild.flipper140_vtable));
     std::snprintf(out, size, "flipper %s, mode %ld, menu queries suppressed %llu",

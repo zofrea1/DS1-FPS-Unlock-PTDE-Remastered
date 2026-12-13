@@ -1,6 +1,7 @@
 #include "ladder.h"
 
 #include "log.h"
+#include "saferead.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -53,30 +54,15 @@ float g_written = 0.0f;    // what we wrote there
 bool g_seen = false;       // a segment was seen (logged once)
 
 bool read_ptr(uintptr_t a, uintptr_t* out) {
-    __try {
-        *out = *reinterpret_cast<const uintptr_t*>(a);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return safe_get(a, out);
 }
 
 bool read32(uintptr_t a, uint32_t* out) {
-    __try {
-        *out = *reinterpret_cast<const uint32_t*>(a);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return safe_get(a, out);
 }
 
 bool write_float(uintptr_t a, float v) {
-    __try {
-        *reinterpret_cast<float*>(a) = v;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return safe_set(a, v);
 }
 
 float read_float(uintptr_t a) {

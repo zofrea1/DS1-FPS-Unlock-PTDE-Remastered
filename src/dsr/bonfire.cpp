@@ -1,6 +1,7 @@
 #include "bonfire.h"
 
 #include "log.h"
+#include "saferead.h"
 #include "profile.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -85,30 +86,15 @@ bool exe_supported() {
 }
 
 bool read_u32(uintptr_t address, uint32_t* out) {
-    __try {
-        *out = *reinterpret_cast<const uint32_t*>(address);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return safe_get(address, out);
 }
 
 bool read_ptr(uintptr_t address, uintptr_t* out) {
-    __try {
-        *out = *reinterpret_cast<const uintptr_t*>(address);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return safe_get(address, out);
 }
 
 bool write_u32(uintptr_t address, uint32_t value) {
-    __try {
-        *reinterpret_cast<uint32_t*>(address) = value;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return safe_set(address, value);
 }
 
 bool is_sit(int anim) {
