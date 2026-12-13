@@ -300,6 +300,9 @@ struct Settings {
     // The game's own frame rate check ends online play after 30 seconds that averaged 15 FPS or less, which one
     // long pause is enough for (see framekick.h). true leaves the check out. Independent of FPSUnlock.
     bool fix_framerate_kick = true;
+    // The game's sound follows the Windows default playback device when it changes while the game runs
+    // (audiodevice.h). Independent of FPSUnlock.
+    bool follow_default_audio_device = true;
     // Log a per-command summary for this many seconds after start (0 = off).
     int survey_seconds = 0;
 };

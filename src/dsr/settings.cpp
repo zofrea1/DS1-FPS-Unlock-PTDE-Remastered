@@ -230,6 +230,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.fix_framerate_kick = parse_bool(val);
         } else if (key == "fixexitcrash") {
             s.fix_exit_crash = parse_bool(val);
+        } else if (key == "followdefaultaudiodevice") {
+            s.follow_default_audio_device = parse_bool(val);
         } else if (key == "trace") {
             s.trace = parse_bool(val);
         } else if (key == "fixstepup") {

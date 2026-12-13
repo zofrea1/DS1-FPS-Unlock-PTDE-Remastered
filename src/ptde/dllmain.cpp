@@ -18,6 +18,7 @@
 #include "intro.h"
 #include "laa.h"
 #include "framekick.h"
+#include "audiodevice.h"
 #include "focus.h"
 #include "drivetype.h"
 #include "inputcache.h"
@@ -36,6 +37,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <cstring>
 #include <cwchar>
 
 namespace {
@@ -126,6 +128,7 @@ DWORD WINAPI worker(void*) {
     intro_install(settings.skip_intro);
     laa_ensure(settings.large_address_aware);
     framekick_install(settings.fix_framerate_kick);
+    audiodevice_install(settings.follow_default_audio_device);
     drivetype_install(settings.cache_drive_type, settings.profile);
     inputcache_configure(settings.cache_input_reads);
 
@@ -184,11 +187,20 @@ DWORD WINAPI worker(void*) {
 
     // FPSUnlock is the master switch (the refresh-rate override in d3d.cpp checks it too).
     if (!settings.fps_unlock) {
-        LOG_INFO("FPSUnlock is false. The game is unchanged%s%s.",
-                 settings.skip_intro ? ", except the start-up notice and logos (SkipIntro)" : "",
-                 !settings.fix_framerate_kick ? ""
-                 : settings.skip_intro        ? " and the frame rate kick (FixFramerateKick)"
-                                              : ", except the frame rate kick (FixFramerateKick)");
+        {
+            // What has its own switch still applies: SkipIntro, FixFramerateKick, FollowDefaultAudioDevice.
+            const char* parts[3];
+            int n = 0;
+            if (settings.skip_intro) parts[n++] = "the start-up notice and logos (SkipIntro)";
+            if (settings.fix_framerate_kick) parts[n++] = "the frame rate kick (FixFramerateKick)";
+            if (settings.follow_default_audio_device) parts[n++] = "the sound device (FollowDefaultAudioDevice)";
+            char except[256] = "";
+            for (int i = 0; i < n; ++i) {
+                strcat_s(except, i == 0 ? ", except " : (i == n - 1 ? " and " : ", "));
+                strcat_s(except, parts[i]);
+            }
+            LOG_INFO("FPSUnlock is false. The game is unchanged%s.", except);
+        }
         // A diagnostic, so the original 30 FPS game can be compared with the unlocked one.
         if (settings.bullet_trace) {
             bullettrace_install();

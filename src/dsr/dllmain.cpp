@@ -17,6 +17,7 @@
 #include "ladder.h"
 #include "watch.h"
 #include "patchwatch.h"
+#include "audiodevice.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -77,15 +78,22 @@ DWORD WINAPI worker(void*) {
         const bool neutered = ext->wait_patching();
         LOG_INFO("Arxan: %s", neutered ? "neutered (the patches below stay in)" : "as the game has it");
     }
+    // The sound device: its own switch, whatever FPSUnlock (fmod_event64.dll's import table, not the game's code).
+    audiodevice_install(settings.follow_default_audio_device);
     // FPSUnlock is the master switch: nothing below, diagnostics included, runs without it. StartOffline, SkipIntro,
-    // FixFramerateKick and FixExitCrash have their own switches. A bundled mod does not depend on it.
+    // FixFramerateKick, FixExitCrash and FollowDefaultAudioDevice have their own switches. A bundled mod does not
+    // depend on it.
     if (!settings.fps_unlock) {
         if (ext && ext->start) ext->start(g_self);
         if (settings.start_offline || settings.skip_intro || settings.fix_framerate_kick || settings.fix_exit_crash) {
-            LOG_INFO("FPSUnlock is false. Only StartOffline, SkipIntro, FixFramerateKick and FixExitCrash apply.");
+            LOG_INFO("FPSUnlock is false. Only StartOffline, SkipIntro, FixFramerateKick%s apply.",
+                     settings.follow_default_audio_device ? ", FixExitCrash and FollowDefaultAudioDevice"
+                                                          : " and FixExitCrash");
             boot_flow_apply();
         } else {
-            LOG_INFO("FPSUnlock is false. The game is unchanged.");
+            LOG_INFO(settings.follow_default_audio_device
+                         ? "FPSUnlock is false. The game is unchanged, except the sound device (FollowDefaultAudioDevice)."
+                         : "FPSUnlock is false. The game is unchanged.");
         }
         return 0;
     }

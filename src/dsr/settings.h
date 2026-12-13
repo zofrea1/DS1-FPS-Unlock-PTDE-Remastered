@@ -41,6 +41,9 @@ struct Settings {
     // then calls the freed filter, which now and then crashes the game on its way out (see exitcrash.h). true takes
     // the filter out of the world's listeners first. Independent of FPSUnlock.
     bool fix_exit_crash = true;
+    // The game's sound follows the Windows default playback device when it changes while the game runs
+    // (audiodevice.h). Independent of FPSUnlock.
+    bool follow_default_audio_device = true;
     // Writes DSR-FPS-Unlock-trace.csv with per-character update samples. Off by
     // default: the file is large and the hook costs a little per update.
     bool trace = false;
