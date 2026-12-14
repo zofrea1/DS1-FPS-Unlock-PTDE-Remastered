@@ -91,8 +91,8 @@ DWORD WINAPI worker(void*) {
         settings.trace = settings.watch = settings.input_log = settings.patch_watch = false;
     }
 #endif
-    // StartOffline = false: the run took the game's protection over at DllMain (onlineguard.h). When that failed, the
-    // FPS Unlock's changes would be reported online as tampering, so this run stays offline.
+    // The run took the game's protection over at DllMain (onlineguard.h). When that failed, the FPS Unlock's changes
+    // would be reported online as tampering, so this run stays offline (the title menu's Log In included).
     const onlineguard::Outcome guard = onlineguard::wait();
     g_protection_off.store(guard == onlineguard::Outcome::On ? 1 : 0, std::memory_order_relaxed);
     if (guard == onlineguard::Outcome::Failed && !settings.start_offline) {
@@ -298,7 +298,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         }
 #endif
         // A bundled mod (extension.h) first: it may run `early` itself, once the game may be changed. Without one taking
-        // the game's protection over, StartOffline = false takes it over here (onlineguard.h), and `early` runs from
+        // the game's protection over, the online guard takes it over here (onlineguard.h), and `early` runs from
         // dearxan's callback at the game's entry point.
         const DsrExtension* ext = dsr_extension();
         if (!(ext && ext->attach && ext->attach(instance, &early))) {

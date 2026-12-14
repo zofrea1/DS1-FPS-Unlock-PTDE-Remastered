@@ -228,12 +228,12 @@ bool settings_overlay_wanted(const wchar_t* dll_path);
 // DllMain, the same way: whether PatchWatch is on ([Diagnostics] PatchWatch), so this DLL's writes into the game's image
 // are recorded from the start only then (patchwatch.h).
 bool settings_patch_watch_wanted(const wchar_t* dll_path);
-// DllMain, the same way: StartOffline (or its other name DisableOnlineMode). With it false the run takes the game's
-// protection over for online play (onlineguard.h).
+// DllMain, the same way: StartOffline (or its other name DisableOnlineMode). With it false the online guard watches
+// from the start; with it true from a Log In that passed its check (onlineguard.h).
 bool settings_start_offline_wanted(const wchar_t* dll_path);
 // DllMain, the same way: [Diagnostics] GuardReportOnly. The online guard then logs what it finds and does not close the
 // game. Always false in a release build.
 bool settings_guard_report_only_wanted(const wchar_t* dll_path);
-// DllMain, the same way: [Diagnostics] GuardOffline. The run takes the protection over with StartOffline = true too, so
-// the guard can be tested while the game stays offline. Always false in a release build.
+// DllMain, the same way: [Diagnostics] GuardOffline. With StartOffline = true the guard watches from the start too, as
+// online, so it can be tested while the game stays offline. Always false in a release build.
 bool settings_guard_offline_wanted(const wchar_t* dll_path);

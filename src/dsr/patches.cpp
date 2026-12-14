@@ -11,6 +11,7 @@
 #include "exitcrash.h"
 #include "framekick.h"
 #include "netsample.h"
+#include "onlineguard.h"
 #include "remote.h"
 #include "ladder.h"
 #include "sfxexposure.h"
@@ -7329,9 +7330,12 @@ namespace {
 // (ds1sc.dll) runs its own networking and is left alone.
 // The login itself is step 46 (fn 0x803DD0, the step at [flow+0x10]). Step 45 is not the only way there: the
 // title menu's Log In (offered after an offline start) sets step 46 at once (0x8050C5), and so does step 53
-// (fn 0x8045A0, at 0x8045E7), neither asking the launch setting. So entry 46 is swapped too: with StartOffline it
-// runs the game's step 45 with the launch setting at Start Offline, and the game takes its own offline path again.
-// Without it a Log In took the game online with the protection on, which reports the mod's changes as tampering.
+// (fn 0x8045A0, at 0x8045E7), neither asking the launch setting. So entry 46 is swapped too, and asks the online
+// guard (onlineguard.h): with the game's protection switched off and nothing but this DLL's changes in the game's
+// code, the game logs in and the guard watches from then on. Otherwise (the protection on in this run, a trainer's
+// change, a debugger) it runs the game's step 45 with the launch setting at Start Offline, and the game takes its own
+// offline path again. Up to 3.6.0 a Log In took the game online with the protection on, which reports the mod's
+// changes as tampering. The step runs on every update while it is the step; once allowed, the guard answers at once.
 constexpr uint32_t kLaunchStepSlot = 0x1C8B1E8;  // table entry 45
 constexpr uint32_t kLaunchStepFn = 0x803D80;
 constexpr uint32_t kLoginStepSlot = 0x1C8B1F0;  // table entry 46
@@ -7346,7 +7350,7 @@ using NetworkOptionsFn = uint8_t* (*)();
 LaunchStepFn g_launch_step = nullptr;
 LoginStepFn g_login_step = nullptr;
 NetworkOptionsFn g_network_options = nullptr;
-// Both steps held: this run cannot log in (FixSoulCounter's gate).
+// Both steps swapped with the protection on: this run cannot log in (FixSoulCounter's gate).
 std::atomic<int> g_offline_held{0};
 
 bool seamless_coop_loaded() {
@@ -7379,10 +7383,13 @@ uint64_t hook_launch_step(void* flow) {
 }
 
 uint64_t hook_login_step(void* flow, float dt) {
-    if (!seamless_coop_loaded() && !bundled_mod_networking()) {
+    if (!seamless_coop_loaded() && !bundled_mod_networking() && !onlineguard::allow_login()) {
         if (uint8_t* options = g_network_options()) {
             options[kLaunchSetting] = 0;
-            LOG_INFO("StartOffline: the game was about to log in (the title menu's Log In); it stays offline");
+            if (g_protection_off.load(std::memory_order_relaxed) == 0) {
+                LOG_INFO("StartOffline: the game was about to log in (the title menu's Log In); it stays offline, as the "
+                         "game's protection is on in this run (see Online guard above)");
+            }
             return g_launch_step(flow);
         }
     }
@@ -7413,12 +7420,14 @@ bool install_start_offline() {
         std::memcmp(check, kStepCheck, sizeof(kStepCheck)) != 0 || options[0] != 0x48 || options[1] != 0x8B ||
         options[2] != 0x05 || std::memcmp(options + 7, kOptionsTail, sizeof(kOptionsTail)) != 0) {
         LOG_ERROR("StartOffline: the launch step does not match this build (table entry %p). Not changing it.", *slot);
+        onlineguard::enforce_now("StartOffline could not hold the game offline");
         return false;
     }
     g_launch_step = reinterpret_cast<LaunchStepFn>(step);
     g_network_options = reinterpret_cast<NetworkOptionsFn>(options);
     if (!patch_pointer(slot, reinterpret_cast<void*>(hook_launch_step))) {
         LOG_ERROR("StartOffline: could not swap the launch step (Win32=%lu)", GetLastError());
+        onlineguard::enforce_now("StartOffline could not hold the game offline");
         return false;
     }
     LOG_INFO("StartOffline: the game will start offline (launch step 0x%08X)", kLaunchStepFn);
@@ -7431,6 +7440,7 @@ bool install_start_offline() {
         LOG_ERROR("StartOffline: the login step does not match this build (table entry %p): the title menu's Log In can "
                   "still take the game online",
                   *login_slot);
+        onlineguard::enforce_now("the title menu's Log In cannot be checked");
         return true;
     }
     g_login_step = reinterpret_cast<LoginStepFn>(login);
@@ -7438,10 +7448,19 @@ bool install_start_offline() {
         LOG_ERROR("StartOffline: could not swap the login step (Win32=%lu): the title menu's Log In can still take the "
                   "game online",
                   GetLastError());
+        onlineguard::enforce_now("the title menu's Log In cannot be checked");
         return true;
     }
-    g_offline_held.store(1, std::memory_order_relaxed);
-    LOG_INFO("StartOffline: the title menu's Log In keeps the game offline too (login step 0x%08X)", kLoginStepFn);
+    if (g_protection_off.load(std::memory_order_relaxed) != 0) {
+        LOG_INFO("StartOffline: the title menu's Log In goes online once the online guard has checked the game's code "
+                 "(login step 0x%08X)",
+                 kLoginStepFn);
+    } else {
+        g_offline_held.store(1, std::memory_order_relaxed);
+        LOG_INFO("StartOffline: the title menu's Log In keeps the game offline too, as the game's protection is on in "
+                 "this run (login step 0x%08X)",
+                 kLoginStepFn);
+    }
     return true;
 }
 
@@ -7451,7 +7470,7 @@ bool install_start_offline() {
 const char* soul_counter_unreported() {
     const DsrExtension* ext = dsr_extension();
     if (g_protection_off.load(std::memory_order_relaxed) != 0) {
-        return "the game's protection is switched off (StartOffline = false, the online guard is on)";
+        return "the game's protection is switched off (the online guard is on)";
     }
     if (ext && ext->arxan_neutered && ext->arxan_neutered()) {
         return "the game's protection is switched off by the bundled mod";
