@@ -371,8 +371,13 @@ float* g_net_cell = nullptr;       // the network manager's step scale (see patc
 float* g_decay_cave = nullptr;     // airborne momentum damp per frame
 float* g_grav_cave = nullptr;      // slide gravity per frame
 float* g_friction_cave = nullptr;  // slide friction per frame
-int32_t* g_ghost_units = nullptr;  // ghost replay counter units for this frame (see patch_ghosts)
-float* g_ghost_turn = nullptr;     // 4 x (frame time * 60), the per-frame turn of replays and other players
+// FixGhosts (patch_ghosts): this frame's whole 60 FPS frames (the replay and recorder counters' ticks, the rest carried
+// to the next frame) and frame time * 60 (the turn and step of replays and other players).
+bool g_ghost_on = false;
+double g_ghost_tick_rest = 0.0;
+std::atomic<int> g_ghost_ticks{1};
+std::atomic<float> g_ghost_scale{1.0f};
+constexpr int kGhostMaxTicks = 30;  // half a second: a longer frame (a load, a pause) counts as that
 float* g_frame_cells = nullptr;    // frame constants page (see patch_frame_constants)
 float* g_foot_cells = nullptr;     // foot IK per-frame values (see patch_foot_ik and FootCell)
 float* g_bullet_cells = nullptr;   // ground-crawling bullet values (see patch_bullets and BulletCell)
@@ -513,13 +518,20 @@ void apply_frame_step(float dt) {
     if (g_friction_cave) {
         *g_friction_cave = slide_friction_factor(dt);
     }
-    if (g_ghost_units) {
-        *g_ghost_units = static_cast<int32_t>(std::lround(scale * 65536.0));
-    }
-    if (g_ghost_turn) {
-        for (int i = 0; i < 4; ++i) {
-            g_ghost_turn[i] = static_cast<float>(scale);
+    if (g_ghost_on) {
+        // A thousandth of a frame's tolerance: a frame a hair short of 1/60 s still counts as one, not as none and
+        // then two.
+        g_ghost_tick_rest += scale;
+        int ticks = static_cast<int>(g_ghost_tick_rest + 1e-3);
+        if (ticks < 0) ticks = 0;
+        if (ticks > kGhostMaxTicks) {
+            ticks = kGhostMaxTicks;
+            g_ghost_tick_rest = 0.0;
+        } else {
+            g_ghost_tick_rest -= ticks;
         }
+        g_ghost_ticks.store(ticks, std::memory_order_relaxed);
+        g_ghost_scale.store(static_cast<float>(scale), std::memory_order_relaxed);
     }
     if (g_frame_cells) {
         write_frame_cells(dt);
@@ -3666,44 +3678,53 @@ bool patch_camera() {
     return true;
 }
 
-// Ghost replays (bloodstains, wandering ghosts) and the recorder that produces them count in frames.
-// Remastered doubled the original game's frame counts for 60 FPS:
-//  * Playback: ReplayManipulator::Update (fn 0x39AA10; rbx = manipulator, xmm6 = dt) steps to the next
-//    recorded sample every 20 frames ([rbx+0x278] counts down, reloaded with 20): one sample per 1/3 s
-//    at 60 FPS, so at 120 FPS ghosts ran twice as fast.
-//  * Recording: the player's PadManipulator update (fn 0x3976E0, no dt) takes a replay sample every
-//    20 frames ([rsi+0x344]) and a network-side sample every 10 frames ([rcx+0x238]). At a high frame
-//    rate the recorded data is too dense, so it plays back slowly for other players.
-// All three counters are rescaled to 1/65536 of a 60 FPS frame: the reloads add 20 (or 10) frames'
-// worth instead of setting it, so no fraction is lost, and each frame subtracts dt * 60 * 65536. At
-// exactly 60 FPS this is the retail behaviour.
-//  * Turning: each replay sample stores a twentieth of the turn to the next recorded facing (+0x260, sample
-//    loader 0x39AC60: 1/20 = 20 frames per sample) and each network sample of another player a tenth of
-//    theirs (NetworkManipulator +0x2B0, 1/10 = 10 frames per 1/6 s sample); the manipulator hands that
-//    amount to the character as this frame's turn (+0x20) every frame (0x39AB77, 0x39580B). Above 60 FPS
-//    ghosts and other players turned too far between samples and snapped back. The amount is scaled by
-//    dt * 60 where it is handed over.
-//  * Moving: each replay sample also stores a twentieth of the way to the next recorded point (+0x250). Every
-//    frame the manipulator hands that step to its move function (vtable +0x140 = 0x39AED0), which keeps a
-//    copy at +0x70 and turns it into a stick direction and a walk or run speed (|step| * 60 against
-//    2.5 m/s). The character controller (0x379682, 0x379770) then moves the body straight by +0x70 for
-//    replay and network manipulators: a fixed distance per FRAME. Above 60 FPS a ghost covered the
-//    segment in its first twenty frames, stopped (the manipulator zeroes the step once the point is
-//    reached) and waited for the next sample, so it moved in jerks while its walk or run animation played
-//    smoothly. Where the move function stores the copy, the step is scaled by dt * 60 when it is the stored
-//    step (+0x250); the far-behind catch-up warp (the whole distance in one frame) is left as it is, and
-//    the stick direction and speed still come from the unscaled step. Other players' characters
-//    (NetworkManipulator) already move by velocity * dt.
-constexpr int32_t kGhostUnit = 65536;
-constexpr uint32_t kGhostPlayDec = 0x39AA6A;     // dec dword ptr [rbx+278h]          (6 bytes)
-constexpr uint32_t kGhostPlayReload = 0x39AA7C;  // mov dword ptr [rbx+278h], 14h     (10 bytes)
-constexpr uint32_t kGhostNetDec = 0x3976FE;      // dec dword ptr [rcx+238h]          (6 bytes)
-constexpr uint32_t kGhostRecDec = 0x397739;      // dec dword ptr [rsi+344h]          (6 bytes)
-constexpr uint32_t kGhostRecReload = 0x3978CE;   // mov dword ptr [rsi+344h], 14h     (10 bytes)
-constexpr uint32_t kGhostNetReload = 0x397AB9;   // mov dword ptr [rsi+238h], 0Ah     (10 bytes)
-constexpr uint32_t kGhostReplayTurn = 0x39AB77;  // movaps xmm0, [rbx+260h]            (7 bytes)
-constexpr uint32_t kGhostRemoteTurn = 0x39580B;  // movaps xmm0, [rdi+2B0h]            (7 bytes)
-constexpr uint32_t kGhostReplayMove = 0x39AED0;  // movaps xmm0, [rdx] ; movdqa [rcx+70h], xmm0 (8 bytes)
+// Ghost replays (bloodstains, wandering ghosts), the recorder that produces them and other players' turning count in
+// frames. Remastered doubled the original game's frame counts for 60 FPS:
+//  * Playback: ReplayManipulator::Update (fn 0x39AA10, vtable slot 0x132FC98; rcx = manipulator, xmm1 = dt, r8 =
+//    character) steps to the next recorded sample every 20 frames ([+0x278] counts down while dt > 0 and is reloaded
+//    with 20; the update does nothing without replay data, [+0x270] with its sample count at +0x78): one sample per
+//    1/3 s at 60 FPS, so at 120 FPS ghosts ran twice as fast.
+//  * Recording: the player's PadManipulator recorder (fn 0x3976E0, slot 0x132F240; rcx = manipulator, rdx =
+//    character, no dt) takes a replay sample every 20 frames ([+0x344], counted only while the character's slot
+//    +0x130 answers true) and a network sample every 10 frames ([+0x238], always counted; netsample.h). At a high
+//    frame rate the recorded data is too dense, so it plays back slowly for other players.
+//  * Turning: each replay sample stores a twentieth of the turn to the next recorded facing (+0x260, sample loader
+//    0x39AC60) and each network sample of another player a tenth of theirs (NetworkManipulator +0x2B0); the update
+//    hands that amount to the character as this frame's turn (+0x20) every frame (0x39AB86; NetworkManipulator::Update
+//    0x3953F0, slot 0x132ECF0, at 0x395819, on every call). Above 60 FPS ghosts and other players turned too far
+//    between samples and snapped back.
+//  * Moving: each replay sample also stores a twentieth of the way to the next recorded point (+0x250). Every frame
+//    the update hands that step to its move function (slot 0x132FD98 = 0x39AED0), which keeps a copy at +0x70 and
+//    turns the step into a stick direction and a walk or run speed (|step| * 60 against 2.5 m/s). The character
+//    controller (0x379682, 0x379770) then moves the body straight by +0x70: a fixed distance per FRAME. Above 60 FPS a
+//    ghost covered the segment in its first twenty frames, stopped (the update zeroes the step once the point is
+//    reached) and waited for the next sample, so it moved in jerks while its walk or run animation played smoothly.
+// The game's code in those functions is left as it is: Remastered's protection checks it and, for a changed byte,
+// adds cheat code 0x2332 to the player status it sends to the server (measured with the diagnostics' acflags,
+// acprobe.h; up to 3.6.0 FixGhosts patched nine instructions there). The four slots get wrappers that change the
+// manipulator's data around the game's own update instead:
+//  * the counters count whole 1/60 s ticks of real time: before the update, a counter it is about to take one off gets
+//    1 - ticks added (ticks: this frame's whole 60 FPS frames, the rest carried to the next frame); after it, a counter
+//    the game reloaded keeps what went past zero (at least 1: a sample a frame at most), and one it did not count down
+//    gets its value back. At exactly 60 FPS this is the retail behaviour;
+//  * the turn handed over (+0x20) is scaled by dt * 60 after the update (nothing in it reads +0x20 again);
+//  * after the move function, the copy (+0x70) is scaled by dt * 60 when it was handed the stored step (+0x250): the
+//    far-behind catch-up warp is left as it is, and the stick direction and speed still come from the unscaled step
+//    (the move function reads only its argument for them). Other players' characters already move by velocity * dt.
+constexpr uint32_t kReplayUpdateFn = 0x39AA10, kReplayUpdateSlot = 0x132FC98;
+constexpr uint32_t kReplayMoveFn = 0x39AED0, kReplayMoveSlot = 0x132FD98;
+constexpr uint32_t kPadRecordFn = 0x3976E0, kPadRecordSlot = 0x132F240;
+constexpr uint32_t kNetUpdateFn = 0x3953F0, kNetUpdateSlot = 0x132ECF0;
+// The game's instructions behind the fields above: checked at start-up, never written.
+constexpr uint32_t kGhostPlayDec = 0x39AA6A;     // dec dword ptr [rbx+278h]
+constexpr uint32_t kGhostPlayReload = 0x39AA7C;  // mov dword ptr [rbx+278h], 14h
+constexpr uint32_t kGhostNetDec = 0x3976FE;      // dec dword ptr [rcx+238h]
+constexpr uint32_t kGhostRecDec = 0x397739;      // dec dword ptr [rsi+344h]
+constexpr uint32_t kGhostRecReload = 0x3978CE;   // mov dword ptr [rsi+344h], 14h
+constexpr uint32_t kGhostNetReload = 0x397AB9;   // mov dword ptr [rsi+238h], 0Ah (the value: netsample.h)
+constexpr uint32_t kGhostReplayTurn = 0x39AB77;  // movaps xmm0, [rbx+260h] (stored to [rbx+20h] at 0x39AB86)
+constexpr uint32_t kGhostRemoteTurn = 0x39580B;  // movaps xmm0, [rdi+2B0h] (stored to [rdi+20h] at 0x395819)
+constexpr uint32_t kGhostReplayMove = 0x39AED0;  // movaps xmm0, [rdx] ; movdqa [rcx+70h], xmm0
 std::atomic<int> g_ghost_state{0};
 
 bool write_code(uint8_t* site, const uint8_t* bytes, size_t size) {
@@ -3718,78 +3739,156 @@ bool write_code(uint8_t* site, const uint8_t* bytes, size_t size) {
     return true;
 }
 
-bool write_near_call(uint8_t* site, size_t size, const uint8_t* target) {
-    const intptr_t rel = reinterpret_cast<intptr_t>(target) - reinterpret_cast<intptr_t>(site + 5);
-    if (rel < static_cast<intptr_t>(INT32_MIN) || rel > static_cast<intptr_t>(INT32_MAX)) {
-        return false;
-    }
-    uint8_t bytes[16];
-    bytes[0] = 0xE8;
-    const auto value = static_cast<int32_t>(rel);
-    std::memcpy(bytes + 1, &value, 4);
-    std::memset(bytes + 5, 0x90, size - 5);
-    return write_code(site, bytes, size);
-}
-
-// `mov dword ptr [reg+disp32], imm32` (C7 /0) becomes `add dword ptr [reg+disp32], imm32` (81 /0).
-bool reload_to_add(uint8_t* site, int32_t frames) {
-    uint8_t bytes[10];
-    std::memcpy(bytes, site, sizeof(bytes));
-    bytes[0] = 0x81;
-    const int32_t value = frames * kGhostUnit;
-    std::memcpy(bytes + 6, &value, 4);
-    return write_code(site, bytes, sizeof(bytes));
-}
-
-// The player's network sample (netsample.h, D6): the reload's one writer. Every write of the reload's code (the rate,
-// FixGhosts' conversion) is made under g_net_lock, so netsample_floor reads it whole (it crosses a cache line).
+// The player's network sample (netsample.h, D6): the reload's one writer. Every write of the reload's value is made
+// under g_net_lock, so netsample_floor reads it whole (it crosses a cache line).
 constexpr int kNetGameRate = 6;               // the game's own: 10 frames at 60 FPS
 SRWLOCK g_net_lock = SRWLOCK_INIT;
-int g_net_asked = 0;                          // the rate asked for (0: none), under g_net_lock
 std::atomic<int> g_net_written{0};            // the rate the reload holds through netsample_set_rate
-std::atomic<int> g_net_real_time{0};          // the reload is FixGhosts' `add`
+std::atomic<int> g_net_real_time{0};          // FixGhosts' recorder wrapper counts the counter in real time
 bool g_net_bad_told = false;
 
-// Under g_net_lock: the reload's code is the game's `mov` or FixGhosts' `add` on [rsi+238h].
+// Under g_net_lock: the reload's code is the game's `mov dword ptr [rsi+238h], imm32`.
 bool net_reload_known(const uint8_t* site) {
-    static const uint8_t kOperand[5] = {0x86, 0x38, 0x02, 0x00, 0x00};  // [rsi+238h]
-    return (site[0] == 0xC7 || site[0] == 0x81) && std::memcmp(site + 1, kOperand, sizeof(kOperand)) == 0;
+    static const uint8_t kHead[6] = {0xC7, 0x86, 0x38, 0x02, 0x00, 0x00};  // mov dword ptr [rsi+238h], imm32
+    return std::memcmp(site, kHead, sizeof(kHead)) == 0;
 }
 
-// Under g_net_lock. The reload's value for `rate`, written in the form the instruction has (the game's `mov` in
-// frames, FixGhosts' `add` in units). False when it is neither form.
+// Under g_net_lock. The reload's value for `rate`, in 60 FPS frames. False when the instruction is not the game's.
 bool net_write_reload_locked(int rate) {
     uint8_t* site = image_rva(kGhostNetReload);
     if (!net_reload_known(site)) {
         if (!g_net_bad_told) {
             g_net_bad_told = true;
-            LOG_ERROR("The player's network sample reload (0x%08X) is not the game's nor FixGhosts' (left as it is)",
-                      kGhostNetReload);
+            LOG_ERROR("The player's network sample reload (0x%08X) is not the game's (left as it is)", kGhostNetReload);
         }
         return false;
     }
-    const bool add = site[0] == 0x81;
     if (rate < kNetGameRate) rate = kNetGameRate;
-    int32_t value = static_cast<int32_t>(std::lround(add ? 60.0 * kGhostUnit / rate : 60.0 / rate));
+    int32_t value = static_cast<int32_t>(std::lround(60.0 / rate));
     if (value < 1) value = 1;
     int32_t old = 0;
     std::memcpy(&old, site + 6, sizeof(old));
     if (old != value && !write_code(site + 6, reinterpret_cast<const uint8_t*>(&value), sizeof(value))) return false;
-    g_net_real_time.store(add ? 1 : 0);
     g_net_written.store(rate);
     return true;
 }
 
-// FixGhosts' conversion of the reload (patch_ghosts): the rate asked for before it is carried over into units.
-bool net_reload_to_add() {
-    AcquireSRWLockExclusive(&g_net_lock);
-    bool ok = reload_to_add(image_rva(kGhostNetReload), 10);
-    if (ok) {
-        g_net_real_time.store(1);
-        if (g_net_asked > 0) ok = net_write_reload_locked(g_net_asked);
+// A counter the game counts down by one a call (and reloads with `mov` once it is at 0 or below), made to count this
+// frame's whole 60 FPS frames instead (see the notes above).
+struct Countdown {
+    int32_t* counter = nullptr;
+    int32_t before = 0;  // its value before the adjustment
+    int32_t from = 0;    // the value the game counts down from
+};
+
+void countdown_begin(Countdown& c, int32_t* counter, int ticks) {
+    c.counter = counter;
+    c.before = *counter;
+    c.from = c.before + 1 - ticks;
+    *counter = c.from;
+}
+
+// After the game's update. MAY_SKIP: the game may not have counted it down this call; it is then as we left it and
+// gets its value back. A counter counted down and not reloaded is left as the game left it (a reload is never
+// mistaken for either: it comes only at 0 or below and writes 1 or more). A reload keeps what went past zero, at
+// least 1. True when it reloaded.
+bool countdown_end(const Countdown& c, bool may_skip) {
+    const int32_t now = *c.counter;
+    if (may_skip && now == c.from) {
+        *c.counter = c.before;
+        return false;
     }
-    ReleaseSRWLockExclusive(&g_net_lock);
-    return ok;
+    const int32_t left = c.from - 1;
+    if (now == left || left > 0) return false;
+    const int32_t carried = now + left;
+    *c.counter = carried > 0 ? carried : 1;
+    return true;
+}
+
+void scale_vec4(uint8_t* at, float k) {
+    auto* v = reinterpret_cast<float*>(at);
+    for (int i = 0; i < 4; ++i) v[i] *= k;
+}
+
+using ManipUpdateFn = void (*)(void* self, float dt, void* chr);
+using ManipMoveFn = void (*)(void* self, const void* step);
+using PadRecordFn = void (*)(void* self, void* chr);
+// The functions the slots held (the game's, or another module's wrapper), set before a slot is replaced.
+void* g_replay_update = nullptr;
+void* g_replay_move = nullptr;
+void* g_pad_record = nullptr;
+void* g_net_update = nullptr;
+std::atomic<long> g_ghost_samples[3] = {};  // diagnostics: replay samples played, recorded, network samples taken
+
+void hook_replay_update(void* self, float dt, void* chr) {
+    auto* m = static_cast<uint8_t*>(self);
+    // The update's own way out: no replay data, or no samples in it (nothing counted, no turn handed over).
+    const uint8_t* data = *reinterpret_cast<uint8_t* const*>(m + 0x270);
+    const bool runs = data && *reinterpret_cast<const int32_t*>(data + 0x78) > 0;
+    const bool counts = runs && dt > 0.0f;
+    Countdown c;
+    if (counts) {
+        countdown_begin(c, reinterpret_cast<int32_t*>(m + 0x278), g_ghost_ticks.load(std::memory_order_relaxed));
+    }
+    reinterpret_cast<ManipUpdateFn>(g_replay_update)(self, dt, chr);
+    if (counts && countdown_end(c, false)) g_ghost_samples[0].fetch_add(1, std::memory_order_relaxed);
+    if (runs) scale_vec4(m + 0x20, g_ghost_scale.load(std::memory_order_relaxed));
+}
+
+void hook_replay_move(void* self, const void* step) {
+    reinterpret_cast<ManipMoveFn>(g_replay_move)(self, step);
+    auto* m = static_cast<uint8_t*>(self);
+    if (step == m + 0x250) scale_vec4(m + 0x70, g_ghost_scale.load(std::memory_order_relaxed));
+}
+
+void hook_pad_record(void* self, void* chr) {
+    auto* m = static_cast<uint8_t*>(self);
+    const int ticks = g_ghost_ticks.load(std::memory_order_relaxed);
+    Countdown net, rec;
+    countdown_begin(net, reinterpret_cast<int32_t*>(m + 0x238), ticks);
+    countdown_begin(rec, reinterpret_cast<int32_t*>(m + 0x344), ticks);
+    reinterpret_cast<PadRecordFn>(g_pad_record)(self, chr);
+    if (countdown_end(rec, true)) g_ghost_samples[1].fetch_add(1, std::memory_order_relaxed);
+    if (countdown_end(net, false)) g_ghost_samples[2].fetch_add(1, std::memory_order_relaxed);
+}
+
+void hook_net_update(void* self, float dt, void* chr) {
+    reinterpret_cast<ManipUpdateFn>(g_net_update)(self, dt, chr);
+    scale_vec4(static_cast<uint8_t*>(self) + 0x20, g_ghost_scale.load(std::memory_order_relaxed));
+}
+
+void module_name_of(const void* address, char* out, size_t size);
+bool executable_code(const void* address);
+
+// A vtable slot's wrapper: the slot's present function (the game's, or another module's wrapper, then called in
+// turn) is kept in ORIGINAL first.
+bool take_slot(uint32_t slot_rva, uint32_t fn_rva, void* hook, void** original, const char* what) {
+    void** slot = reinterpret_cast<void**>(image_rva(slot_rva));
+    void* const in_slot = *slot;
+    const bool chained = in_slot != image_rva(fn_rva);
+    if (chained && !executable_code(in_slot)) {
+        LOG_ERROR("FixGhosts: the %s slot 0x%08X holds neither the game's function nor code (%p)", what, slot_rva,
+                  in_slot);
+        return false;
+    }
+    *original = in_slot;
+    if (!patch_pointer(slot, hook)) {
+        *original = nullptr;
+        LOG_ERROR("FixGhosts: could not replace the %s slot 0x%08X (Win32=%lu)", what, slot_rva, GetLastError());
+        return false;
+    }
+    if (chained) {
+        char other[MAX_PATH] = {};
+        module_name_of(in_slot, other, sizeof(other));
+        LOG_INFO("FixGhosts: the %s slot was already replaced by %s; ours runs in front of it and calls it", what,
+                 other);
+    }
+    return true;
+}
+
+void give_slot_back(uint32_t slot_rva, void* original) {
+    void** slot = reinterpret_cast<void**>(image_rva(slot_rva));
+    if (original && *slot != original) patch_pointer(slot, original);
 }
 
 bool patch_ghosts() {
@@ -3798,10 +3897,14 @@ bool patch_ghosts() {
     static const uint8_t kNetDec[6] = {0xFF, 0x89, 0x38, 0x02, 0x00, 0x00};
     static const uint8_t kRecDec[6] = {0xFF, 0x8E, 0x44, 0x03, 0x00, 0x00};
     static const uint8_t kRecReload[10] = {0xC7, 0x86, 0x44, 0x03, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00};
-    static const uint8_t kNetReload[10] = {0xC7, 0x86, 0x38, 0x02, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00};
-    static const uint8_t kReplayTurn[7] = {0x0F, 0x28, 0x83, 0x60, 0x02, 0x00, 0x00};
-    static const uint8_t kRemoteTurn[7] = {0x0F, 0x28, 0x87, 0xB0, 0x02, 0x00, 0x00};
+    static const uint8_t kNetReload[6] = {0xC7, 0x86, 0x38, 0x02, 0x00, 0x00};  // any value: netsample_set_rate
+    // The turn's load, the call setup and the store to +0x20 (0x39AB77..0x39AB8B, 0x39580B..0x39581E).
+    static const uint8_t kReplayTurn[20] = {0x0F, 0x28, 0x83, 0x60, 0x02, 0x00, 0x00, 0x48, 0x8D, 0x54,
+                                            0x24, 0x20, 0x48, 0x8B, 0xCF, 0x66, 0x0F, 0x7F, 0x43, 0x20};
+    static const uint8_t kRemoteTurn[19] = {0x0F, 0x28, 0x87, 0xB0, 0x02, 0x00, 0x00, 0x48, 0x8D, 0x55,
+                                            0xB7, 0x49, 0x8B, 0xCF, 0x66, 0x0F, 0x7F, 0x47, 0x20};
     static const uint8_t kReplayMove[8] = {0x0F, 0x28, 0x02, 0x66, 0x0F, 0x7F, 0x41, 0x70};
+    static const uint8_t kSampleCount[4] = {0x8B, 0x41, 0x78, 0xC3};  // 0x413890: mov eax, [rcx+78h] ; ret
     struct Check {
         uint32_t rva;
         const uint8_t* bytes;
@@ -3812,107 +3915,42 @@ bool patch_ghosts() {
                             {kGhostNetDec, kNetDec, sizeof(kNetDec)},
                             {kGhostRecDec, kRecDec, sizeof(kRecDec)},
                             {kGhostRecReload, kRecReload, sizeof(kRecReload)},
-                            {kGhostNetReload, kNetReload, 6},  // any value: netsample_set_rate may have set it
+                            {kGhostNetReload, kNetReload, sizeof(kNetReload)},
                             {kGhostReplayTurn, kReplayTurn, sizeof(kReplayTurn)},
                             {kGhostRemoteTurn, kRemoteTurn, sizeof(kRemoteTurn)},
-                            {kGhostReplayMove, kReplayMove, sizeof(kReplayMove)}};
+                            {kGhostReplayMove, kReplayMove, sizeof(kReplayMove)},
+                            {0x413890, kSampleCount, sizeof(kSampleCount)}};
     for (const Check& c : checks) {
         if (std::memcmp(image_rva(c.rva), c.bytes, c.size) != 0) {
-            LOG_ERROR("Ghost replay site 0x%08X does not match this build", c.rva);
+            LOG_ERROR("Ghost replay code at 0x%08X does not match this build", c.rva);
             return false;
         }
     }
-    auto* page = static_cast<uint8_t*>(alloc_near(image_rva(kGhostPlayDec)));
-    if (!page) {
-        LOG_ERROR("Could not allocate the ghost replay stubs (Win32=%lu)", GetLastError());
-        return false;
-    }
-    // Data at the end of the page: units per second (float) and this frame's units (int), the latter
-    // rewritten every frame by apply_frame_step.
-    auto* per_second = reinterpret_cast<float*>(page + 0x800);
-    auto* units = reinterpret_cast<int32_t*>(page + 0x804);
-    auto* turn = reinterpret_cast<float*>(page + 0x810);  // 16-byte aligned for mulps
-    *per_second = 60.0f * kGhostUnit;
-    *units = kGhostUnit;
-    for (int i = 0; i < 4; ++i) {
-        turn[i] = 1.0f;
-    }
-    uint8_t* p = page;
-    auto emit = [&](std::initializer_list<uint8_t> bytes) {
-        for (uint8_t b : bytes) {
-            *p++ = b;
-        }
-    };
-    auto emit_rel = [&](const void* data) {  // rip-relative disp32 to `data` (the instruction's last field)
-        const auto value = static_cast<int32_t>(static_cast<const uint8_t*>(data) - (p + 4));
-        std::memcpy(p, &value, 4);
-        p += 4;
-    };
-    // Playback: xmm0, eax and the flags are free (overwritten before use by the code that follows).
-    uint8_t* play = p;
-    emit({0xF3, 0x0F, 0x10, 0xC6});              // movss xmm0, xmm6            (dt)
-    emit({0xF3, 0x0F, 0x59, 0x05});              // mulss xmm0, [per_second]
-    emit_rel(per_second);
-    emit({0xF3, 0x0F, 0x2D, 0xC0});              // cvtss2si eax, xmm0
-    emit({0x29, 0x83, 0x78, 0x02, 0x00, 0x00});  // sub [rbx+278h], eax
-    emit({0xC3});                                // ret
-    // Recorder, network counter: rax is reloaded right after.
-    uint8_t* net = p;
-    emit({0x8B, 0x05});                          // mov eax, [units]
-    emit_rel(units);
-    emit({0x29, 0x81, 0x38, 0x02, 0x00, 0x00});  // sub [rcx+238h], eax
-    emit({0xC3});
-    // Recorder, replay counter: rax is not read again before it is reloaded.
-    uint8_t* rec = p;
-    emit({0x8B, 0x05});                          // mov eax, [units]
-    emit_rel(units);
-    emit({0x29, 0x86, 0x44, 0x03, 0x00, 0x00});  // sub [rsi+344h], eax
-    emit({0xC3});
-    // Turns: xmm0 = the stored per-frame turn * this frame's 60 FPS frames, then stored by the game.
-    uint8_t* replay_turn = p;
-    emit({0x0F, 0x28, 0x83, 0x60, 0x02, 0x00, 0x00});  // movaps xmm0, [rbx+260h]
-    emit({0x0F, 0x59, 0x05});                          // mulps xmm0, [turn]
-    emit_rel(turn);
-    emit({0xC3});
-    uint8_t* remote_turn = p;
-    emit({0x0F, 0x28, 0x87, 0xB0, 0x02, 0x00, 0x00});  // movaps xmm0, [rdi+2B0h]
-    emit({0x0F, 0x59, 0x05});                          // mulps xmm0, [turn]
-    emit_rel(turn);
-    emit({0xC3});
-    // Replay move (rcx = manipulator, rdx = the vector handed in): the copy at +0x70 is the stored step times
-    // this frame's 60 FPS frames when rdx points at the stored step (+0x250), else the vector unchanged. The
-    // move function reloads xmm0 right after, and the flags are set again before they are tested.
-    uint8_t* replay_move = p;
-    emit({0x0F, 0x28, 0x02});                          // movaps xmm0, [rdx]
-    emit({0x50});                                      // push rax
-    emit({0x48, 0x8D, 0x81, 0x50, 0x02, 0x00, 0x00});  // lea rax, [rcx+250h]
-    emit({0x48, 0x39, 0xC2});                          // cmp rdx, rax
-    emit({0x58});                                      // pop rax
-    emit({0x75, 0x07});                                // jne store
-    emit({0x0F, 0x59, 0x05});                          // mulps xmm0, [turn]   (7 bytes)
-    emit_rel(turn);
-    emit({0x66, 0x0F, 0x7F, 0x41, 0x70});              // store: movdqa [rcx+70h], xmm0
-    emit({0xC3});
-    DWORD old = 0;
-    if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READWRITE, &old)) {
-        LOG_ERROR("Could not make the ghost replay stubs executable (Win32=%lu)", GetLastError());
-        return false;
-    }
-    FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
-    g_ghost_units = units;
-    g_ghost_turn = turn;
-    const bool ok = write_near_call(image_rva(kGhostPlayDec), 6, play) && reload_to_add(image_rva(kGhostPlayReload), 20) &&
-                    write_near_call(image_rva(kGhostNetDec), 6, net) && write_near_call(image_rva(kGhostRecDec), 6, rec) &&
-                    reload_to_add(image_rva(kGhostRecReload), 20) && net_reload_to_add() &&
-                    write_near_call(image_rva(kGhostReplayTurn), 7, replay_turn) &&
-                    write_near_call(image_rva(kGhostRemoteTurn), 7, remote_turn) &&
-                    write_near_call(image_rva(kGhostReplayMove), 8, replay_move);
+    g_ghost_tick_rest = 0.0;
+    g_ghost_ticks.store(1, std::memory_order_relaxed);
+    g_ghost_scale.store(1.0f, std::memory_order_relaxed);
+    g_ghost_on = true;
+    const bool ok = take_slot(kReplayUpdateSlot, kReplayUpdateFn, reinterpret_cast<void*>(&hook_replay_update),
+                              &g_replay_update, "ghost replay update") &&
+                    take_slot(kReplayMoveSlot, kReplayMoveFn, reinterpret_cast<void*>(&hook_replay_move),
+                              &g_replay_move, "ghost replay move") &&
+                    take_slot(kPadRecordSlot, kPadRecordFn, reinterpret_cast<void*>(&hook_pad_record), &g_pad_record,
+                              "replay recorder") &&
+                    take_slot(kNetUpdateSlot, kNetUpdateFn, reinterpret_cast<void*>(&hook_net_update), &g_net_update,
+                              "other players' update");
     if (!ok) {
-        LOG_ERROR("Could not patch the ghost replay counters");
+        give_slot_back(kPadRecordSlot, g_pad_record);
+        give_slot_back(kReplayMoveSlot, g_replay_move);
+        give_slot_back(kReplayUpdateSlot, g_replay_update);
+        g_ghost_on = false;
+        LOG_ERROR("Could not hook the ghost replay counters");
         return false;
     }
+    g_net_real_time.store(1);
     LOG_INFO("Ghost replays and the replay recorder follow real time (sample every 1/3 s, network sample every 1/6 s); "
-             "ghosts move evenly between samples; ghosts and other players turn at the original speed");
+             "ghosts move evenly between samples; ghosts and other players turn at the original speed (the "
+             "manipulators' slots 0x%08X 0x%08X 0x%08X 0x%08X; their code is left as it is)",
+             kReplayUpdateSlot, kReplayMoveSlot, kPadRecordSlot, kNetUpdateSlot);
     return true;
 }
 
@@ -7125,12 +7163,11 @@ bool netsample_set_rate(int per_second) {
     if (per_second < kNetGameRate) per_second = kNetGameRate;
     AcquireSRWLockExclusive(&g_net_lock);
     const int was = g_net_written.load();
-    g_net_asked = per_second;
     const bool ok = net_write_reload_locked(per_second);
     ReleaseSRWLockExclusive(&g_net_lock);
     if (ok && was != per_second) {
         LOG_INFO("Network sample: the player's update goes %d times a second (%s)", per_second,
-                 g_net_real_time.load() ? "FixGhosts' real time" : "in the game's 60 FPS frames");
+                 g_net_real_time.load() ? "in real time, FixGhosts" : "in the game's 60 FPS frames");
     }
     return ok;
 }
@@ -7179,6 +7216,11 @@ int snap_cap_found(int set) {
 
 long stamina_tick_count() {
     return stamina_ticks_carried();
+}
+
+bool ghost_sample_counts(long counts[3]) {
+    for (int i = 0; i < 3; ++i) counts[i] = g_ghost_samples[i].load(std::memory_order_relaxed);
+    return g_ghost_on;
 }
 
 int land_carry(int set, long counts[4]) {

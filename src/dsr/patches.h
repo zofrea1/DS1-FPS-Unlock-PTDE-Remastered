@@ -20,6 +20,9 @@ int step_down_mode(int set, long counts[3]);
 int land_carry(int set, long counts[4]);
 // Diagnostics: how many sprint stamina ticks FixStaminaTick has carried the leftover of.
 long stamina_tick_count();
+// Diagnostics: FixGhosts' samples so far (replay samples played, replay samples recorded, network samples taken);
+// false when FixGhosts is not in.
+bool ghost_sample_counts(long counts[3]);
 // Diagnostics: FixStepDown's ladder-exit cap also on flagged frames that found ground (1, the rule up to 3.2.0) or
 // only on put-backs (0, the default); any other value only reads.
 int snap_cap_found(int set);

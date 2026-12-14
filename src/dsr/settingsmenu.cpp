@@ -1102,6 +1102,13 @@ bool command(const std::string& cmd) {
         }
         LOG_INFO("[cmd] netsample: rate %d (%s), floor %d", netsample_rate(),
                  netsample_real_time() ? "real time" : "frames", netsample_floor());
+    } else if (cmd == "ghosts") {
+        // ghosts: FixGhosts' samples so far (at any frame rate: 3 replay samples a second played per ghost, 3 recorded
+        // while the recorder runs, the network rate's samples taken).
+        long counts[3] = {};
+        const bool on = ghost_sample_counts(counts);
+        LOG_INFO("[cmd] ghosts: FixGhosts %s; replay samples played %ld, recorded %ld, network samples %ld",
+                 on ? "in" : "not in", counts[0], counts[1], counts[2]);
     } else if (harness_command(cmd)) {
     } else if (cmd == "rate") {
         LOG_INFO("[cmd] rate %.1f presents a second (cap %u)", overlay_present_rate(), g_target_fps.load());
