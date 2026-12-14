@@ -237,7 +237,9 @@ void acpad(int n, char kind) {
 
 // acrestore MASK: FixGhosts' sites whose bit is set get the game's own bytes back (bit 0 playback counter, 1 its
 // reload, 2 network counter, 3 recorder counter, 4 its reload, 5 network reload, 6 replay turn, 7 remote turn,
-// 8 replay move), to find which of them the check reacts to. Only at the title: the code runs in the world.
+// 8 replay move), to find which of them the check reacts to. Meant for the title, before the code runs in the world
+// (FixGhosts up to 3.6.0 patched these sites; it now leaves them alone). Like acold and acpad it is not held to the
+// game's frame (only acflags is), so it also runs during the logos, when no frame comes.
 void acrestore(unsigned mask) {
     struct Site {
         uintptr_t rva;

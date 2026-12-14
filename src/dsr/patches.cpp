@@ -377,7 +377,7 @@ bool g_ghost_on = false;
 double g_ghost_tick_rest = 0.0;
 std::atomic<int> g_ghost_ticks{1};
 std::atomic<float> g_ghost_scale{1.0f};
-constexpr int kGhostMaxTicks = 30;  // half a second: a longer frame (a load, a pause) counts as that
+constexpr int kGhostMaxTicks = 30;  // a guard only: the frame time is already held to 1/8 s (advance_frame_dt)
 float* g_frame_cells = nullptr;    // frame constants page (see patch_frame_constants)
 float* g_foot_cells = nullptr;     // foot IK per-frame values (see patch_foot_ik and FootCell)
 float* g_bullet_cells = nullptr;   // ground-crawling bullet values (see patch_bullets and BulletCell)
@@ -3790,8 +3790,9 @@ void countdown_begin(Countdown& c, int32_t* counter, int ticks) {
 
 // After the game's update. MAY_SKIP: the game may not have counted it down this call; it is then as we left it and
 // gets its value back. A counter counted down and not reloaded is left as the game left it (a reload is never
-// mistaken for either: it comes only at 0 or below and writes 1 or more). A reload keeps what went past zero, at
-// least 1. True when it reloaded.
+// mistaken for either: it comes only at 0 or below and writes 1 or more). A reload keeps the ticks of this frame after
+// the one it came due at, at least 1: a counter that was already at 0 or below (a new manipulator's first call) came
+// due at the frame's first tick, as the game reloads it at its first count-down. True when it reloaded.
 bool countdown_end(const Countdown& c, bool may_skip) {
     const int32_t now = *c.counter;
     if (may_skip && now == c.from) {
@@ -3800,7 +3801,8 @@ bool countdown_end(const Countdown& c, bool may_skip) {
     }
     const int32_t left = c.from - 1;
     if (now == left || left > 0) return false;
-    const int32_t carried = now + left;
+    const int32_t overdue = c.before > 0 ? 0 : 1 - c.before;
+    const int32_t carried = now + left + overdue;
     *c.counter = carried > 0 ? carried : 1;
     return true;
 }
