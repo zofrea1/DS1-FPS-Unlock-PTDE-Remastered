@@ -61,9 +61,9 @@ std::atomic<uint64_t> g_pending_at{0};
 int g_retry = 0;  // audio thread only
 
 std::mutex g_lock;
-IMMDeviceEnumerator* g_enumerator = nullptr;
 std::wstring g_default_id;   // the default playback device the game's sound was last put on (or started with)
 std::string g_default_name;  // its name, UTF-8, for the log
+HANDLE g_changed = nullptr;  // set by the notification callback when g_default_id changed (auto-reset)
 
 // A C function of fmodex: plain on x64, decorated on x86 (_NAME@bytes).
 FARPROC fmod_proc(HMODULE dll, const char* name) {
@@ -264,6 +264,10 @@ HRESULT STDMETHODCALLTYPE hook_get_mix_format(IAudioClient* self, WAVEFORMATEX**
 HRESULT STDMETHODCALLTYPE hook_initialize(IAudioClient* self, AUDCLNT_SHAREMODE mode, DWORD flags,
                                           REFERENCE_TIME duration, REFERENCE_TIME period, const WAVEFORMATEX* format,
                                           LPCGUID session) {
+    // An open on the audio thread replaces FMOD's client, ours (move_to_default) or one the game makes inside update
+    // (Remastered's device-lost callback): the last fold's client is gone, and the new client, which can be given its
+    // address, folds only if it is stored again below.
+    if (layout_thread()) g_fold_client.store(nullptr, std::memory_order_release);
     if (!layout_thread() || mode != AUDCLNT_SHAREMODE_SHARED || !format || !g_device_shown ||
         format->nChannels == g_device.Format.nChannels) {
         return g_initialize(self, mode, flags, duration, period, format, session);
@@ -392,10 +396,11 @@ bool install_layout_hooks(IMMDeviceEnumerator* enumerator, HRESULT* failure) {
 
 // ---- following the default device ----
 
-std::string device_name(const wchar_t* id) {
+// Watch thread only: not from the notification callback, which must not release the last reference to a device.
+std::string device_name(IMMDeviceEnumerator* enumerator, const wchar_t* id) {
     std::string out = "(unnamed device)";
     IMMDevice* device = nullptr;
-    if (!g_enumerator || FAILED(g_enumerator->GetDevice(id, &device)) || !device) return out;
+    if (FAILED(enumerator->GetDevice(id, &device)) || !device) return out;
     IPropertyStore* store = nullptr;
     if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &store)) && store) {
         PROPVARIANT value;
@@ -425,21 +430,25 @@ public:
         *out = nullptr;
         return E_NOINTERFACE;
     }
+    // Called on the device list's own thread, which must not be held up: it only notes the new default's id (g_lock is
+    // never held across a call that can wait) and wakes the watch thread, which looks its name up and asks for the move.
     HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR id) override {
         // The communications role is for voice chat programs; the game's device is the console/multimedia default.
         if (flow != eRender || (role != eConsole && role != eMultimedia)) return S_OK;
-        std::lock_guard<std::mutex> lock(g_lock);
-        if (!id) {
-            // No playback device left: nothing to move to. The next one to appear becomes the default and comes here.
-            if (!g_default_id.empty()) LOG_INFO("Audio: no default playback device now (the game's sound waits for one)");
-            g_default_id.clear();
-            return S_OK;
+        bool none_now = false;
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (!id) {
+                // No playback device left: nothing to move to. The next one to appear becomes the default and comes
+                // here.
+                none_now = !g_default_id.empty();
+                g_default_id.clear();
+            } else if (g_default_id != id) {
+                g_default_id = id;
+                SetEvent(g_changed);
+            }
         }
-        if (g_default_id == id) return S_OK;
-        g_default_id = id;
-        g_default_name = device_name(id);
-        g_pending_at.store(GetTickCount64(), std::memory_order_relaxed);
-        g_pending.store(1, std::memory_order_release);
+        if (none_now) LOG_INFO("Audio: no default playback device now (the game's sound waits for one)");
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
@@ -539,31 +548,49 @@ DWORD WINAPI watch_thread(void*) {
         LOG_ERROR("Audio: the speaker-layout hooks could not be set (0x%08lX); the game's sound can move only to devices "
                   "with the layout it started with", static_cast<unsigned long>(why));
     }
+    std::wstring start_id;
+    std::string start_name;
+    IMMDevice* device = nullptr;
+    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) && device) {
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(device->GetId(&id)) && id) {
+            start_id = id;
+            start_name = device_name(enumerator, id);
+            CoTaskMemFree(id);
+        }
+        device->Release();
+    }
     {
         std::lock_guard<std::mutex> lock(g_lock);
-        g_enumerator = enumerator;
-        IMMDevice* device = nullptr;
-        if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) && device) {
-            LPWSTR id = nullptr;
-            if (SUCCEEDED(device->GetId(&id)) && id) {
-                g_default_id = id;
-                g_default_name = device_name(id);
-                CoTaskMemFree(id);
-            }
-            device->Release();
-        }
+        g_default_id = start_id;
+        g_default_name = start_name;
     }
-    if (FAILED(enumerator->RegisterEndpointNotificationCallback(&g_client))) {
+    g_changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_changed || FAILED(enumerator->RegisterEndpointNotificationCallback(&g_client))) {
         LOG_ERROR("Audio: could not ask for device changes; FollowDefaultAudioDevice is off");
         return 0;
     }
-    {
-        std::lock_guard<std::mutex> lock(g_lock);
-        LOG_INFO("FollowDefaultAudioDevice: the game's sound follows the Windows default playback device (now %s)",
-                 g_default_id.empty() ? "none" : g_default_name.c_str());
+    LOG_INFO("FollowDefaultAudioDevice: the game's sound follows the Windows default playback device (now %s)",
+             start_id.empty() ? "none" : start_name.c_str());
+    // Each new default: its name for the log, then the move, on the audio thread's next update after kSettleMs. A
+    // newer default noted meanwhile has set the event again and comes round next.
+    for (;;) {
+        WaitForSingleObject(g_changed, INFINITE);
+        std::wstring id;
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            id = g_default_id;
+        }
+        if (id.empty()) continue;
+        const std::string name = device_name(enumerator, id.c_str());
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (g_default_id != id) continue;
+            g_default_name = name;
+        }
+        g_pending_at.store(GetTickCount64(), std::memory_order_relaxed);
+        g_pending.store(1, std::memory_order_release);
     }
-    Sleep(INFINITE);
-    return 0;
 }
 
 // The import slot of FMOD::System::update in fmod_event's table: found by name, else by the address it holds.
