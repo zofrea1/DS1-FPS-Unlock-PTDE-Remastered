@@ -29,7 +29,8 @@ namespace {
 HMODULE g_self = nullptr;
 
 // PvP Overhaul (metal-crow's Dark Souls Overhaul): a d3d11.dll in the game folder with its settings file d3d11_mod.ini
-// beside it. It takes the game online itself (StartOffline would keep it out) and binds F1 to F11.
+// beside it. It is played online, so StartOffline is not applied: the game's own launch setting decides, which may be
+// Start Offline (saved while StartOffline was on; Overhaul plays from a copy of the save). It binds F1 to F11.
 bool overhaul_installed(const wchar_t* game_dir) {
     wchar_t dll[MAX_PATH], ini[MAX_PATH];
     if (swprintf_s(dll, L"%sd3d11.dll", game_dir) < 0 || swprintf_s(ini, L"%sd3d11_mod.ini", game_dir) < 0) {
@@ -71,7 +72,8 @@ DWORD WINAPI worker(void*) {
             LOG_INFO("PvP Overhaul is installed (d3d11.dll and d3d11_mod.ini in the game folder)");
             if (settings.start_offline) {
                 settings.start_offline = false;
-                LOG_INFO("StartOffline: not applied beside PvP Overhaul, which takes the game online itself");
+                LOG_INFO("StartOffline: not applied beside PvP Overhaul; the game's own launch setting decides (Network "
+                         "settings: it may have saved Start Offline)");
             }
             if (settings.settings_menu_key >= VK_F1 && settings.settings_menu_key <= VK_F11) {
                 LOG_INFO("SettingsMenuKey: F%d is one of PvP Overhaul's keys (F1 to F11); the settings page opens with "

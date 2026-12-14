@@ -6861,13 +6861,17 @@ LONG* scan_region_for_mode(uintptr_t begin, uintptr_t end, const uint8_t* schedu
     return found;
 }
 
-// Walks the writable private regions. `preferred_heap` restricts the walk to the game's
+// Walks the writable private regions from `from` on. `preferred_heap` restricts the walk to the game's
 // 0x02001000-byte heap block (fast); otherwise every other writable private region up to
 // `max_region` bytes is walked. The retail layout keeps the object in the first kind or in a
 // small region; larger limits are only used after the quick passes have failed for a while.
+// PvP Overhaul makes the game's heap blocks larger (that one 0x07801000 bytes), so beside it the flipper is found by
+// the second walk, which can meet other objects with the flipper's method table first (2026-12-14: three in a small
+// region below the heap, none with an owner); activate_scheduler takes the next one until one has an owner.
 constexpr uint64_t kQuickRegionLimit = 0x08000000;
 constexpr uint64_t kAnyRegionLimit = ~uint64_t{0};
-uint8_t* find_scheduler(uintptr_t vtable, bool preferred_heap, uint64_t max_region, ScanStats* stats) {
+uint8_t* find_scheduler(uintptr_t vtable, bool preferred_heap, uint64_t max_region, ScanStats* stats,
+                        uintptr_t from = 0x10000) {
     uintptr_t address = 0x10000;
     MEMORY_BASIC_INFORMATION info{};
     while (VirtualQuery(reinterpret_cast<void*>(address), &info, sizeof(info)) && info.RegionSize) {
@@ -6877,11 +6881,13 @@ uint8_t* find_scheduler(uintptr_t vtable, bool preferred_heap, uint64_t max_regi
         }
         const bool size_ok = preferred_heap ? info.RegionSize == 0x02001000
                                              : info.RegionSize != 0x02001000 && info.RegionSize <= max_region;
-        if (writable_private(info) && size_ok) {
+        if (writable_private(info) && size_ok && next > from) {
             bool faulted = false;
+            const uintptr_t base = reinterpret_cast<uintptr_t>(info.BaseAddress);
+            const uintptr_t begin = base > from ? base : from;
             stats->regions++;
-            stats->bytes += info.RegionSize;
-            uint8_t* hit = scan_region_for_scheduler(reinterpret_cast<uintptr_t>(info.BaseAddress), next, vtable, &faulted);
+            stats->bytes += next - begin;
+            uint8_t* hit = scan_region_for_scheduler(begin, next, vtable, &faulted);
             if (faulted) {
                 stats->faults++;
             }
@@ -7014,6 +7020,7 @@ bool wait_for_window(DWORD timeout_ms) {
 }
 
 constexpr DWORD kSearchTimeoutMs = 150000;
+constexpr unsigned kFlipperCandidates = 8;  // objects with the flipper's method table looked at per pass
 
 uint8_t* g_scheduler_object = nullptr;
 LONG* g_scheduler_mode = nullptr;
@@ -7082,16 +7089,29 @@ bool activate_scheduler() {
         // any size in case this system's allocator lays the heap out differently.
         const bool wide = waited >= 20000 && passes % 4 == 0;
         const uint64_t limit = wide ? kAnyRegionLimit : kQuickRegionLimit;
-        uint8_t* scheduler = find_scheduler(vtable60, true, limit, &stats);
-        if (!scheduler) {
-            scheduler = find_scheduler(vtable60, false, limit, &stats);
+        // Each object with the flipper's method table in turn (the heap block first), until one has an owner.
+        uint8_t* scheduler = nullptr;
+        LONG* mode = nullptr;
+        unsigned candidates = 0;
+        for (int heap = 1; heap >= 0 && !mode; --heap) {
+            for (uintptr_t from = 0x10000; candidates < kFlipperCandidates && !mode;) {
+                uint8_t* found = find_scheduler(vtable60, heap != 0, limit, &stats, from);
+                if (!found) break;
+                ++candidates;
+                scheduler = found;
+                from = reinterpret_cast<uintptr_t>(found) + 8;
+                if (!logged_scheduler) {
+                    logged_scheduler = true;
+                    LOG_INFO("60 Hz flipper object found at %p after %lu ms", scheduler, waited);
+                }
+                mode = find_mode(scheduler, waited >= 20000 ? kAnyRegionLimit : kQuickRegionLimit, &stats);
+            }
+        }
+        if (mode && candidates > 1) {
+            LOG_INFO("The flipper with an owner is at %p (object %u of those with its method table)", scheduler,
+                     candidates);
         }
         if (scheduler) {
-            if (!logged_scheduler) {
-                logged_scheduler = true;
-                LOG_INFO("60 Hz flipper object found at %p after %lu ms", scheduler, waited);
-            }
-            LONG* mode = find_mode(scheduler, waited >= 20000 ? kAnyRegionLimit : kQuickRegionLimit, &stats);
             if (mode) {
                 // The 140 Hz flipper writes the high-refresh timing constants.
                 // Mode 4 is the retail 60 Hz owner state; 5 keeps that flipper selected.

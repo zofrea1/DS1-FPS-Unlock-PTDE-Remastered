@@ -31,7 +31,8 @@
 // FPS Unlock Settings in Remastered. The page, the INI and the controls are src/common/settingspage.cpp; here are
 // Remastered's rows, the drawing (overlay.cpp, the swap chain's Present) and the game's controls:
 //   * the controller: the game reads it with XInputGetState from XINPUT1_3.dll (imported by ordinal 2); that import is
-//     pointed at a wrapper, which notes each pad and gives the game none while the page has the controls;
+//     pointed at a wrapper, which notes each pad and gives the game none while the page has the controls (and so is
+//     another module's import of it when that module's jump stands over the game's thunk: PvP Overhaul's);
 //   * the keyboard and mouse: the game's DirectInput devices (proxy.cpp, which watches their reads);
 //   * the System menu's screens (the System list and each screen it opens: NS_FRPG::FrpgMenuDlgSystem, ...Option,
 //     found by their run-time type information): each one's method that runs once a frame while it is up is counted
@@ -302,10 +303,12 @@ DWORD WINAPI hk_xinput_get_state(DWORD index, void* state) {
     return result;
 }
 
-// The game's own import of a function (DLL name prefix, function name or ordinal) pointed at HOOK; the original in
-// *ORIGINAL. False when the game does not import it.
-bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* hook, void** original) {
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+// MODULE's own import of a function (DLL name prefix, function name or ordinal) pointed at HOOK; the original in
+// *ORIGINAL. False when the module does not import it, or (with EXPECT) when its import is not EXPECT: then nothing is
+// changed and *ORIGINAL is what the import holds.
+bool hook_module_import(HMODULE module, const char* dll_prefix, const char* name, WORD ordinal, void* hook,
+                        void** original, const void* expect = nullptr) {
+    auto* base = reinterpret_cast<uint8_t*>(module);
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -327,6 +330,10 @@ bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* h
             if (!match) continue;
             DWORD old = 0;
             void** slot = reinterpret_cast<void**>(&iat->u1.Function);
+            if (expect && *slot != expect) {
+                *original = *slot;
+                return false;
+            }
             if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) return false;
             *original = *slot;
             InterlockedExchangePointer(reinterpret_cast<void* volatile*>(slot), hook);
@@ -335,6 +342,11 @@ bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* h
         }
     }
     return false;
+}
+
+// The game's own import of a function, as hook_module_import.
+bool hook_import(const char* dll_prefix, const char* name, WORD ordinal, void* hook, void** original) {
+    return hook_module_import(GetModuleHandleW(nullptr), dll_prefix, name, ordinal, hook, original);
 }
 
 // The game's keyboard also goes through user32 (its menus): GetKeyboardState and GetAsyncKeyState, called through the
@@ -364,6 +376,59 @@ SHORT WINAPI hk_get_async_key_state(int vk) {
     return mask && mask->has_vk(vk) ? 0 : state;
 }
 
+// The game reads the controller only through its thunk for that import (jmp [import] at 0x82F790; six calls go to the
+// thunk, nothing else reads the import). PvP Overhaul (d3d11.dll, Beta36) puts a jump to its own code over the thunk,
+// and its code calls XInputGetState through its own import of it (XINPUT1_3, ordinal 2, as the game's): the game's
+// import is no longer reached, so beside Overhaul neither Y nor the controller in the page did anything (2026-12-14;
+// Overhaul installs before this DLL). When the thunk is such a jump into another module whose import of
+// XInputGetState still holds the function the game's held, that import is pointed at the same wrapper: each read
+// goes through it once, as before. The thunk is looked at when the import is hooked and then every frame until it
+// has been followed, so a module that puts its jump there later is followed as well.
+constexpr uintptr_t kXInputThunk = 0x82F790;
+volatile LONG g_xinput_followed = 0;
+
+void follow_xinput_thunk() {
+    if (!g_xinput_get_state || g_xinput_followed) return;
+    const uint8_t* thunk = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr)) + kXInputThunk;
+    uintptr_t to = 0;
+    int32_t rel = 0;
+    if (thunk[0] == 0xFF && thunk[1] == 0x25) {
+        std::memcpy(&rel, thunk + 2, 4);
+        if (rel != 0) return;  // jmp [import]: the game's own
+        std::memcpy(&to, thunk + 6, 8);  // jmp [rip+0] ; dq target
+    } else if (thunk[0] == 0xE9) {
+        std::memcpy(&rel, thunk + 1, 4);
+        to = reinterpret_cast<uintptr_t>(thunk) + 5 + static_cast<intptr_t>(rel);
+    } else {
+        return;
+    }
+    // Outside any other module (or an address still being written): said once, and looked at again next frame.
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(to), &module) ||
+        !module || module == GetModuleHandleW(nullptr)) {
+        static volatile LONG said = 0;
+        if (InterlockedExchange(&said, 1) == 0) {
+            LOG_INFO("FPS Unlock Settings: the game's XInputGetState thunk jumps to %p, outside any other module: the "
+                     "controller is not seen", reinterpret_cast<void*>(to));
+        }
+        return;
+    }
+    if (InterlockedCompareExchange(&g_xinput_followed, 1, 0) != 0) return;
+    wchar_t path[MAX_PATH] = L"?";
+    GetModuleFileNameW(module, path, MAX_PATH);
+    const wchar_t* file = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+    void* held = nullptr;
+    if (hook_module_import(module, "xinput", "XInputGetState", 2, reinterpret_cast<void*>(&hk_xinput_get_state), &held,
+                           reinterpret_cast<const void*>(g_xinput_get_state))) {
+        LOG_INFO("FPS Unlock Settings: the game's XInputGetState thunk jumps into %ls, so the controller through its "
+                 "import of XInputGetState as well", file);
+    } else {
+        LOG_INFO("FPS Unlock Settings: the game's XInputGetState thunk jumps into %ls, whose import of XInputGetState "
+                 "%s: the controller is not seen", file, held ? "holds another function" : "was not found");
+    }
+}
+
 bool hook_xinput() {
     void* original = nullptr;
     if (!hook_import("xinput", "XInputGetState", 2, reinterpret_cast<void*>(&hk_xinput_get_state), &original)) {
@@ -371,6 +436,7 @@ bool hook_xinput() {
     }
     g_xinput_get_state = reinterpret_cast<XInputGetStateFn>(original);
     LOG_INFO("FPS Unlock Settings: the controller through the game's import of XInputGetState");
+    follow_xinput_thunk();
     return true;
 }
 
@@ -1122,6 +1188,7 @@ bool command(const std::string& cmd) {
 void frame(int width, int height) {
     sfx_exposure_present();
     remote_present_frame();
+    follow_xinput_thunk();
     if (FPSU_DIAGNOSTICS) {
         if (const LONG open = InterlockedExchange(&g_open_request, 0)) settingspage_set_open(open == 2);
         std::lock_guard<std::mutex> lock(g_shots_lock);
