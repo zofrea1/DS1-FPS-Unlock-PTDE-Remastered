@@ -22,11 +22,10 @@ inline std::atomic<int> g_fix_damping{1};
 inline std::atomic<int> g_fix_slide{1};
 inline std::atomic<int> g_fix_jump{1};
 // Steep slides keep their contact bit through a miss shorter than 0.95 of a native frame (0.95 / 30 s with
-// SlidePtdeSpeed, 0.95 / 60 s without), a slide's turn keeps its root motion, and the soul counter follows the
-// frame time (INI FixSlideContact, FixSlideSteer, FixSoulCounter).
+// SlidePtdeSpeed, 0.95 / 60 s without) and a slide's turn keeps its root motion (INI FixSlideContact,
+// FixSlideSteer).
 inline std::atomic<int> g_fix_slide_contact{1};
 inline std::atomic<int> g_fix_slide_steer{1};
-inline std::atomic<int> g_fix_soul_counter{1};
 // 1 = FixSlideContact / FixSlideSteer keep the original game's 30 FPS feel at any frame rate (INI
 // SlidePtdeSpeed); 0 = Remastered's own 60 FPS feel.
 inline std::atomic<int> g_slide_ptde_speed{1};

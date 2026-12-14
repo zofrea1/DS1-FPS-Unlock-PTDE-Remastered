@@ -4920,10 +4920,11 @@ bool patch_foot_ik_npcs() {
     return true;
 }
 
-// The three Prepare to Die Edition fixes of 1.9.0 that Remastered shares (src/ptde/slidecontact.cpp,
-// slidesteer.cpp, soulcounter.cpp). Remastered's code is the same FromSoftware code, so each site is the
-// twin of the PTDE one. The cutscene camera is not ported: Remastered's cutscenes already run at the frame
-// rate. The three were first published for Prepare to Die Edition by DDTM in DSfix 3.0
+// The Prepare to Die Edition fixes of 1.9.0 that Remastered shares (src/ptde/slidecontact.cpp,
+// slidesteer.cpp). Remastered's code is the same FromSoftware code, so each site is the twin of the PTDE one.
+// The cutscene camera is not ported: Remastered's cutscenes already run at the frame rate. The soul counter
+// (soulcounter.cpp) was ported up to 3.6.0 and is not any more (see below). These fixes were first published for
+// Prepare to Die Edition by DDTM in DSfix 3.0
 // (https://github.com/DDTM-bit/DSfix-3.0---Dark-Souls-PTDE, GPL-3.0): the problems and the approach. This code
 // was written separately.
 
@@ -5006,111 +5007,13 @@ bool finish_cave(uint8_t* site, size_t site_size, uint8_t* page, const char* wha
     return true;
 }
 
-// Soul counter. The dialog that counts a soul pickup up on the HUD (fn 0x6742B0, this in rcx, frame time
-// in xmm1) steps its shown value [+0x228] toward the total [+0x22C] by a step that grows with the amount
-// left (tiers of 10M, 1M, ... 1), once a frame (0x6744DD). The step is multiplied by the frame time over
-// the frame the step was made for (1/30 s, or 1/60 s without HudPtdeSpeed) and the fraction is carried to
-// the next frame, so a large pickup is counted in the same time at any frame rate. One update adds at most
-// four steps, so a hitch does not skip the count ahead.
-constexpr uint32_t kSoulFnRva = 0x6742B0;
-constexpr uint32_t kSoulAddRva = 0x6744DD;  // add dword ptr [rdi+228h], eax
-constexpr int kSoulSlots = 4;
-constexpr double kSoulGapReset = 0.30;
-constexpr double kSoulMaxScale = 4.0;
-std::atomic<int> g_soul_state{0};
-
-struct SoulSlot {
-    const void* dialog = nullptr;
-    double carry = 0.0;
-    double seen = 0.0;
-    int sign = 0;
-    uint32_t stamp = 0;
-};
-SoulSlot g_soul_slots[kSoulSlots];
-uint32_t g_soul_clock = 0;
-
-SoulSlot* soul_slot_for(const void* dialog) {
-    int oldest = 0;
-    for (int i = 0; i < kSoulSlots; ++i) {
-        if (g_soul_slots[i].dialog == dialog) {
-            g_soul_slots[i].stamp = ++g_soul_clock;
-            return &g_soul_slots[i];
-        }
-        if (g_soul_slots[i].stamp < g_soul_slots[oldest].stamp) {
-            oldest = i;
-        }
-    }
-    int pick = oldest;
-    for (int i = 0; i < kSoulSlots; ++i) {
-        if (g_soul_slots[i].dialog == nullptr) {
-            pick = i;
-            break;
-        }
-    }
-    SoulSlot* s = &g_soul_slots[pick];
-    *s = SoulSlot();
-    s->dialog = dialog;
-    s->stamp = ++g_soul_clock;
-    return s;
-}
-
-void soul_add(uint8_t* dialog, int step) {
-    SoulSlot* s = soul_slot_for(dialog);
-    const double now = qpc_seconds();
-    const double gap = s->seen > 0.0 ? now - s->seen : 0.0;
-    s->seen = now;
-    const int sign = step > 0 ? 1 : (step < 0 ? -1 : 0);
-    if (gap > kSoulGapReset || (sign != 0 && s->sign != 0 && sign != s->sign)) {
-        s->carry = 0.0;
-    }
-    if (sign != 0) {
-        s->sign = sign;
-    }
-    double scale = static_cast<double>(g_frame_dt.load(std::memory_order_relaxed)) * static_cast<double>(hud_rate());
-    if (!(scale > 0.0)) {
-        scale = 1.0;
-    }
-    if (scale > kSoulMaxScale) {
-        scale = kSoulMaxScale;
-    }
-    const double scaled = static_cast<double>(step) * scale + s->carry;
-    const int add = static_cast<int>(scaled);  // toward zero, so the carry keeps the step's sign
-    s->carry = scaled - static_cast<double>(add);
-    *reinterpret_cast<int*>(dialog + 0x228) += add;
-}
-
-bool patch_soul_counter() {
-    static const uint8_t kFnExpect[7] = {0x48, 0x8B, 0xC4, 0x55, 0x56, 0x57, 0x41};
-    static const uint8_t kAddExpect[12] = {0x01, 0x87, 0x28, 0x02, 0x00, 0x00, 0x8B, 0x8F, 0x28, 0x02, 0x00, 0x00};
-    uint8_t* fn = image_rva(kSoulFnRva);
-    uint8_t* site = image_rva(kSoulAddRva);
-    if (std::memcmp(fn, kFnExpect, sizeof(kFnExpect)) != 0 || std::memcmp(site, kAddExpect, sizeof(kAddExpect)) != 0) {
-        LOG_ERROR("Soul counter at 0x%08X does not match this build. Not patching.", kSoulAddRva);
-        return false;
-    }
-    auto* page = static_cast<uint8_t*>(alloc_near(site));
-    if (!page) {
-        LOG_ERROR("Could not allocate the soul counter stub (Win32=%lu)", GetLastError());
-        return false;
-    }
-    CaveEmitter e{page};
-    emit_guarded_call(
-        e, reinterpret_cast<const void*>(&soul_add),
-        [](CaveEmitter& c) {
-            for (uint8_t b : {0x48, 0x89, 0xF9}) c.b(b);  // mov rcx, rdi (the dialog)
-            for (uint8_t b : {0x89, 0xC2}) c.b(b);        // mov edx, eax (the game's step)
-        },
-        [](CaveEmitter&) {});
-    e.b(0xE9);  // jmp back, after the add
-    const size_t back = e.imm32();
-    e.fix32(back, site + 6);
-    if (!finish_cave(site, 6, page, "soul counter")) {
-        return false;
-    }
-    LOG_INFO("Soul counter follows the frame time (site 0x%08X, %s speed, at most 4 steps a hitch)", kSoulAddRva,
-             g_hud_ptde_speed.load(std::memory_order_relaxed) != 0 ? "original game" : "Remastered");
-    return true;
-}
+// No soul counter fix in Remastered. The HUD dialog that counts a soul pickup up (update fn 0x6742B0, in slot
+// 0x13AF1D0 of its vtable 0x13AF150) steps its shown value toward the total once a frame, so at a high frame rate a
+// large pickup is counted several times too fast (Prepare to Die Edition still has FixSoulCounter, soulcounter.cpp).
+// The game's protection checks both the function's code and its vtable entry: FPS Unlock up to 3.6.0 changed the
+// step's add at 0x6744DD, and the first soul pickups then added code 0x177A to the player status the game reports
+// online; a wrapper in the vtable slot instead, even one that only called the game's update, did the same (measured
+// offline 2026-12-14, acflags). FixSoulCounter in the INI is read and ignored.
 
 // Frame rate the slide fixes are meant for: Remastered's own 60 FPS, or the original game's 30 (SlidePtdeSpeed).
 // Both games run the same slide code, so the fixes only differ in how long one native frame is.
@@ -6293,11 +6196,6 @@ void try_delayed_patches() {
     if (g_stamina_tick_state.compare_exchange_strong(expected, 1)) {
         const bool ok = g_fix_stamina_tick.load(std::memory_order_relaxed) == 0 || patch_stamina_tick();
         g_stamina_tick_state.store(ok ? 2 : -1);
-    }
-    expected = 0;
-    if (g_soul_state.compare_exchange_strong(expected, 1)) {
-        const bool ok = g_fix_soul_counter.load(std::memory_order_relaxed) == 0 || patch_soul_counter();
-        g_soul_state.store(ok ? 2 : -1);
     }
     expected = 0;
     if (g_slide_contact_state.compare_exchange_strong(expected, 1)) {

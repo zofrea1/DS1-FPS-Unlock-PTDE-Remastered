@@ -181,11 +181,13 @@ DWORD WINAPI worker(void*) {
     g_fix_jump.store(settings.fix_jump ? 1 : 0, std::memory_order_relaxed);
     g_fix_slide_contact.store(settings.fix_slide_contact ? 1 : 0, std::memory_order_relaxed);
     g_fix_slide_steer.store(settings.fix_slide_steer ? 1 : 0, std::memory_order_relaxed);
-    g_fix_soul_counter.store(settings.fix_soul_counter ? 1 : 0, std::memory_order_relaxed);
     g_slide_ptde_speed.store(settings.slide_ptde_speed ? 1 : 0, std::memory_order_relaxed);
-    LOG_INFO("FixSlideContact: %s, FixSlideSteer: %s, SlidePtdeSpeed: %s, FixSoulCounter: %s",
-             settings.fix_slide_contact ? "true" : "false", settings.fix_slide_steer ? "true" : "false",
-             settings.slide_ptde_speed ? "true" : "false", settings.fix_soul_counter ? "true" : "false");
+    LOG_INFO("FixSlideContact: %s, FixSlideSteer: %s, SlidePtdeSpeed: %s", settings.fix_slide_contact ? "true" : "false",
+             settings.fix_slide_steer ? "true" : "false", settings.slide_ptde_speed ? "true" : "false");
+    if (settings.fix_soul_counter) {
+        LOG_INFO("FixSoulCounter: ignored, Remastered has no soul counter fix any more (the game's protection checks the "
+                 "counter, and a change to it was reported online)");
+    }
     g_fix_stick_flick.store(settings.fix_stick_flick ? 1 : 0, std::memory_order_relaxed);
     g_fix_roll_direction.store(settings.fix_roll_direction ? 1 : 0, std::memory_order_relaxed);
     g_fix_switchback.store(settings.fix_switchback ? 1 : 0, std::memory_order_relaxed);
