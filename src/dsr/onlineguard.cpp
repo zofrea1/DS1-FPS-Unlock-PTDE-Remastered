@@ -390,8 +390,8 @@ DWORD WINAPI message_box(void* text) {
 bool session_message(const wchar_t* text, DWORD icon) {
     DWORD response = 0;
     return WTSSendMessageW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, g_title,
-                           static_cast<DWORD>(wcslen(g_title) * sizeof(wchar_t)), const_cast<wchar_t*>(text),
-                           static_cast<DWORD>(wcslen(text) * sizeof(wchar_t)),
+                           static_cast<DWORD>((wcslen(g_title) + 1) * sizeof(wchar_t)), const_cast<wchar_t*>(text),
+                           static_cast<DWORD>((wcslen(text) + 1) * sizeof(wchar_t)),
                            MB_OK | icon | MB_TOPMOST | MB_SETFOREGROUND, 0, &response, FALSE) != FALSE;
 }
 

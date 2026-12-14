@@ -1,9 +1,9 @@
 # Puts dearxan's static library (tremwil/dearxan, MIT OR Apache-2.0; see third_party\dearxan) in
-# build\third_party\dearxan-<version>\dearxan.lib for build_dsr.bat: with StartOffline = false the Remastered mod
-# switches Arxan off with it before the game starts (src\dsr\onlineguard.cpp). Downloads the pinned release once and
-# checks both the archive and the library against their SHA-256, so every build links the same file. Its header is
-# third_party\dearxan\include\dearxan.h (the release's, the same as the tag's). Prepare to Co-op Edition pins the same
-# release with the same checks.
+# build\third_party\dearxan-<version>\dearxan.lib for build_dsr.bat: the Remastered mod switches Arxan off with it
+# at every start, before the game starts, under its online guard (src\dsr\onlineguard.cpp). Downloads the pinned
+# release once and checks both the archive and the library against their SHA-256, so every build links the same file.
+# Its header is third_party\dearxan\include\dearxan.h (the release's, the same as the tag's). Prepare to Co-op Edition
+# pins the same release with the same checks.
 #
 # The release library is built by the project's own workflow (cargo build --release -F ffi, x86_64-pc-windows-msvc) with
 # Rust's default dynamic C runtime setting, but it carries no /DEFAULTLIB directives: the C runtime routines it needs

@@ -7384,14 +7384,16 @@ uint64_t hook_launch_step(void* flow) {
 
 uint64_t hook_login_step(void* flow, float dt) {
     if (!seamless_coop_loaded() && !bundled_mod_networking() && !onlineguard::allow_login()) {
+        // A refusal never reaches the login. The launch step reads the same options pointer (0x755D40) itself and
+        // needs it: a game without one could not have taken its own offline path either.
         if (uint8_t* options = g_network_options()) {
             options[kLaunchSetting] = 0;
             if (g_protection_off.load(std::memory_order_relaxed) == 0) {
                 LOG_INFO("StartOffline: the game was about to log in (the title menu's Log In); it stays offline, as the "
                          "game's protection is on in this run (see Online guard above)");
             }
-            return g_launch_step(flow);
         }
+        return g_launch_step(flow);
     }
     return g_login_step(flow, dt);
 }
