@@ -8,6 +8,7 @@
 #include "overlay.h"
 #include "patches.h"
 #include "proxy.h"
+#include "remote.h"
 #include "settings.h"
 #include "settingspage.h"
 #include "sfxexposure.h"
@@ -1113,6 +1114,7 @@ bool command(const std::string& cmd) {
 // ---------------------------------------------------------------- every frame (the game's render thread)
 void frame(int width, int height) {
     sfx_exposure_present();
+    remote_present_frame();
     if (FPSU_DIAGNOSTICS) {
         if (const LONG open = InterlockedExchange(&g_open_request, 0)) settingspage_set_open(open == 2);
         std::lock_guard<std::mutex> lock(g_shots_lock);

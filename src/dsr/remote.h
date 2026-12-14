@@ -40,3 +40,7 @@ void remote_set_extension(RemoteExtension fn);
 void remote_note(const char* fmt, ...);
 // From the game thread's update (the simulation hook): runs the commands that touch game state (flag, setflag).
 void remote_game_frame();
+// Diagnostics, FPSUnlock = false with RemoteControl on (the anti-cheat baseline): with no simulation hook, the overlay's
+// frame callback runs those commands instead (remote_present_frame), once remote_frames_from_present() was called.
+void remote_frames_from_present();
+void remote_present_frame();

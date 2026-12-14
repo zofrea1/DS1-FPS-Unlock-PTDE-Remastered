@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "extension.h"
+#include "fpsu_buildcfg.h"
 #include "log.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -397,9 +398,12 @@ bool settings_overlay_wanted(const wchar_t* dll_path) {
     bool fps_unlock = defaults.fps_unlock;
     bool menu = defaults.settings_menu;
     int exposure = defaults.sfx_exposure_ptde;
+    bool remote = false;
     const bool read = early_keys(dll_path, [&](const std::string& key, const std::string& value) {
         if (key == "fpsunlock") {
             fps_unlock = parse_bool(value);
+        } else if (key == "remotecontrol") {
+            remote = parse_bool(value);
         } else if (key == "settingsmenu") {
             menu = parse_bool(value);
         } else if (key == "sfxexposureptde") {
@@ -415,6 +419,8 @@ bool settings_overlay_wanted(const wchar_t* dll_path) {
         if (s) s[1] = 0;
         exposure = settings_effects_mod_installed(dir) ? 1 : 0;
     }
+    // Diagnostics: the anti-cheat baseline runs the harness, page included, with FPSUnlock off (dllmain.cpp).
+    if (FPSU_DIAGNOSTICS && remote && menu) return true;
     return fps_unlock && (menu || exposure != 0);
 }
 

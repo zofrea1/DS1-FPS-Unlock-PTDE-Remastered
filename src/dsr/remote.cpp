@@ -1,5 +1,6 @@
 #include "remote.h"
 
+#include "acprobe.h"
 #include "fpsu_buildcfg.h"
 #include "log.h"
 #include "settingsmenu.h"
@@ -74,6 +75,15 @@ bool flag_set(int id, int value) {
 }
 
 void game_command(const std::string& line, const char* where) {
+    if (acprobe_is_command(line)) {
+        // The protection's list builder ends the game (a fail-fast) when called early or off the game's frame.
+        if (*where && line == "acflags") {
+            LOG_INFO("[cmd] %s: not run%s", line.c_str(), where);
+        } else {
+            acprobe_command(line);
+        }
+        return;
+    }
     int id = 0, value = 0;
     if (std::sscanf(line.c_str(), "setflag %d %d", &id, &value) == 2) {
         const bool ok = flag_set(id, value);
@@ -83,7 +93,9 @@ void game_command(const std::string& line, const char* where) {
     }
 }
 
-bool is_game_command(const std::string& line) { return line.rfind("flag ", 0) == 0 || line.rfind("setflag ", 0) == 0; }
+bool is_game_command(const std::string& line) {
+    return line.rfind("flag ", 0) == 0 || line.rfind("setflag ", 0) == 0 || acprobe_is_command(line);
+}
 
 void run_game(const std::vector<GameCommand>& list, const char* where) {
     for (const auto& c : list) {
@@ -334,6 +346,16 @@ void remote_note(const char* fmt, ...) {
     va_end(ap);
     LOG_INFO("[cmd] %s", line);
     append_out(std::string(line) + "\n");
+}
+
+namespace {
+std::atomic<bool> g_present_frames{false};
+}
+
+void remote_frames_from_present() { g_present_frames = true; }
+
+void remote_present_frame() {
+    if (g_present_frames.load(std::memory_order_relaxed)) remote_game_frame();
 }
 
 void remote_game_frame() {

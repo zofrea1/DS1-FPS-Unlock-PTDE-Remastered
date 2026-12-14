@@ -109,6 +109,19 @@ DWORD WINAPI worker(void*) {
     // FixFramerateKick, FixExitCrash and FollowDefaultAudioDevice have their own switches. A bundled mod does not
     // depend on it.
     if (!settings.fps_unlock) {
+        if (FPSU_DIAGNOSTICS && settings.remote_control) {
+            // The anti-cheat baseline (acprobe.h): the harness with none of the fixes. The page hooks the game's
+            // controller and keyboard imports and the swap chain; game commands run from the swap chain's Present.
+            if (settings.patch_watch) {
+                std::wstring dir(dll_path);
+                dir.resize(dir.find_last_of(L'\\') + 1);
+                patchwatch_start(dir);
+            }
+            settingsmenu_install(dll_path, settings);
+            remote_frames_from_present();
+            remote_start(dll_path);
+            LOG_INFO("FPSUnlock is false: the remote control runs anyway (diagnostics build, RemoteControl = true)");
+        }
         if (ext && ext->start) ext->start(g_self);
         if (settings.start_offline || settings.skip_intro || settings.fix_framerate_kick || settings.fix_exit_crash) {
             LOG_INFO("FPSUnlock is false. Only StartOffline, SkipIntro, FixFramerateKick%s apply.",
