@@ -39,6 +39,9 @@
 
 #pragma comment(lib, "user32.lib")
 
+// Below, with StartOffline.
+const char* soul_counter_unreported();
+
 namespace {
 
 using QpcFn = BOOL(WINAPI*)(LARGE_INTEGER*);
@@ -4920,11 +4923,10 @@ bool patch_foot_ik_npcs() {
     return true;
 }
 
-// The Prepare to Die Edition fixes of 1.9.0 that Remastered shares (src/ptde/slidecontact.cpp,
-// slidesteer.cpp). Remastered's code is the same FromSoftware code, so each site is the twin of the PTDE one.
-// The cutscene camera is not ported: Remastered's cutscenes already run at the frame rate. The soul counter
-// (soulcounter.cpp) was ported up to 3.6.0 and is not any more (see below). These fixes were first published for
-// Prepare to Die Edition by DDTM in DSfix 3.0
+// The three Prepare to Die Edition fixes of 1.9.0 that Remastered shares (src/ptde/slidecontact.cpp,
+// slidesteer.cpp, soulcounter.cpp). Remastered's code is the same FromSoftware code, so each site is the
+// twin of the PTDE one. The cutscene camera is not ported: Remastered's cutscenes already run at the frame
+// rate. The three were first published for Prepare to Die Edition by DDTM in DSfix 3.0
 // (https://github.com/DDTM-bit/DSfix-3.0---Dark-Souls-PTDE, GPL-3.0): the problems and the approach. This code
 // was written separately.
 
@@ -5007,13 +5009,115 @@ bool finish_cave(uint8_t* site, size_t site_size, uint8_t* page, const char* wha
     return true;
 }
 
-// No soul counter fix in Remastered. The HUD dialog that counts a soul pickup up (update fn 0x6742B0, in slot
-// 0x13AF1D0 of its vtable 0x13AF150) steps its shown value toward the total once a frame, so at a high frame rate a
-// large pickup is counted several times too fast (Prepare to Die Edition still has FixSoulCounter, soulcounter.cpp).
-// The game's protection checks both the function's code and its vtable entry: FPS Unlock up to 3.6.0 changed the
-// step's add at 0x6744DD, and the first soul pickups then added code 0x177A to the player status the game reports
-// online; a wrapper in the vtable slot instead, even one that only called the game's update, did the same (measured
-// offline 2026-12-14, acflags). FixSoulCounter in the INI is read and ignored.
+// Soul counter. The dialog that counts a soul pickup up on the HUD (fn 0x6742B0, this in rcx, frame time
+// in xmm1) steps its shown value [+0x228] toward the total [+0x22C] by a step that grows with the amount
+// left (tiers of 10M, 1M, ... 1), once a frame (0x6744DD). The step is multiplied by the frame time over
+// the frame the step was made for (1/30 s, or 1/60 s without HudPtdeSpeed) and the fraction is carried to
+// the next frame, so a large pickup is counted in the same time at any frame rate. One update adds at most
+// four steps, so a hitch does not skip the count ahead.
+// The game's protection checks this function (and its vtable entry 0x13AF1D0): with the protection on, the first soul
+// pickups after the change add code 0x177A to the player status the game reports online (measured 2026-12-14). So the
+// fix goes in only where this run's reports cannot carry it (soul_counter_unreported): the protection switched off
+// (the online guard, or a bundled mod's dearxan), Seamless Co-op, or StartOffline with the login held too.
+constexpr uint32_t kSoulFnRva = 0x6742B0;
+constexpr uint32_t kSoulAddRva = 0x6744DD;  // add dword ptr [rdi+228h], eax
+constexpr int kSoulSlots = 4;
+constexpr double kSoulGapReset = 0.30;
+constexpr double kSoulMaxScale = 4.0;
+std::atomic<int> g_soul_state{0};
+
+struct SoulSlot {
+    const void* dialog = nullptr;
+    double carry = 0.0;
+    double seen = 0.0;
+    int sign = 0;
+    uint32_t stamp = 0;
+};
+SoulSlot g_soul_slots[kSoulSlots];
+uint32_t g_soul_clock = 0;
+
+SoulSlot* soul_slot_for(const void* dialog) {
+    int oldest = 0;
+    for (int i = 0; i < kSoulSlots; ++i) {
+        if (g_soul_slots[i].dialog == dialog) {
+            g_soul_slots[i].stamp = ++g_soul_clock;
+            return &g_soul_slots[i];
+        }
+        if (g_soul_slots[i].stamp < g_soul_slots[oldest].stamp) {
+            oldest = i;
+        }
+    }
+    int pick = oldest;
+    for (int i = 0; i < kSoulSlots; ++i) {
+        if (g_soul_slots[i].dialog == nullptr) {
+            pick = i;
+            break;
+        }
+    }
+    SoulSlot* s = &g_soul_slots[pick];
+    *s = SoulSlot();
+    s->dialog = dialog;
+    s->stamp = ++g_soul_clock;
+    return s;
+}
+
+void soul_add(uint8_t* dialog, int step) {
+    SoulSlot* s = soul_slot_for(dialog);
+    const double now = qpc_seconds();
+    const double gap = s->seen > 0.0 ? now - s->seen : 0.0;
+    s->seen = now;
+    const int sign = step > 0 ? 1 : (step < 0 ? -1 : 0);
+    if (gap > kSoulGapReset || (sign != 0 && s->sign != 0 && sign != s->sign)) {
+        s->carry = 0.0;
+    }
+    if (sign != 0) {
+        s->sign = sign;
+    }
+    double scale = static_cast<double>(g_frame_dt.load(std::memory_order_relaxed)) * static_cast<double>(hud_rate());
+    if (!(scale > 0.0)) {
+        scale = 1.0;
+    }
+    if (scale > kSoulMaxScale) {
+        scale = kSoulMaxScale;
+    }
+    const double scaled = static_cast<double>(step) * scale + s->carry;
+    const int add = static_cast<int>(scaled);  // toward zero, so the carry keeps the step's sign
+    s->carry = scaled - static_cast<double>(add);
+    *reinterpret_cast<int*>(dialog + 0x228) += add;
+}
+
+bool patch_soul_counter() {
+    static const uint8_t kFnExpect[7] = {0x48, 0x8B, 0xC4, 0x55, 0x56, 0x57, 0x41};
+    static const uint8_t kAddExpect[12] = {0x01, 0x87, 0x28, 0x02, 0x00, 0x00, 0x8B, 0x8F, 0x28, 0x02, 0x00, 0x00};
+    uint8_t* fn = image_rva(kSoulFnRva);
+    uint8_t* site = image_rva(kSoulAddRva);
+    if (std::memcmp(fn, kFnExpect, sizeof(kFnExpect)) != 0 || std::memcmp(site, kAddExpect, sizeof(kAddExpect)) != 0) {
+        LOG_ERROR("Soul counter at 0x%08X does not match this build. Not patching.", kSoulAddRva);
+        return false;
+    }
+    auto* page = static_cast<uint8_t*>(alloc_near(site));
+    if (!page) {
+        LOG_ERROR("Could not allocate the soul counter stub (Win32=%lu)", GetLastError());
+        return false;
+    }
+    CaveEmitter e{page};
+    emit_guarded_call(
+        e, reinterpret_cast<const void*>(&soul_add),
+        [](CaveEmitter& c) {
+            for (uint8_t b : {0x48, 0x89, 0xF9}) c.b(b);  // mov rcx, rdi (the dialog)
+            for (uint8_t b : {0x89, 0xC2}) c.b(b);        // mov edx, eax (the game's step)
+        },
+        [](CaveEmitter&) {});
+    e.b(0xE9);  // jmp back, after the add
+    const size_t back = e.imm32();
+    e.fix32(back, site + 6);
+    if (!finish_cave(site, 6, page, "soul counter")) {
+        return false;
+    }
+    LOG_INFO("Soul counter follows the frame time (site 0x%08X, %s speed, at most 4 steps a hitch)", kSoulAddRva,
+             g_hud_ptde_speed.load(std::memory_order_relaxed) != 0 ? "original game" : "Remastered");
+    return true;
+}
 
 // Frame rate the slide fixes are meant for: Remastered's own 60 FPS, or the original game's 30 (SlidePtdeSpeed).
 // Both games run the same slide code, so the fixes only differ in how long one native frame is.
@@ -6198,6 +6302,22 @@ void try_delayed_patches() {
         g_stamina_tick_state.store(ok ? 2 : -1);
     }
     expected = 0;
+    if (g_soul_state.compare_exchange_strong(expected, 1)) {
+        // With the protection on, a changed soul counter is reported online (code 0x177A): only where this run's
+        // reports cannot carry it.
+        bool ok = true;
+        if (g_fix_soul_counter.load(std::memory_order_relaxed) != 0) {
+            if (const char* why = soul_counter_unreported()) {
+                LOG_INFO("FixSoulCounter: in, as %s", why);
+                ok = patch_soul_counter();
+            } else {
+                LOG_INFO("FixSoulCounter: not in this run: the game's protection is on and the game can go online "
+                         "(beside PvP Overhaul), where it reports a changed soul counter as tampering");
+            }
+        }
+        g_soul_state.store(ok ? 2 : -1);
+    }
+    expected = 0;
     if (g_slide_contact_state.compare_exchange_strong(expected, 1)) {
         const bool ok = g_fix_slide_contact.load(std::memory_order_relaxed) == 0 || patch_slide_contact();
         g_slide_contact_state.store(ok ? 2 : -1);
@@ -7207,15 +7327,27 @@ namespace {
 // swapped for a function that sets the launch setting to Start Offline and then runs the game's step, so
 // the game takes its own offline path and the menu shows the setting it started with. Seamless Co-op
 // (ds1sc.dll) runs its own networking and is left alone.
+// The login itself is step 46 (fn 0x803DD0, the step at [flow+0x10]). Step 45 is not the only way there: the
+// title menu's Log In (offered after an offline start) sets step 46 at once (0x8050C5), and so does step 53
+// (fn 0x8045A0, at 0x8045E7), neither asking the launch setting. So entry 46 is swapped too: with StartOffline it
+// runs the game's step 45 with the launch setting at Start Offline, and the game takes its own offline path again.
+// Without it a Log In took the game online with the protection on, which reports the mod's changes as tampering.
 constexpr uint32_t kLaunchStepSlot = 0x1C8B1E8;  // table entry 45
 constexpr uint32_t kLaunchStepFn = 0x803D80;
+constexpr uint32_t kLoginStepSlot = 0x1C8B1F0;  // table entry 46
+constexpr uint32_t kLoginStepFn = 0x803DD0;
 constexpr uint32_t kNetworkOptionsFn = 0x755D40;
 constexpr size_t kLaunchSetting = 0x3F;
 
 using LaunchStepFn = uint64_t (*)(void* flow);
+// The step functions get the frame time in xmm1; the login step uses it.
+using LoginStepFn = uint64_t (*)(void* flow, float dt);
 using NetworkOptionsFn = uint8_t* (*)();
 LaunchStepFn g_launch_step = nullptr;
+LoginStepFn g_login_step = nullptr;
 NetworkOptionsFn g_network_options = nullptr;
+// Both steps held: this run cannot log in (FixSoulCounter's gate).
+std::atomic<int> g_offline_held{0};
 
 bool seamless_coop_loaded() {
     return GetModuleHandleW(L"ds1sc.dll") != nullptr;
@@ -7244,6 +7376,17 @@ uint64_t hook_launch_step(void* flow) {
         LOG_INFO("StartOffline: starting offline (the launch setting was %s)", was ? "Start Online" : "Start Offline");
     }
     return g_launch_step(flow);
+}
+
+uint64_t hook_login_step(void* flow, float dt) {
+    if (!seamless_coop_loaded() && !bundled_mod_networking()) {
+        if (uint8_t* options = g_network_options()) {
+            options[kLaunchSetting] = 0;
+            LOG_INFO("StartOffline: the game was about to log in (the title menu's Log In); it stays offline");
+            return g_launch_step(flow);
+        }
+    }
+    return g_login_step(flow, dt);
 }
 
 bool install_start_offline() {
@@ -7279,8 +7422,50 @@ bool install_start_offline() {
         return false;
     }
     LOG_INFO("StartOffline: the game will start offline (launch step 0x%08X)", kLaunchStepFn);
+    // push rdi ; sub rsp,40h ; mov qword ptr [rsp+20h],-2
+    static const uint8_t kLoginHead[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x40, 0x48, 0xC7,
+                                         0x44, 0x24, 0x20, 0xFE, 0xFF, 0xFF, 0xFF};
+    auto** login_slot = reinterpret_cast<void**>(image_rva(kLoginStepSlot));
+    uint8_t* login = image_rva(kLoginStepFn);
+    if (*login_slot != login || std::memcmp(login, kLoginHead, sizeof(kLoginHead)) != 0) {
+        LOG_ERROR("StartOffline: the login step does not match this build (table entry %p): the title menu's Log In can "
+                  "still take the game online",
+                  *login_slot);
+        return true;
+    }
+    g_login_step = reinterpret_cast<LoginStepFn>(login);
+    if (!patch_pointer(login_slot, reinterpret_cast<void*>(hook_login_step))) {
+        LOG_ERROR("StartOffline: could not swap the login step (Win32=%lu): the title menu's Log In can still take the "
+                  "game online",
+                  GetLastError());
+        return true;
+    }
+    g_offline_held.store(1, std::memory_order_relaxed);
+    LOG_INFO("StartOffline: the title menu's Log In keeps the game offline too (login step 0x%08X)", kLoginStepFn);
     return true;
 }
+
+}  // namespace
+
+// FixSoulCounter's gate: why this run cannot report the soul counter fix online, or nullptr when it can.
+const char* soul_counter_unreported() {
+    const DsrExtension* ext = dsr_extension();
+    if (g_protection_off.load(std::memory_order_relaxed) != 0) {
+        return "the game's protection is switched off (StartOffline = false, the online guard is on)";
+    }
+    if (ext && ext->arxan_neutered && ext->arxan_neutered()) {
+        return "the game's protection is switched off by the bundled mod";
+    }
+    if (seamless_coop_loaded()) {
+        return "Seamless Co-op runs the online play";
+    }
+    if (g_offline_held.load(std::memory_order_relaxed) != 0) {
+        return "the game is held offline (StartOffline)";
+    }
+    return nullptr;
+}
+
+namespace {
 
 // SkipIntro. On PC the boot flow goes from step 1 (InitMenu, fn 0x801BC0) straight to step 3 (step 2, the
 // console attention dialog, is never used). Step 3 (fn 0x803330) waits until the title menu is free (fn

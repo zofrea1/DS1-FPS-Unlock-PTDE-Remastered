@@ -22,10 +22,11 @@ inline std::atomic<int> g_fix_damping{1};
 inline std::atomic<int> g_fix_slide{1};
 inline std::atomic<int> g_fix_jump{1};
 // Steep slides keep their contact bit through a miss shorter than 0.95 of a native frame (0.95 / 30 s with
-// SlidePtdeSpeed, 0.95 / 60 s without) and a slide's turn keeps its root motion (INI FixSlideContact,
-// FixSlideSteer).
+// SlidePtdeSpeed, 0.95 / 60 s without), a slide's turn keeps its root motion, and the soul counter follows the
+// frame time (INI FixSlideContact, FixSlideSteer, FixSoulCounter).
 inline std::atomic<int> g_fix_slide_contact{1};
 inline std::atomic<int> g_fix_slide_steer{1};
+inline std::atomic<int> g_fix_soul_counter{1};
 // 1 = FixSlideContact / FixSlideSteer keep the original game's 30 FPS feel at any frame rate (INI
 // SlidePtdeSpeed); 0 = Remastered's own 60 FPS feel.
 inline std::atomic<int> g_slide_ptde_speed{1};
@@ -82,6 +83,8 @@ inline std::atomic<int> g_air_damping_ptde{1};
 inline std::atomic<int> g_bullet_ptde_speed{1};
 // 1 = the game starts offline (INI StartOffline): the launch setting is set to Start Offline when the boot flow reads it.
 inline std::atomic<int> g_start_offline{1};
+// 1 = the online guard took the game's protection over (StartOffline = false, onlineguard.h).
+inline std::atomic<int> g_protection_off{0};
 // 1 = the start-up logos are skipped (INI SkipIntro).
 inline std::atomic<int> g_skip_intro{1};
 // 1 = the game's 30-second frame rate check is left out (INI FixFramerateKick, framekick.h).

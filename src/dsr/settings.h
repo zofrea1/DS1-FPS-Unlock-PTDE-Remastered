@@ -76,9 +76,8 @@ struct Settings {
     // Slide steering: Havok's root-motion weight threshold follows the frame time, so the body moves with
     // the turn animation instead of the legs only.
     bool fix_slide_steer = true;
-    // FixSoulCounter from an older INI: read only to say that Remastered has no soul counter fix any more (the game's
-    // protection checks the counter, see patches.cpp).
-    bool fix_soul_counter = false;
+    // The HUD soul counter steps with the frame time (at the original game's speed with HudPtdeSpeed).
+    bool fix_soul_counter = true;
     // FixSlideContact and FixSlideSteer reproduce the original game's 30 FPS slide at any frame rate (INI
     // SlidePtdeSpeed); false reproduces Remastered's own 60 FPS slide. Remastered kept the original game's
     // animation blend times, so a restarted slide turn carries a quarter of the weight at 60 FPS.
