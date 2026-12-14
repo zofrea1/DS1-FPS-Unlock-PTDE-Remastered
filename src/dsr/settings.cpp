@@ -432,6 +432,34 @@ bool settings_patch_watch_wanted(const wchar_t* dll_path) {
     return on;
 }
 
+bool settings_start_offline_wanted(const wchar_t* dll_path) {
+    bool on = Settings{}.start_offline;
+    early_keys(dll_path, [&](const std::string& key, const std::string& value) {
+        if (key == "startoffline" || key == "disableonlinemode") on = parse_bool(value);
+    });
+    return on;
+}
+
+bool settings_guard_report_only_wanted(const wchar_t* dll_path) {
+    bool on = false;
+    if (FPSU_DIAGNOSTICS) {
+        early_keys(dll_path, [&](const std::string& key, const std::string& value) {
+            if (key == "guardreportonly") on = parse_bool(value);
+        });
+    }
+    return on;
+}
+
+bool settings_guard_offline_wanted(const wchar_t* dll_path) {
+    bool on = false;
+    if (FPSU_DIAGNOSTICS) {
+        early_keys(dll_path, [&](const std::string& key, const std::string& value) {
+            if (key == "guardoffline") on = parse_bool(value);
+        });
+    }
+    return on;
+}
+
 Settings settings_load(const wchar_t* dll_path) {
     Settings s = settings_read(dll_path);
     // The game folder (the DLL sits in it).

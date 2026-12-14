@@ -18,6 +18,7 @@
 #include "watch.h"
 #include "patchwatch.h"
 #include "audiodevice.h"
+#include "onlineguard.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -90,6 +91,13 @@ DWORD WINAPI worker(void*) {
         settings.trace = settings.watch = settings.input_log = settings.patch_watch = false;
     }
 #endif
+    // StartOffline = false: the run took the game's protection over at DllMain (onlineguard.h). When that failed, the
+    // FPS Unlock's changes would be reported online as tampering, so this run stays offline.
+    if (onlineguard::wait() == onlineguard::Outcome::Failed && !settings.start_offline) {
+        settings.start_offline = true;
+        LOG_INFO("StartOffline: on for this run: the game's protection could not be switched off (see the line above), "
+                 "and online it would report the FPS Unlock's changes as tampering");
+    }
     LOG_INFO("FPSUnlock: %s", settings.fps_unlock ? "true" : "false");
     LOG_INFO("MaxFPS: %d", settings.target_fps);
     LOG_INFO("BonfireFix: %s", settings.bonfire_unstick ? "true" : "false");
@@ -289,9 +297,15 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
             if (settings_patch_watch_wanted(dll_path)) patchwatch_record_start(instance);
         }
 #endif
-        // A bundled mod (extension.h) first: it may run `early` itself, once the game may be changed.
+        // A bundled mod (extension.h) first: it may run `early` itself, once the game may be changed. Without one taking
+        // the game's protection over, StartOffline = false takes it over here (onlineguard.h), and `early` runs from
+        // dearxan's callback at the game's entry point.
         const DsrExtension* ext = dsr_extension();
-        if (!(ext && ext->attach && ext->attach(instance, &early))) early();
+        if (!(ext && ext->attach && ext->attach(instance, &early))) {
+            wchar_t dll_path[MAX_PATH];
+            GetModuleFileNameW(instance, dll_path, MAX_PATH);
+            if (!onlineguard::attach(instance, dll_path, &early)) early();
+        }
         HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
         if (thread) {
             CloseHandle(thread);

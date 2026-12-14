@@ -17,6 +17,7 @@ src\dsr\patches.cpp
 src\dsr\trace.cpp
 src\dsr\watch.cpp
 src\dsr\patchwatch.cpp
+src\dsr\onlineguard.cpp
 src\dsr\acprobe.cpp
 src\dsr\inputdump.cpp
 src\dsr\ladder.cpp
