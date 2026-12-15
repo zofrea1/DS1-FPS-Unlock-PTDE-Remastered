@@ -74,6 +74,7 @@ src\ptde\intro.cpp
 src\ptde\laa.cpp
 src\ptde\depthrev.cpp
 src\ptde\framekick.cpp
+src\ptde\hotkeys.cpp
 src\common\audiodevice.cpp
 src\ptde\focus.cpp
 src\ptde\drivetype.cpp

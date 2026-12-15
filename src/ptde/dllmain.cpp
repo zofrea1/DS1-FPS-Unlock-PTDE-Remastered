@@ -18,6 +18,7 @@
 #include "intro.h"
 #include "laa.h"
 #include "framekick.h"
+#include "hotkeys.h"
 #include "audiodevice.h"
 #include "focus.h"
 #include "drivetype.h"
@@ -129,6 +130,7 @@ DWORD WINAPI worker(void*) {
     laa_ensure(settings.large_address_aware);
     framekick_install(settings.fix_framerate_kick);
     audiodevice_install(settings.follow_default_audio_device);
+    hotkeys_install(settings.allow_hotkeys);
     drivetype_install(settings.cache_drive_type, settings.profile);
     inputcache_configure(settings.cache_input_reads);
 
@@ -188,12 +190,14 @@ DWORD WINAPI worker(void*) {
     // FPSUnlock is the master switch (the refresh-rate override in d3d.cpp checks it too).
     if (!settings.fps_unlock) {
         {
-            // What has its own switch still applies: SkipIntro, FixFramerateKick, FollowDefaultAudioDevice.
-            const char* parts[3];
+            // What has its own switch still applies: SkipIntro, FixFramerateKick, FollowDefaultAudioDevice,
+            // AllowHotkeys.
+            const char* parts[4];
             int n = 0;
             if (settings.skip_intro) parts[n++] = "the start-up notice and logos (SkipIntro)";
             if (settings.fix_framerate_kick) parts[n++] = "the frame rate kick (FixFramerateKick)";
             if (settings.follow_default_audio_device) parts[n++] = "the sound device (FollowDefaultAudioDevice)";
+            if (settings.allow_hotkeys) parts[n++] = "other programs' hotkeys (AllowHotkeys)";
             char except[256] = "";
             for (int i = 0; i < n; ++i) {
                 strcat_s(except, i == 0 ? ", except " : (i == n - 1 ? " and " : ", "));

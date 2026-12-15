@@ -303,6 +303,9 @@ struct Settings {
     // The game's sound follows the Windows default playback device when it changes while the game runs
     // (audiodevice.h). Independent of FPSUnlock.
     bool follow_default_audio_device = true;
+    // The game's keyboard no longer asks DirectInput to keep the Windows key from Windows, which also held back
+    // other programs' hotkeys while the game was in front (hotkeys.h). Independent of FPSUnlock.
+    bool allow_hotkeys = true;
     // Log a per-command summary for this many seconds after start (0 = off).
     int survey_seconds = 0;
 };
