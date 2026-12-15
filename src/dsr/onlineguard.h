@@ -32,7 +32,8 @@
 // None of it runs beside PvP Overhaul (its d3d11.dll and d3d11_mod.ini in the game folder: it switches the protection
 // off and guards on its own terms), when a bundled mod has taken the protection over (Prepare to Co-op, extension.h),
 // when Seamless Co-op's launcher (or ModEngine 2's) started the game, or once Seamless Co-op (ds1sc.dll, its own
-// networking and its own Arxan switch) is loaded.
+// networking and its own Arxan switch) is loaded. A run where ChainDll loads another mod keeps the protection off and
+// the guard stands aside (stand_aside): whoever chains mods is trusted with what they change.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -57,6 +58,10 @@ Outcome wait();
 // The login step: true when the game may go online now (the guard watches from then on). False keeps it offline: the
 // protection is on in this run, or something else changed the game's code (a message says so).
 bool allow_login();
+
+// ChainDll is about to load another mod (proxy.cpp): no checks from here on, nothing closes the game, and allow_login
+// is true while the protection is off. Nothing when the guard was not taken.
+void stand_aside(const char* why);
 
 // The guard watches from now on, offline too: StartOffline could not hold the login (patches.cpp), so the game may go
 // online without asking allow_login().

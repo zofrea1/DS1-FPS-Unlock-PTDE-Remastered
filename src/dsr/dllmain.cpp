@@ -60,6 +60,9 @@ DWORD WINAPI worker(void*) {
     char exe_narrow[MAX_PATH];
     WideCharToMultiByte(CP_UTF8, 0, exe_path, -1, exe_narrow, MAX_PATH, nullptr, nullptr);
     LOG_INFO("EXE: %s", exe_narrow);
+    // ChainDll's mod, early (the online guard stands aside for it: onlineguard.h). The game's first
+    // DirectInput8Create loads it at the latest (proxy.cpp).
+    proxy_chain_load();
 
     Settings settings = settings_load(dll_path);
     {
@@ -99,10 +102,6 @@ DWORD WINAPI worker(void*) {
         LOG_INFO("StartOffline: on for this run: the game's protection could not be switched off (see the line above), "
                  "and online it would report the FPS Unlock's changes as tampering");
     }
-    // ChainDll's mod only once the guard has its baseline (taken at the game's entry point, which wait() waits for):
-    // that mod is not this one, and a change of its to the game's code is one the guard must see (onlineguard.h). Not
-    // taken: wait() returns at once. The game's first DirectInput8Create loads it at the latest (proxy.cpp).
-    proxy_chain_load();
     LOG_INFO("FPSUnlock: %s", settings.fps_unlock ? "true" : "false");
     LOG_INFO("MaxFPS: %d", settings.target_fps);
     LOG_INFO("BonfireFix: %s", settings.bonfire_unstick ? "true" : "false");

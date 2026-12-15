@@ -86,6 +86,7 @@ bool g_skipped = false;  // not taken for a launcher's or Seamless Co-op's own s
 // Changes and a debugger close the game: from the start with StartOffline = false, from a Log In that passed the
 // check with StartOffline = true (offline before it, anything goes).
 std::atomic<bool> g_enforcing{false};
+std::atomic<bool> g_aside{false};  // stood aside for this run (ChainDll loads another mod: stand_aside)
 std::atomic<bool> g_login_checked{false};  // a Log In passed allow_login's check
 std::atomic<int> g_outcome{static_cast<int>(Outcome::NotTaken)};
 std::atomic<int> g_own_writes{0};
@@ -398,6 +399,7 @@ bool session_message(const wchar_t* text, DWORD icon) {
 // Something other than this DLL changed the game, or a debugger is attached: the game is closed (a GuardReportOnly run
 // logs it and goes on).
 void trip(const char* what_log, const wchar_t* what_text) {
+    if (g_aside.load(std::memory_order_acquire)) return;
     if (g_report_only) {
         LOG_ERROR("Online guard (GuardReportOnly, the game stays open): %s", what_log);
         return;
@@ -507,6 +509,7 @@ DWORD WINAPI scanner(void*) {
     for (;;) {
         const bool enforcing = g_enforcing.load(std::memory_order_acquire);
         Sleep(enforcing ? kStepMs : kStandbyStepMs);
+        if (g_aside.load(std::memory_order_acquire)) return 0;  // stand_aside logged it
         const ULONGLONG now = GetTickCount64();
         if (now >= next_aside) {
             next_aside = now + 1000;
@@ -724,6 +727,13 @@ void refuse_login(const char* what_log, const wchar_t* what_text) {
 
 }  // namespace
 
+void stand_aside(const char* why) {
+    if (!g_taken || g_aside.exchange(true, std::memory_order_acq_rel)) return;
+    LOG_INFO("Online guard: stands aside for this run: %s. Nothing is compared and the game is not closed; Log In goes "
+             "online as the game's own, with the game's protection still off",
+             why);
+}
+
 void enforce_now(const char* why) {
     if (static_cast<Outcome>(g_outcome.load()) != Outcome::On || g_enforcing.exchange(true)) return;
     LOG_INFO("Online guard: watching from now on, offline too: %s", why);
@@ -731,6 +741,7 @@ void enforce_now(const char* why) {
 
 bool allow_login() {
     if (static_cast<Outcome>(g_outcome.load()) != Outcome::On) return false;
+    if (g_aside.load(std::memory_order_acquire)) return true;  // the protection is off; nothing else is asked
     // The step runs on every update while the login goes on: checked once, the guard watches from then on. Also when it
     // already watched (GuardOffline, enforce_now): its background pass may not have reached a change yet.
     if (g_login_checked.load(std::memory_order_acquire)) return true;
@@ -751,6 +762,7 @@ bool allow_login() {
         s = check_all();
         LeaveCriticalSection(&g_lock);
     }
+    if (s.addr && g_aside.load(std::memory_order_acquire)) return true;  // stood aside while this check ran
     if (s.addr) {
         char line[256];
         wchar_t text[256];

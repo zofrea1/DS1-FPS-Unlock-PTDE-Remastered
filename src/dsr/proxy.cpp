@@ -1,4 +1,5 @@
 #include "proxy.h"
+#include "onlineguard.h"
 
 #include "extension.h"
 #include "log.h"
@@ -515,6 +516,9 @@ BOOL CALLBACK load_chain(PINIT_ONCE, PVOID, PVOID*) {
     if (_wcsicmp(g_chain_path, own) == 0) {
         g_chain_state = 3;
         return TRUE;
+    }
+    if (GetFileAttributesW(g_chain_path) != INVALID_FILE_ATTRIBUTES) {
+        onlineguard::stand_aside("ChainDll loads another mod, whose changes to the game are its own");
     }
     g_chain = LoadLibraryW(g_chain_path);
     if (!g_chain) {
