@@ -225,6 +225,54 @@ bool event_hook() {
     return live_patch(&w, 1, "Dark Souls 1.0 events");
 }
 
+// ---------------------------------------------------------------- maps' layout
+// The MSB loader (0xD24460: ecx the size, then the MsbResCap and the file bytes on the stack; it cleans 8) has one
+// caller, 0xD25720, at 0xD257A3, reached only when the map is not resident already. That call goes through ours, which
+// hands the file bytes to v100::msb_patch before the loader copies them. The MsbResCap's +4 is the map's name (wide).
+// Prepare to Co-op hooks the loader's own first bytes (Firelink's vagrant spots): ours jumps there, so the two stand
+// one before the other.
+constexpr uint32_t kMsbLoadCall = 0x00D257A3;
+constexpr uint32_t kMsbLoad = 0x00D24460;
+uint32_t g_msb_load = kMsbLoad;
+
+void __stdcall msb_pre(uint32_t rescap, uint8_t* bytes, uint32_t size) {
+    uint32_t name = 0;
+    if (safe_read(rescap + 4, &name, 4) && name) v100::msb_patch(reinterpret_cast<const wchar_t*>(name), bytes, size);
+}
+
+__declspec(naked) void hk_msb_load() {
+    __asm {
+        pushad
+        // [esp+0x18] the saved ecx (the size), [esp+0x20] the return, [esp+0x24] the MsbResCap, [esp+0x28] the bytes
+        push dword ptr [esp + 0x18]
+        push dword ptr [esp + 0x2C]
+        push dword ptr [esp + 0x2C]
+        call msb_pre
+        popad
+        jmp dword ptr [g_msb_load]
+    }
+}
+
+bool msb_hook() {
+    uint8_t cur[5];
+    if (!safe_read(at(kMsbLoadCall), cur, 5) || cur[0] != 0xE8) {
+        LOG_ERROR("Dark Souls 1.0: no call at the MSB loader's call site %08X (another build?)", kMsbLoadCall);
+        return false;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    const uint32_t to = kMsbLoadCall + 5 + rel;
+    if (to == reinterpret_cast<uintptr_t>(&hk_msb_load)) return true;
+    if (to != kMsbLoad) {
+        LOG_ERROR("Dark Souls 1.0: the MSB loader's call goes elsewhere (%08X, another mod's hook?); no map layout", to);
+        return false;
+    }
+    static int32_t to_ours = 0;
+    to_ours = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&hk_msb_load) - (kMsbLoadCall + 5));
+    LiveWrite w = {at(kMsbLoadCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    return live_patch(&w, 1, "Dark Souls 1.0 maps");
+}
+
 }  // namespace
 
 void v100game_install(bool own) {
@@ -240,5 +288,6 @@ void v100game_install(bool own) {
     ops.events.holder = 0x74;
     ops.events.holder_file = 0x4;
     ops.event_hook = event_hook;
+    ops.msb_hook = msb_hook;
     v100::install(ops, own);
 }

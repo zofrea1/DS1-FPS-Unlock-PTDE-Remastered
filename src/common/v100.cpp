@@ -71,6 +71,7 @@ Counts g_counts;
 const uint8_t* g_files[kParams] = {};  // the PARAM files the last apply wrote to
 HANDLE g_event = nullptr;
 std::atomic<int> g_event_hook{0};  // 0 not tried, 1 in place (ours or a bundled mod's), -1 failed
+std::atomic<int> g_msb_hook{0};    // the same for the MSB loader's call
 
 // The swaps in force, one per dispatch on the main thread's stack (a dispatch inside a dispatch gets its own).
 constexpr int kSwapDepth = 8;
@@ -267,6 +268,12 @@ void apply(bool on, const File* files, const char* why) {
                  static_cast<int>(sizeof(kV100GroundLots) / sizeof(kV100GroundLots[0])),
                  hooked ? "the hook on the event dispatcher is in" : "the hook on the event dispatcher could not go in");
     }
+    if (on && g_ops.msb_hook && g_msb_hook.load() == 0) {
+        const bool hooked = g_ops.msb_hook();
+        g_msb_hook.store(hooked ? 1 : -1);
+        LOG_INFO("Dark Souls 1.0: maps' layout: %s; a map takes it at its next load",
+                 hooked ? "the hook on the MSB loader is in" : "the hook on the MSB loader could not go in");
+    }
     g_applied.store(on ? 1 : 0);
     const int total = static_cast<int>(sizeof(kV100Values) / sizeof(kV100Values[0]));
     LOG_INFO("Dark Souls 1.0: %s (%s). The table's %d values: %d written, %d already so, %d left alone (neither the "
@@ -302,6 +309,7 @@ DWORD WINAPI upkeep(void*) {
             continue;
         }
         // Remastered's protection can put a patched routine's original bytes back: the changes go in again.
+        if (want && g_msb_hook.load() == 1 && !g_ops.msb_hook()) g_msb_hook.store(-1);
         if (want && g_ops.code_state && g_code_on.load() && g_ops.code_state() == 0) {
             std::lock_guard<std::mutex> lock(g_lock);
             LOG_INFO("Dark Souls 1.0: the game's code was put back to the final rules; changing it again");

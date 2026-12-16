@@ -321,6 +321,62 @@ bool event_hook() {
     return true;
 }
 
+// ---------------------------------------------------------------- maps' layout
+// The MSB loader (0x51E040: rcx the MsbResCap, rdx the file bytes, r8 the size; PTDE 0xD24460) has one caller,
+// 0x51D9C0, at 0x51DA3C, reached only when the map is not resident already. That call goes through ours, which hands
+// the file bytes to v100::msb_patch before the loader copies them. The MsbResCap's +8 is the map's name (wide).
+// Prepare to Co-op detours the loader's own first bytes (Firelink's vagrant spots): ours calls it, so the two stand
+// one before the other. The site is ordinary code; the upkeep looks at the call again in case the protection puts
+// it back.
+constexpr uint32_t kMsbLoadCall = 0x51DA3C;
+constexpr uint32_t kMsbLoad = 0x51E040;
+using MsbLoadFn = uintptr_t (*)(uintptr_t rescap, uint8_t* bytes, uint64_t size);
+uint8_t* g_msb_stub = nullptr;  // jmp [rip+0] -> hk_msb_load, within the call's reach
+
+uintptr_t hk_msb_load(uintptr_t rescap, uint8_t* bytes, uint64_t size) {
+    uintptr_t name = 0;
+    if (safe_read(rescap + 8, &name, 8) && name) {
+        v100::msb_patch(reinterpret_cast<const wchar_t*>(name), bytes, static_cast<size_t>(size));
+    }
+    return reinterpret_cast<MsbLoadFn>(rva(kMsbLoad))(rescap, bytes, size);
+}
+
+int32_t msb_call_now() {
+    uint8_t cur[5];
+    if (!safe_read(rva(kMsbLoadCall), cur, 5) || cur[0] != 0xE8) return 0;
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    return rel;
+}
+
+bool msb_hook() {
+    std::lock_guard<std::mutex> lock(g_event_lock);
+    const int32_t now = msb_call_now();
+    if (g_msb_stub && now == call_rel(kMsbLoadCall, g_msb_stub)) return true;
+    if (now != call_rel(kMsbLoadCall, rva(kMsbLoad))) {
+        LOG_ERROR("Dark Souls 1.0: the MSB loader's call at %X does not go to it (another mod's hook?); no map layout",
+                  kMsbLoadCall);
+        return false;
+    }
+    if (!g_msb_stub) {
+        uint8_t* page = code_page();
+        if (!page) return false;
+        uint8_t* stub = page + 0x80;
+        uint8_t code[14] = {0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+        const uint64_t target = reinterpret_cast<uint64_t>(&hk_msb_load);
+        std::memcpy(code + 6, &target, 8);
+        std::memcpy(stub, code, sizeof(code));
+        FlushInstructionCache(GetCurrentProcess(), stub, sizeof(code));
+        g_msb_stub = stub;
+    } else {
+        LOG_INFO("Dark Souls 1.0: the MSB loader's call was put back to the game's; ours again");
+    }
+    static int32_t to_ours = 0;
+    to_ours = call_rel(kMsbLoadCall, g_msb_stub);
+    LiveWrite w = {rva(kMsbLoadCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    return live_patch(&w, 1, "Dark Souls 1.0 maps");
+}
+
 }  // namespace
 
 void v100game_events_external() {
@@ -351,6 +407,7 @@ void v100game_install(bool own) {
     ops.events.holder = 0xA8;
     ops.events.holder_file = 0x8;
     ops.event_hook = event_hook;
+    ops.msb_hook = msb_hook;
     v100::install(ops, own);
 }
 

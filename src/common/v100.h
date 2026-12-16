@@ -53,6 +53,10 @@ struct GameOps {
     // Puts this game's hook on the event dispatcher (around its one call) unless a bundled mod's hook calls
     // event_pre/event_post. Called once, the first time the 1.0 rules apply. Null: no event rules in this game.
     bool (*event_hook)() = nullptr;
+    // Puts this game's hook on the MSB loader's one call (it calls msb_patch), or puts it back when the game's
+    // protection restored the call; true while it is in. Called the first time the 1.0 rules apply, then by the
+    // upkeep while they are wanted. Null: no map layout changes in this game.
+    bool (*msb_hook)() = nullptr;
 };
 
 // Once, at start-up: the game's side, and the FPS Unlock's own setting. Starts the upkeep thread, which applies the
@@ -76,8 +80,8 @@ bool applied();
 bool settled();
 
 // The rules' version, for a bundled mod's handshake: games with the same version apply the same tables. 2: phase 2's
-// table, event rules and warp list.
-constexpr uint16_t kRulesVersion = 2;
+// table, event rules and warp list. 3: the shops' rows, the maps' layout.
+constexpr uint16_t kRulesVersion = 3;
 
 // Map events: the dispatcher's hook calls these around each instruction an event runs (the game's main thread). While
 // the 1.0 rules apply, an instruction of v100_events.inc is swapped for that one step: the event points at our copy of
@@ -85,6 +89,12 @@ constexpr uint16_t kRulesVersion = 2;
 // a switch takes effect at the next instruction.
 void event_pre(uintptr_t ev);
 void event_post();
+// The maps' layout (v100_msb.inc: the enemies the patches moved, the Four Kings' interval, the Crystal Cave hints):
+// the game side's hook hands each map's MSB file bytes (MAP is its name, L"m14_01_00_00") before the game reads them;
+// while the 1.0 rules are wanted, the final values in them become 1.0's. A map already loaded keeps its layout until
+// it loads again (a warp, a death, a quit), so a switch takes effect there; a rest keeps it. Any thread.
+void msb_patch(const wchar_t* map, uint8_t* bytes, size_t size);
+
 // A lot that the 1.0 rules give back to an enemy (its NpcParam drop): it falls where the enemy dies instead of being
 // handed out by a script. False while the final rules apply.
 bool ground_drop_lot(int32_t lot);
