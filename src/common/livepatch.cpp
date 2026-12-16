@@ -48,6 +48,7 @@ bool live_patch(const LiveWrite* writes, int count, const char* what) {
     bool done = false;
     int tries = 0;
     int busy_last = 0;
+    int unsure_last = 0;
     for (; tries < 200 && !done; ++tries) {
         // The game's threads now (a thread started after the snapshot does not run the game's routines at once).
         std::vector<DWORD> ids;
@@ -66,11 +67,18 @@ bool live_patch(const LiveWrite* writes, int count, const char* what) {
         paused.reserve(ids.size());
         // Nothing below allocates or locks until every thread is let go again.
         bool inside = false;
+        // A thread that could not be paused may be anywhere: wait for another round (one that ended is gone from
+        // the next snapshot). One that stays out of reach for 20 rounds no longer holds the change back.
+        int unsure = 0;
         for (DWORD id : ids) {
             HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, id);
-            if (!t) continue;
+            if (!t) {
+                ++unsure;
+                continue;
+            }
             if (SuspendThread(t) == static_cast<DWORD>(-1)) {
                 CloseHandle(t);
+                ++unsure;
                 continue;
             }
             CONTEXT ctx{};
@@ -86,10 +94,11 @@ bool live_patch(const LiveWrite* writes, int count, const char* what) {
             inside |= in;
             paused.push_back({t, in});
         }
-        if (!inside) {
+        if (!inside && (unsure == 0 || tries >= 20)) {
             for (int i = 0; i < count; ++i) std::memcpy(writes[i].at, writes[i].bytes, writes[i].size);
             done = true;
         }
+        unsure_last = unsure;
         busy_last = 0;
         for (const Paused& p : paused) {
             busy_last += p.inside ? 1 : 0;
@@ -106,6 +115,8 @@ bool live_patch(const LiveWrite* writes, int count, const char* what) {
     if (!done) {
         LOG_ERROR("%s: a thread of the game kept running the code to change (%d at the last of %d tries); unchanged",
                   what, busy_last, tries);
+    } else if (unsure_last > 0) {
+        LOG_INFO("%s: changed with %d thread(s) of the game that could not be paused", what, unsure_last);
     }
     return done;
 }

@@ -297,7 +297,11 @@ int lua_swap(int i, int g, const char* name, const uint8_t** buf, size_t* size, 
     // A new copy (the old one, if any, is kept: another thread may still be reading it).
     auto* original = static_cast<uint8_t*>(HeapAlloc(GetProcessHeap(), 0, *size));
     auto* patched = static_cast<uint8_t*>(HeapAlloc(GetProcessHeap(), 0, *size));
-    if (!original || !patched || !copy_guarded(original, *buf, *size)) return 0;
+    if (!original || !patched || !copy_guarded(original, *buf, *size)) {
+        if (original) HeapFree(GetProcessHeap(), 0, original);
+        if (patched) HeapFree(GetProcessHeap(), 0, patched);
+        return 0;
+    }
     std::memcpy(patched, original, *size);
     for (int k = 0; k < c.count; ++k) std::memcpy(patched + c.words[k].off[g], &c.words[k].new_w, 4);
     // The game's own loader checks ours once (a refused chunk would leave its enemies without their AI).
