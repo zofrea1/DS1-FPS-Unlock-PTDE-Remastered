@@ -32,5 +32,6 @@ src\common\settingspage.cpp
 src\common\v100.cpp
 src\common\v100_msb.cpp
 src\common\v100_scripts.cpp
+src\common\v100_player.cpp
 src\common\livepatch.cpp
 src\dsr\v100game.cpp

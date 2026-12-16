@@ -14,7 +14,9 @@
 // and Lost Izalith rushes) and three rules in the game's code: the equip load base (34 + Endurance), the weight classes
 // (at 25% / 50% / 100% exactly, and the Dark Wood Grain Ring's flip up to 50%) and the item discovery humanity gives.
 // Phase 2: the map scripts (v100_events.inc: single instructions swapped while they run, see event_pre) and the
-// bonfire warp list (six bonfires only 1.06 made warpable). AI and talk scripts and the player's actions follow.
+// bonfire warp list (six bonfires only 1.06 made warpable). Phase 3: the maps' layout, the AI and talk scripts.
+// Phase 4: the player's actions (v100_player.cpp: the greatswords' and great axes' two-handed R1, the missed parry,
+// walking while casting, the guard).
 //
 // It can be switched at any time, both ways. Values are written over the game's own and written back when it is
 // switched off: a value that holds neither the final nor the 1.0 value (another mod's, a cheat's) is left alone. What
@@ -61,6 +63,15 @@ struct GameOps {
     // talk script is registered: it calls esd_loaded). Null: none in this game.
     bool (*lua_hook)() = nullptr;
     bool (*esd_hook)() = nullptr;
+    // The player's actions (phase 4, v100_player.cpp): c0000.esd's resident EzState project and c0000.anibnd's TAE
+    // copies as the game holds them now (false, or esd 0, while not loaded); and whether there is a local player (none
+    // during a load and at the title screen: then no character runs c0000's states). Null: not in this game.
+    struct PlayerData {
+        uintptr_t esd = 0;       // the project (the .esd file from 0x6C on)
+        uintptr_t tae[33] = {};  // TAE n (a00 to a32), 0 where there is none
+    };
+    bool (*player_data)(PlayerData* out) = nullptr;
+    bool (*player_present)() = nullptr;
 };
 
 // Once, at start-up: the game's side, and the FPS Unlock's own setting. Starts the upkeep thread, which applies the
@@ -84,8 +95,9 @@ bool applied();
 bool settled();
 
 // The rules' version, for a bundled mod's handshake: games with the same version apply the same tables. 2: phase 2's
-// table, event rules and warp list. 3: the shops' rows, the maps' layout. 4: the AI and talk scripts.
-constexpr uint16_t kRulesVersion = 4;
+// table, event rules and warp list. 3: the shops' rows, the maps' layout. 4: the AI and talk scripts. 5: the player's
+// actions.
+constexpr uint16_t kRulesVersion = 5;
 
 // Map events: the dispatcher's hook calls these around each instruction an event runs (the game's main thread). While
 // the 1.0 rules apply, an instruction of v100_events.inc is swapped for that one step: the event points at our copy of
@@ -116,6 +128,13 @@ void esd_loaded(const wchar_t* name, uint8_t* project, size_t file_size);
 void giant_ai(bool ours);
 // The table's column for this game: 0 Prepare to Die Edition, 1 Remastered.
 int game();
+
+// The player's actions (v100_player.cpp), from the upkeep under its lock: brings c0000's data to the 1.0 rules (WANT)
+// or the final game's, each item whole or not at all; WHY goes to the log. True while walking while casting waits for
+// a load (the upkeep then looks more often).
+bool player_tick(const GameOps& ops, bool want, const char* why);
+// How each item stands, for the status line.
+void player_status(char* out, size_t n);
 
 // A lot that the 1.0 rules give back to an enemy (its NpcParam drop): it falls where the enemy dies instead of being
 // handed out by a script. False while the final rules apply.

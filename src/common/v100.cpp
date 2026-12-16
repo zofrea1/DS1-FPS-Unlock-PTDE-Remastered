@@ -78,6 +78,8 @@ std::atomic<int> g_esd_hook{0};    // the same for the talk scripts' loader
 // The Sen's Fortress firebomb giant's AI script as the game last loaded it: 1 ours (1.0's), 0 the final game's, -1 not
 // yet loaded. Its animations' bombs (BehaviorParam) and its lane events go with it.
 std::atomic<int> g_giant_ai{-1};
+// The player's walking while casting waits for a load (v100_player.cpp): the upkeep looks every 50 ms meanwhile.
+std::atomic<int> g_player_pending{0};
 
 // The swaps in force, one per dispatch on the main thread's stack (a dispatch inside a dispatch gets its own).
 constexpr int kSwapDepth = 8;
@@ -315,12 +317,13 @@ void apply(bool on, const File* files, const char* why) {
              "discovery): %s.",
              on ? "the 1.0 rules" : "the final game's rules", why, total, c.written, c.already, c.foreign, c.missing,
              code_ok ? (on ? "1.0" : "final") : "could not be changed, see above");
+    g_player_pending.store(player_tick(g_ops, on, why) ? 1 : 0);
 }
 
 DWORD WINAPI upkeep(void*) {
     bool told_wait = false;
     for (;;) {
-        WaitForSingleObject(g_event, 250);
+        WaitForSingleObject(g_event, g_player_pending.load() ? 50 : 250);
         File files[kParams];
         if (!files_ready(files)) {
             if (want_set() && !told_wait) {
@@ -357,6 +360,13 @@ DWORD WINAPI upkeep(void*) {
             std::lock_guard<std::mutex> lock(g_lock);
             LOG_INFO("Dark Souls 1.0: the game's code was put back to the final rules; changing it again");
             if (!g_ops.code(true)) g_code_on.store(0);
+        }
+        // The player's actions: c0000's data loaded again, or walking while casting at a load.
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            const int b = g_bundled.load();
+            g_player_pending.store(
+                player_tick(g_ops, want, b >= 0 ? "decided by the bundled mod" : "the DarkSouls10 setting") ? 1 : 0);
         }
     }
 }
@@ -536,11 +546,16 @@ bool command(const char* line) {
     else if (std::strcmp(arg, "setting on") == 0) set_own(true);
     else if (std::strcmp(arg, "setting off") == 0) set_own(false);
     const Counts c = last_counts();
+    char player[160];
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        player_status(player, sizeof(player));
+    }
     LOG_INFO("[cmd] v100: wanted %d, applied %d, code %d (state %d), own %d, bundled %d; last apply %d written, %d "
-             "already, %d left alone, %d missing; event hook %d, %u swaps",
+             "already, %d left alone, %d missing; event hook %d, %u swaps; %s%s",
              wanted() ? 1 : 0, applied() ? 1 : 0, g_code_on.load(), g_ops.code_state ? g_ops.code_state() : -2,
              own() ? 1 : 0, g_bundled.load(), c.written, c.already, c.foreign, c.missing, g_event_hook.load(),
-             g_event_swaps.load());
+             g_event_swaps.load(), player, g_player_pending.load() ? " (cast walk waits for a load)" : "");
     for (int i = 0; i < kEventRules; ++i) {
         const uint32_t n = g_rule_runs[i].load();
         if (n) LOG_INFO("[cmd] v100: %5u x %s", n, kV100EventRules[i].what);
