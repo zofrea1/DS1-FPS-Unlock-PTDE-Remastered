@@ -8,8 +8,9 @@
 //
 // Talk (EzState projects, one per NPC's talk script): Oswald's absolution 2000 souls a level, Solaire and the Sunlight
 // Altar asking for more than 50 Sunlight Medals, Vamos without "Purchase Item". The game keeps each project resident
-// with its bytecode as in the file (from the file's 0x6C on, the offsets turned into pointers): the bytes are written in
-// place when the game side's hook sees the project registered, and put back the same way.
+// with its bytecode as in the file (from the file's 0x6C on, the offsets turned into pointers) and reads it at every
+// evaluation: the bytes are written in place when the game side's hook sees the project registered, and when the rules
+// switch while it is loaded (talk_tick, which finds it by name), and put back the same way.
 
 #include "v100.h"
 
@@ -276,6 +277,60 @@ int esd_guarded(const char* talk, bool is_vamos, uint8_t* project, size_t file_s
 
 std::mutex g_esd_lock;
 
+// The talk scripts of the table: each one's name, whether it is Vamos's, the file size it was last registered with (0:
+// not seen: a switch then goes by the bytes alone, which are checked all the same) and how it stood after our last
+// look (-1 not loaded or not looked at, 0 final, 1 1.0, 3 someone else's). Under g_esd_lock.
+struct TalkKnown {
+    const char* talk;
+    bool is_vamos;
+    size_t size;
+    int stand;
+};
+constexpr int kTalksMax = 8;
+TalkKnown g_talks[kTalksMax];
+int g_talk_count = 0;
+int g_talk_done = -1;  // the rules the loaded talk scripts were last brought to (-1: none yet). Under the upkeep's lock.
+
+void note_talks() {
+    if (g_talk_count) return;
+    auto add = [](const char* talk, bool is_vamos) {
+        for (int i = 0; i < g_talk_count; ++i) {
+            if (std::strcmp(g_talks[i].talk, talk) == 0) return;
+        }
+        if (g_talk_count < kTalksMax) g_talks[g_talk_count++] = {talk, is_vamos, 0, -1};
+    };
+    for (const V100EsdBytes& e : kV100EsdBytes) add(e.talk, false);
+    add(kV100Vamos.talk, true);
+}
+
+// The file's size the table was made from, for a talk script not seen registered.
+size_t table_size(const TalkKnown& t, int g) {
+    if (t.is_vamos) return kV100Vamos.size[g];
+    for (const V100EsdBytes& e : kV100EsdBytes) {
+        if (std::strcmp(e.talk, t.talk) == 0) return e.size[g];
+    }
+    return 0;
+}
+
+// Brings talk script K (its project at PROJECT, its file FILE_SIZE bytes) to the 1.0 rules (ON) or the final game's;
+// WHEN goes to the log. Under g_esd_lock.
+void talk_apply(int k, uint8_t* project, size_t file_size, bool on, const char* when) {
+    TalkKnown& t = g_talks[k];
+    TalkResult r;
+    const int got = esd_guarded(t.talk, t.is_vamos, project, file_size, on, game(), &r);
+    if (got < 0) {
+        t.stand = -1;
+        LOG_ERROR("Dark Souls 1.0: talk script %s could not be read (a fault); left as it is", t.talk);
+        return;
+    }
+    t.stand = r.foreign ? 3 : on ? 1 : 0;
+    if (r.written || r.foreign) {
+        LOG_INFO("Dark Souls 1.0: talk script %s (%s): %s (%d places written, %d already so%s)", t.talk, when,
+                 on ? "1.0's" : "the final game's", r.written, r.already,
+                 r.foreign ? "; not the final game's bytes (another mod's?): left as it is" : "");
+    }
+}
+
 
 // 1 BUF/SIZE now our copy, 0 left as the game's. Under g_lua_lock.
 int lua_swap(int i, int g, const char* name, const uint8_t** buf, size_t* size, LuaTest test, void* ctx) {
@@ -359,30 +414,55 @@ void lua_chunk(const char* name, const uint8_t** buf, size_t* size, LuaTest test
 
 void esd_loaded(const wchar_t* name, uint8_t* project, size_t file_size) {
     if (!name || !project) return;
-    const char* talk = nullptr;
-    bool is_vamos = false;
-    if (talk_name_guarded(name, kV100Vamos.talk)) {
-        talk = kV100Vamos.talk;
-        is_vamos = true;
-    } else {
-        for (const V100EsdBytes& e : kV100EsdBytes) {
-            if (talk_name_guarded(name, e.talk)) talk = e.talk;
+    std::lock_guard<std::mutex> lock(g_esd_lock);
+    note_talks();
+    for (int k = 0; k < g_talk_count; ++k) {
+        if (!talk_name_guarded(name, g_talks[k].talk)) continue;
+        g_talks[k].size = file_size;
+        talk_apply(k, project, file_size, wanted(), "loaded");
+        return;
+    }
+}
+
+void talk_tick(const GameOps& ops, bool want, const char* why) {
+    if (!ops.esd_project) return;
+    const int to = want ? 1 : 0;
+    if (g_talk_done == to) return;
+    if (g_talk_done == -1 && !want) {
+        // Never wanted yet: every talk script holds the game's own bytes.
+        g_talk_done = 0;
+        return;
+    }
+    // Not during a load (talk scripts coming and going): at the next look.
+    if (ops.player_present && !ops.player_present()) return;
+    std::lock_guard<std::mutex> lock(g_esd_lock);
+    note_talks();
+    const int g = game();
+    for (int k = 0; k < g_talk_count; ++k) {
+        wchar_t name[16] = {};
+        for (int i = 0; i < 15 && g_talks[k].talk[i]; ++i) name[i] = static_cast<wchar_t>(g_talks[k].talk[i]);
+        const uintptr_t project = ops.esd_project(name);
+        if (!project) {
+            g_talks[k].stand = -1;
+            continue;
         }
+        const size_t size = g_talks[k].size ? g_talks[k].size : table_size(g_talks[k], g);
+        talk_apply(k, reinterpret_cast<uint8_t*>(project), size, want, why);
     }
-    if (!talk) return;
-    const bool on = wanted();
-    TalkResult r;
-    int got = 0;
-    {
-        std::lock_guard<std::mutex> lock(g_esd_lock);
-        got = esd_guarded(talk, is_vamos, project, file_size, on, game(), &r);
+    g_talk_done = to;
+}
+
+void talk_status(const GameOps& ops, char* out, size_t n) {
+    std::lock_guard<std::mutex> lock(g_esd_lock);
+    note_talks();
+    int len = std::snprintf(out, n, "talk:");
+    for (int k = 0; k < g_talk_count && len > 0 && static_cast<size_t>(len) < n; ++k) {
+        const int s = g_talks[k].stand;
+        len += std::snprintf(out + len, n - len, " %s %s", g_talks[k].talk,
+                             s == 0 ? "final" : s == 1 ? "1.0" : s == 3 ? "someone else's" : "-");
     }
-    if (got < 0) {
-        LOG_ERROR("Dark Souls 1.0: talk script %s could not be read (a fault); left as it is", talk);
-    } else if (got > 0 && (r.written || r.foreign)) {
-        LOG_INFO("Dark Souls 1.0: talk script %s: %s (%d places written, %d already so%s)", talk,
-                 on ? "1.0's" : "the final game's", r.written, r.already,
-                 r.foreign ? "; not the final game's bytes (another mod's?): left as it is" : "");
+    if (!ops.esd_project && len > 0 && static_cast<size_t>(len) < n) {
+        std::snprintf(out + len, n - len, " (no live switch in this game)");
     }
 }
 

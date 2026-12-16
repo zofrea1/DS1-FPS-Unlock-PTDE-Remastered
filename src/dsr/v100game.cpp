@@ -530,12 +530,13 @@ bool esd_hook() {
     return live_patch(&w, 1, "Dark Souls 1.0 talk scripts");
 }
 
-// ---------------------------------------------------------------- the player's actions
+// ---------------------------------------------------------------- the player's actions, loaded talk scripts
 // The game's resource repositories (PTDE's 0x13785CC and 0x13785A8), each a hash table at +8 (the bucket count at +0xC,
 // the buckets at +0x10; a node's name, wide, at +8, the next node at +0x10; the lookup 0x518A10): [0x1C7E1F0] the
-// EzState projects (EsdResCap, vtable 0x1373588: the project at +0x28), [0x1C7DC38] the animation bundles
-// (AnibndResCap, vtable 0x1371620: +0x48 its animation object, vtable 0x1346278, whose +0x38 is the TaeDat: TAE n at
-// +8 + 8n). The player's are both named "c0000". The local PlayerIns: [0x1C77E50] + 0x68.
+// EzState projects (EsdResCap, vtable 0x1373588: the project at +0x28; the talk scripts by their name, "t101637"),
+// [0x1C7DC38] the animation bundles (AnibndResCap, vtable 0x1371620: +0x48 its animation object, vtable 0x1346278,
+// whose +0x38 is the TaeDat: TAE n at +8 + 8n; the player's is named "c0000"). The local PlayerIns: [0x1C77E50] +
+// 0x68.
 constexpr uint32_t kEsdRepository = 0x1C7E1F0;
 constexpr uint32_t kAnibndRepository = 0x1C7DC38;
 constexpr uint32_t kEsdResCapVt = 0x1373588;
@@ -543,17 +544,23 @@ constexpr uint32_t kAnibndResCapVt = 0x1371620;
 constexpr uint32_t kAnimObjVt = 0x1346278;
 constexpr uint32_t kWorldChrMan = 0x1C77E50;
 
-bool named_c0000(uintptr_t node, uint32_t vtable) {
+// NODE is of VTABLE and named NAME (exactly, or NAME and an extension).
+bool named(uintptr_t node, uint32_t vtable, const wchar_t* name) {
     if (!node || safe_value<uintptr_t>(node) != reinterpret_cast<uintptr_t>(rva(vtable))) return false;
-    wchar_t name[6] = {};
     const uintptr_t at = safe_value<uintptr_t>(node + 8);
-    return at && safe_read(at, name, sizeof(name)) && std::memcmp(name, L"c0000", sizeof(name)) == 0;
+    if (!at) return false;
+    size_t i = 0;
+    for (; name[i]; ++i) {
+        if (safe_value<wchar_t>(at + 2 * i) != name[i]) return false;
+    }
+    const wchar_t end = safe_value<wchar_t>(at + 2 * i);
+    return end == 0 || end == L'.';
 }
 
-// The node named "c0000" in the repository at [GLOBAL]; CACHE keeps the last one found (looked at first).
-uintptr_t find_c0000(uint32_t global, uint32_t vtable, uintptr_t* cache) {
-    if (named_c0000(*cache, vtable)) return *cache;
-    *cache = 0;
+// The node named NAME in the repository at [GLOBAL]; CACHE (if any) keeps the last one found (looked at first).
+uintptr_t find_named(uint32_t global, uint32_t vtable, const wchar_t* name, uintptr_t* cache) {
+    if (cache && named(*cache, vtable, name)) return *cache;
+    if (cache) *cache = 0;
     const uintptr_t r = safe_value<uintptr_t>(reinterpret_cast<uintptr_t>(rva(global)));
     if (!r) return 0;
     const uint32_t n = safe_value<uint32_t>(r + 0xC);
@@ -562,21 +569,26 @@ uintptr_t find_c0000(uint32_t global, uint32_t vtable, uintptr_t* cache) {
     for (uint32_t i = 0; i < n; ++i) {
         uintptr_t node = safe_value<uintptr_t>(buckets + 8 * i);
         for (int guard = 0; node && guard < 4096; ++guard) {
-            if (named_c0000(node, vtable)) return *cache = node;
+            if (named(node, vtable, name)) {
+                if (cache) *cache = node;
+                return node;
+            }
             node = safe_value<uintptr_t>(node + 0x10);
         }
     }
     return 0;
 }
 
-uintptr_t g_esd_node = 0;
+uintptr_t esd_project(const wchar_t* name) {
+    const uintptr_t rc = name ? find_named(kEsdRepository, kEsdResCapVt, name, nullptr) : 0;
+    return rc ? safe_value<uintptr_t>(rc + 0x28) : 0;
+}
+
 uintptr_t g_anibnd_node = 0;
 
 bool player_data(v100::GameOps::PlayerData* out) {
-    const uintptr_t esd = find_c0000(kEsdRepository, kEsdResCapVt, &g_esd_node);
-    const uintptr_t anibnd = find_c0000(kAnibndRepository, kAnibndResCapVt, &g_anibnd_node);
-    if (!esd || !anibnd) return false;
-    out->esd = safe_value<uintptr_t>(esd + 0x28);
+    const uintptr_t anibnd = find_named(kAnibndRepository, kAnibndResCapVt, L"c0000", &g_anibnd_node);
+    if (!anibnd) return false;
     const uintptr_t obj = safe_value<uintptr_t>(anibnd + 0x48);
     if (!obj || safe_value<uintptr_t>(obj) != reinterpret_cast<uintptr_t>(rva(kAnimObjVt))) return false;
     const uintptr_t tae_dat = safe_value<uintptr_t>(obj + 0x38);
@@ -584,7 +596,7 @@ bool player_data(v100::GameOps::PlayerData* out) {
     uintptr_t taes[33] = {};
     if (!safe_read(tae_dat + 8, taes, sizeof(taes))) return false;
     for (int i = 0; i < 33; ++i) out->tae[i] = taes[i];
-    return out->esd != 0;
+    return true;
 }
 
 bool player_present() {
@@ -625,8 +637,9 @@ void v100game_install(bool own) {
     ops.msb_hook = msb_hook;
     ops.lua_hook = lua_hook;
     ops.esd_hook = esd_hook;
-    ops.player_data = player_data;
+    ops.esd_project = esd_project;
     ops.player_present = player_present;
+    ops.player_data = player_data;
     v100::install(ops, own);
 }
 

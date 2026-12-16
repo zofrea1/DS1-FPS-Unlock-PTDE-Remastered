@@ -15,8 +15,7 @@
 // (at 25% / 50% / 100% exactly, and the Dark Wood Grain Ring's flip up to 50%) and the item discovery humanity gives.
 // Phase 2: the map scripts (v100_events.inc: single instructions swapped while they run, see event_pre) and the
 // bonfire warp list (six bonfires only 1.06 made warpable). Phase 3: the maps' layout, the AI and talk scripts.
-// Phase 4: the player's actions (v100_player.cpp: the greatswords' and great axes' two-handed R1, the missed parry,
-// walking while casting, the guard).
+// Phase 4: the player's actions (v100_player.cpp: the greatswords' and great axes' two-handed R1, the missed parry).
 //
 // It can be switched at any time, both ways. Values are written over the game's own and written back when it is
 // switched off: a value that holds neither the final nor the 1.0 value (another mod's, a cheat's) is left alone. What
@@ -63,15 +62,18 @@ struct GameOps {
     // talk script is registered: it calls esd_loaded). Null: none in this game.
     bool (*lua_hook)() = nullptr;
     bool (*esd_hook)() = nullptr;
-    // The player's actions (phase 4, v100_player.cpp): c0000.esd's resident EzState project and c0000.anibnd's TAE
-    // copies as the game holds them now (false, or esd 0, while not loaded); and whether there is a local player (none
-    // during a load and at the title screen: then no character runs c0000's states). Null: not in this game.
+    // The resident EzState project (the .esd file from 0x6C on) of the talk script NAME (L"t101637"), found by name in
+    // the game's EzState repository; 0 while none is loaded. For a switch while a talk script is loaded. Any thread.
+    uintptr_t (*esd_project)(const wchar_t* name) = nullptr;
+    // Whether there is a local player: none during a load and at the title screen (the maps' talk scripts may be
+    // coming or going then).
+    bool (*player_present)() = nullptr;
+    // The player's actions (phase 4, v100_player.cpp): c0000.anibnd's TAE copies as the game holds them now (false
+    // while not loaded). Null: not in this game.
     struct PlayerData {
-        uintptr_t esd = 0;       // the project (the .esd file from 0x6C on)
         uintptr_t tae[33] = {};  // TAE n (a00 to a32), 0 where there is none
     };
     bool (*player_data)(PlayerData* out) = nullptr;
-    bool (*player_present)() = nullptr;
 };
 
 // Once, at start-up: the game's side, and the FPS Unlock's own setting. Starts the upkeep thread, which applies the
@@ -96,8 +98,10 @@ bool settled();
 
 // The rules' version, for a bundled mod's handshake: games with the same version apply the same tables. 2: phase 2's
 // table, event rules and warp list. 3: the shops' rows, the maps' layout. 4: the AI and talk scripts. 5: the player's
-// actions.
-constexpr uint16_t kRulesVersion = 5;
+// actions. 6: the decisions of 2026-12-16 (the guard, walking while casting and Homing Soulmass final, Grant's 1.0
+// attack, every shop row final added hidden but Oswald's Indictment price, the Chaos Servant door's message from both
+// sides).
+constexpr uint16_t kRulesVersion = 6;
 
 // Map events: the dispatcher's hook calls these around each instruction an event runs (the game's main thread). While
 // the 1.0 rules apply, an instruction of v100_events.inc is swapped for that one step: the event points at our copy of
@@ -116,7 +120,7 @@ void msb_patch(const wchar_t* map, uint8_t* bytes, size_t size);
 // place, BUF and SIZE come back as our patched copy (the game's own copy is never written). An area's AI takes them at
 // its next load. Talk: the hook after a talk script is registered hands its name (L"t101637"), its resident EzState
 // project and its file's size; the 1.0 bytes are written in place while the rules are wanted, the final ones put
-// back while not. Any thread.
+// back while not (talk_tick does the same for the talk scripts already loaded when the rules switch). Any thread.
 // TEST (the game side's): loads BUF once with the game's own luaL_loadbuffer on CTX (the lua_State at hand) and takes
 // the result off its stack again: 1 the game takes it, 0 it refuses it (CODE its answer), -1 not known (that state is
 // not laid out as we know it). A patched copy the game refuses is never handed over: the final script runs.
@@ -129,10 +133,16 @@ void giant_ai(bool ours);
 // The table's column for this game: 0 Prepare to Die Edition, 1 Remastered.
 int game();
 
+// The talk scripts already loaded (v100_scripts.cpp), from the upkeep under its lock: brings them to the 1.0 rules
+// (WANT) or the final game's, at once, so a switch shows at the next talk (Vamos's menu, Oswald's price); one loaded
+// later takes them from the hook. Not while there is no local player (a load): at the upkeep's next look.
+void talk_tick(const GameOps& ops, bool want, const char* why);
+// How each talk script of the table stands, for the status line.
+void talk_status(const GameOps& ops, char* out, size_t n);
+
 // The player's actions (v100_player.cpp), from the upkeep under its lock: brings c0000's data to the 1.0 rules (WANT)
-// or the final game's, each item whole or not at all; WHY goes to the log. True while walking while casting waits for
-// a load (the upkeep then looks more often).
-bool player_tick(const GameOps& ops, bool want, const char* why);
+// or the final game's, each item whole or not at all; WHY goes to the log.
+void player_tick(const GameOps& ops, bool want, const char* why);
 // How each item stands, for the status line.
 void player_status(char* out, size_t n);
 
