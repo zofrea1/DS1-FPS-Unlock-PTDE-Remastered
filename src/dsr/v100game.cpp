@@ -285,9 +285,10 @@ uintptr_t hk_dispatch(uintptr_t self, float dt, uintptr_t ev, uintptr_t d) {
     return done;
 }
 
-int32_t dispatch_call_now() {
+// The rel32 of the call at SITE; 0 when it is not a call.
+int32_t call_now(uint32_t site) {
     uint8_t cur[5];
-    if (!safe_read(rva(kDispatchCall), cur, 5) || cur[0] != 0xE8) return 0;
+    if (!safe_read(rva(site), cur, 5) || cur[0] != 0xE8) return 0;
     int32_t rel = 0;
     std::memcpy(&rel, cur + 1, 4);
     return rel;
@@ -297,7 +298,7 @@ bool event_hook() {
     std::lock_guard<std::mutex> lock(g_event_lock);
     if (g_events_external) return true;  // Prepare to Co-op's hook calls the rules
     if (g_event_hooked) return true;
-    if (dispatch_call_now() != call_rel(kDispatchCall, rva(kDispatch))) {
+    if (call_now(kDispatchCall) != call_rel(kDispatchCall, rva(kDispatch))) {
         LOG_ERROR("Dark Souls 1.0: the event dispatcher's call at %X does not go to it (another mod's hook?); no event "
                   "rules", kDispatchCall);
         return false;
@@ -324,7 +325,7 @@ bool event_hook() {
 // Set Event State's call (2003[08], 0x7D0C29): 0x7CB090(rcx the event manager (FrpgEventIns+0x28), edx the id, r8d the
 // slot, r9b 1 to restart); al found. It finds the event in the manager's two lists (+0, +8; FrpgEventIns+0x68 the
 // next, +0x30 the id, +0x34 the slot), restarts it (its vtable +0x28) and steps it to its first line (PTDE 0xF9D9A0).
-// Called from event_pre, inside an event's step on the main thread, as the scripts' own instruction is.
+// Called from v100::events_frame, on the main thread before the events' update.
 constexpr uint32_t kSetEventState = 0x7CB090;
 constexpr uint8_t kSetEventStateHead[] = {0x48, 0x83, 0xEC, 0x28, 0x85, 0xD2, 0x0F, 0x88};
 using SetEventStateFn = bool (*)(uintptr_t manager, int32_t id, int32_t slot, bool restart);
@@ -332,6 +333,50 @@ using SetEventStateFn = bool (*)(uintptr_t manager, int32_t id, int32_t slot, bo
 bool event_restart(uintptr_t manager, int32_t id, int32_t slot) {
     if (!manager || !same(rva(kSetEventState), kSetEventStateHead, sizeof(kSetEventStateHead))) return false;
     return reinterpret_cast<SetEventStateFn>(rva(kSetEventState))(manager, id, slot, true);
+}
+
+// The events' update (0x7CAC90: rcx the event manager ([0x1C8ADC0]), xmm1 the frame time; PTDE 0xF9DBA0) adds the
+// events made since to the manager's list, then updates each once. Its one caller, the events' frame 0x7CC300, calls
+// it at 0x7CC380 every frame there is a manager; that call goes through ours, which hands v100::events_frame the
+// manager first (a switch's restarts, before any event's step). Prepare to Co-op leaves this call alone.
+constexpr uint32_t kEventsUpdateCall = 0x7CC380;
+constexpr uint32_t kEventsUpdate = 0x7CAC90;
+using EventsUpdateFn = uintptr_t (*)(uintptr_t manager, float dt);
+bool g_frame_hooked = false;
+uint8_t* g_frame_stub = nullptr;  // jmp [rip+0] -> hk_events_update, within the call's reach
+
+uintptr_t hk_events_update(uintptr_t manager, float dt) {
+    v100::events_frame(manager);
+    return reinterpret_cast<EventsUpdateFn>(rva(kEventsUpdate))(manager, dt);
+}
+
+bool frame_hook() {
+    std::lock_guard<std::mutex> lock(g_event_lock);
+    if (!g_frame_stub) {
+        uint8_t* page = code_page();
+        if (!page) return false;
+        uint8_t* stub = page + 0x140;
+        uint8_t code[14] = {0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+        const uint64_t target = reinterpret_cast<uint64_t>(&hk_events_update);
+        std::memcpy(code + 6, &target, 8);
+        std::memcpy(stub, code, sizeof(code));
+        FlushInstructionCache(GetCurrentProcess(), stub, sizeof(code));
+        g_frame_stub = stub;
+    }
+    const int32_t now = call_now(kEventsUpdateCall);
+    if (now == call_rel(kEventsUpdateCall, g_frame_stub)) return true;
+    if (now != call_rel(kEventsUpdateCall, rva(kEventsUpdate))) {
+        LOG_ERROR("Dark Souls 1.0: the events' update call at %X does not go to it (another mod's hook?); no restarts "
+                  "at a switch", kEventsUpdateCall);
+        return false;
+    }
+    if (g_frame_hooked) LOG_INFO("Dark Souls 1.0: the events' frame call was put back to the game's; ours again");
+    static int32_t to_ours = 0;
+    to_ours = call_rel(kEventsUpdateCall, g_frame_stub);
+    LiveWrite w = {rva(kEventsUpdateCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    if (!live_patch(&w, 1, "Dark Souls 1.0 events' frame")) return false;
+    g_frame_hooked = true;
+    return true;
 }
 
 // ---------------------------------------------------------------- maps' layout
@@ -647,9 +692,9 @@ void v100game_install(bool own) {
     ops.events.holder = 0xA8;
     ops.events.holder_file = 0x8;
     ops.events.slot = 0x34;
-    ops.events.manager = 0x28;
     ops.events.next = 0x68;
     ops.event_restart = event_restart;
+    ops.frame_hook = frame_hook;
     ops.event_hook = event_hook;
     ops.msb_hook = msb_hook;
     ops.lua_hook = lua_hook;

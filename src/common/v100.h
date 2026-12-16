@@ -43,8 +43,8 @@ struct GameOps {
     // Map events (FrpgEventIns): where an event keeps its id (int), the instruction that runs (a pointer to its record
     // in the script file: bank, id, the arguments' length and offset), those arguments with the event's parameters
     // put in (a pointer, null when it has none: then the script file's, [holder] + holder_file -> the file, whose
-    // +0x44 is where the arguments start). Its slot (a short), the event manager it belongs to (the manager keeps its
-    // events in two lists, at its +0 and the pointer after, linked by `next`).
+    // +0x44 is where the arguments start). Its slot (a short), and `next`, the link of the event manager's two lists
+    // (at the manager's +0 and the pointer after).
     struct EventLayout {
         uint32_t id = 0;
         uint32_t instr = 0;
@@ -52,13 +52,16 @@ struct GameOps {
         uint32_t holder = 0;
         uint32_t holder_file = 0;
         uint32_t slot = 0;
-        uint32_t manager = 0;
         uint32_t next = 0;
     } events;
     // Restarts the event ID in SLOT of MANAGER, as a script's Set Event State (2003[08], Restart) does: the game's own
-    // call. Only on the main thread from within an event's step (event_pre). False when it is not there or the call's
-    // bytes are not the game's. Null: no restarts in this game.
+    // call. Only on the main thread, from events_frame. False when it is not there or the call's bytes are not the
+    // game's. Null: no restarts in this game.
     bool (*event_restart)(uintptr_t manager, int32_t id, int32_t slot) = nullptr;
+    // Puts this game's hook on the events' frame (the one call that updates every event once a frame): it calls
+    // events_frame with the event manager before the update. Puts it back when the game's protection restored the
+    // call; true while it is in. Called with event_hook, and again at each switch. Null: no restarts in this game.
+    bool (*frame_hook)() = nullptr;
     // Puts this game's hook on the event dispatcher (around its one call) unless a bundled mod's hook calls
     // event_pre/event_post. Called once, the first time the 1.0 rules apply. Null: no event rules in this game.
     bool (*event_hook)() = nullptr;
@@ -120,6 +123,9 @@ constexpr uint16_t kRulesVersion = 8;
 // kV100EventRestarts): they read the rules again, as at a load.
 void event_pre(uintptr_t ev);
 void event_post();
+// Once a frame on the main thread, before the events' update (the game side's frame hook), with the event manager
+// (0 while there is none): after a switch, restarts the events waiting behind a rule's conditions (kRulesVersion 8).
+void events_frame(uintptr_t manager);
 // The maps' layout (v100_msb.inc: the enemies the patches moved, the Four Kings' interval, the Crystal Cave hints):
 // the game side's hook hands each map's MSB file bytes (MAP is its name, L"m14_01_00_00") before the game reads them;
 // while the 1.0 rules are wanted, the final values in them become 1.0's. A map already loaded keeps its layout until

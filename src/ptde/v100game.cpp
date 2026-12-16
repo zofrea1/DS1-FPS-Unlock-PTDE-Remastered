@@ -228,7 +228,7 @@ bool event_hook() {
 // Set Event State's call (2003[08], 0xBC1DD5): 0xF9D9A0, ecx the event manager (FrpgEventIns+0x24), edx the slot, then
 // the id and 1 to restart (0 to end) on the stack; ret 8, al found. It finds the event in the manager's two lists (+0,
 // +4; FrpgEventIns+0x4C the next, +0x28 the id, +0x2C the slot), restarts it (its vtable +0x14) and steps it to its
-// first line. Called from event_pre, inside an event's step on the main thread, as the scripts' own instruction is.
+// first line. Called from v100::events_frame, on the main thread before the events' update.
 constexpr uint32_t kSetEventState = 0x00F9D9A0;
 constexpr uint8_t kSetEventStateHead[] = {0x53, 0x56, 0x8B, 0x74, 0x24, 0x0C, 0x32, 0xDB};
 using SetEventStateFn = bool(__fastcall*)(uint32_t manager, int32_t slot, int32_t id, int32_t restart);
@@ -237,6 +237,47 @@ bool event_restart(uintptr_t manager, int32_t id, int32_t slot) {
     if (!manager || !same(kSetEventState, kSetEventStateHead, sizeof(kSetEventStateHead))) return false;
     return reinterpret_cast<SetEventStateFn>(static_cast<uintptr_t>(kSetEventState))(static_cast<uint32_t>(manager),
                                                                                        slot, id, 1);
+}
+
+// The events' frame (0xF9EA20, cdecl, the frame time on the stack) updates every event of the event manager
+// ([0x1378718]: its lists at +0, +4) through 0xF9DBA0, the new ones added first. The game's step calls it once a frame,
+// at 0xD78E43; that call goes through ours, which hands v100::events_frame the manager first (a switch's restarts,
+// before any event's step). Prepare to Co-op leaves this call alone.
+constexpr uint32_t kEventsFrameCall = 0x00D78E43;
+constexpr uint32_t kEventsFrame = 0x00F9EA20;
+constexpr uint32_t kEventManager = 0x01378718;
+using EventsFrameFn = uint32_t(__cdecl*)(float dt);
+
+uint32_t __cdecl hk_events_frame(float dt) {
+    uint32_t manager = 0;
+    __try {
+        manager = *reinterpret_cast<const volatile uint32_t*>(static_cast<uintptr_t>(kEventManager));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        manager = 0;
+    }
+    v100::events_frame(manager);
+    return reinterpret_cast<EventsFrameFn>(static_cast<uintptr_t>(kEventsFrame))(dt);
+}
+
+bool frame_hook() {
+    uint8_t cur[5];
+    if (!safe_read(at(kEventsFrameCall), cur, 5) || cur[0] != 0xE8) {
+        LOG_ERROR("Dark Souls 1.0: no call at the events' frame call site %08X (another build?)", kEventsFrameCall);
+        return false;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    const uint32_t ours = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&hk_events_frame));
+    if (kEventsFrameCall + 5 + rel == ours) return true;
+    if (kEventsFrameCall + 5 + rel != kEventsFrame) {
+        LOG_ERROR("Dark Souls 1.0: the events' frame call goes elsewhere (%08X, another mod's hook?); no restarts at a "
+                  "switch", kEventsFrameCall + 5 + rel);
+        return false;
+    }
+    static int32_t to_ours = 0;
+    to_ours = static_cast<int32_t>(ours - (kEventsFrameCall + 5));
+    LiveWrite w = {at(kEventsFrameCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    return live_patch(&w, 1, "Dark Souls 1.0 events' frame");
 }
 
 // ---------------------------------------------------------------- maps' layout
@@ -511,9 +552,9 @@ void v100game_install(bool own) {
     ops.events.holder = 0x74;
     ops.events.holder_file = 0x4;
     ops.events.slot = 0x2C;
-    ops.events.manager = 0x24;
     ops.events.next = 0x4C;
     ops.event_restart = event_restart;
+    ops.frame_hook = frame_hook;
     ops.event_hook = event_hook;
     ops.msb_hook = msb_hook;
     ops.lua_hook = lua_hook;

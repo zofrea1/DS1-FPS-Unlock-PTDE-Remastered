@@ -135,17 +135,13 @@ void note_pairs() {
     }
 }
 
-// The restarts a switch asks for (rules version 8). The upkeep sets the deadline when the rules switch; the event
-// steps of the next few seconds (the main thread) look through each event manager they belong to once and restart the
-// events of kV100EventRestarts that wait where they stand. 0: none asked.
-std::atomic<uint64_t> g_restart_until{0};
+// The restarts a switch asks for (rules version 8): each switch counts one up, and the next events' frame (the main
+// thread, before the events' update) looks through the event manager once and restarts the events of
+// kV100EventRestarts that wait where they stand.
 std::atomic<uint32_t> g_restart_serial{0};
 std::atomic<int> g_restart_to{0};  // the rules they read again: 1 the 1.0 rules, 0 the final game's
-constexpr uint64_t kRestartWindowMs = 3000;
-// Main thread only: the switch these managers were looked through for.
-uint32_t g_restart_seen = 0;
-uintptr_t g_restart_managers[8];
-int g_restart_manager_count = 0;
+uint32_t g_restart_seen = 0;       // main thread only: the switch the last look was for
+std::atomic<int> g_frame_hook{0};  // 0 not tried, 1 in place, -1 failed
 // The events with a blocker, followed from their start (main thread only): started once their first line ran in our
 // sight, blocked once the blocker ran since. One not followed from its start is never restarted.
 struct Followed {
@@ -155,8 +151,6 @@ struct Followed {
 };
 Followed g_followed[8];
 int g_followed_next = 0;
-// The events whose step runs now, one per dispatch depth (a dispatch inside a dispatch): never restarted.
-uintptr_t g_running[kSwapDepth];
 
 // ---------------------------------------------------------------- the game's PARAM files
 // DS1's PARAM: +0x0A the row count (u16), +0x0C the type name, rows from +0x30 (id, data offset, name offset: 12 bytes
@@ -331,6 +325,15 @@ void hooks() {
                  static_cast<int>(sizeof(kV100GroundLots) / sizeof(kV100GroundLots[0])),
                  hooked ? "the hook on the event dispatcher is in" : "the hook on the event dispatcher could not go in");
     }
+    if (g_ops.frame_hook && g_ops.event_restart && g_event_hook.load() == 1 && g_frame_hook.load() == 0) {
+        const bool hooked = g_ops.frame_hook();
+        g_frame_hook.store(hooked ? 1 : -1);
+        LOG_INFO("Dark Souls 1.0: map events: %s", hooked ? "the hook on the events' frame is in (a switch restarts "
+                                                            "the events waiting behind its rules)"
+                                                          : "the hook on the events' frame could not go in (a switch "
+                                                            "reaches the events waiting behind its rules at the next "
+                                                            "load)");
+    }
     if (g_ops.msb_hook && g_msb_hook.load() == 0) {
         const bool hooked = g_ops.msb_hook();
         g_msb_hook.store(hooked ? 1 : -1);
@@ -361,11 +364,17 @@ void apply(bool on, const File* files, const char* why) {
     if (g_ops.code) code_ok = g_ops.code(on);
     g_code_on.store(on && code_ok ? 1 : 0);
     g_applied.store(on ? 1 : 0);
-    // The events waiting behind a rule's conditions read them again (event_pre, the next event steps).
-    if (g_ops.event_restart && g_event_hook.load() == 1) {
-        g_restart_to.store(on ? 1 : 0);
-        g_restart_serial.fetch_add(1);
-        g_restart_until.store(GetTickCount64() + kRestartWindowMs);
+    // The events waiting behind a rule's conditions read them again (events_frame, the next frame). Remastered's
+    // protection can put the frame's call back to the game's: ours again first.
+    if (g_frame_hook.load() == 1 && g_event_hook.load() == 1) {
+        if (!g_ops.frame_hook()) {
+            g_frame_hook.store(-1);
+            LOG_INFO("Dark Souls 1.0: the hook on the events' frame is gone; the events waiting behind the rules take "
+                     "this switch at the next load");
+        } else {
+            g_restart_to.store(on ? 1 : 0);
+            g_restart_serial.fetch_add(1);
+        }
     }
     const int total = static_cast<int>(sizeof(kV100Values) / sizeof(kV100Values[0]));
     LOG_INFO("Dark Souls 1.0: %s (%s). The table's %d values: %d written, %d already so, %d left alone (neither the "
@@ -616,13 +625,11 @@ bool safe_line(uintptr_t ev, int32_t* bank, int32_t* id, uint32_t* len, uint8_t*
 }
 
 // EV (an event of MANAGER's lists, R's) is restarted if it waits where it stands while it waits behind its rules.
-void restart_one(uintptr_t manager, uintptr_t ev, const V100EventRestart& r, int d, int to) {
+void restart_one(uintptr_t manager, uintptr_t ev, const V100EventRestart& r, int to) {
     const GameOps::EventLayout& L = g_ops.events;
-    for (int i = 0; i <= d && i < kSwapDepth; ++i) {
-        if (g_running[i] == ev) {
-            LOG_INFO("Dark Souls 1.0: event %d (%s) is running a step now: left as it is", r.event, r.what);
-            return;
-        }
+    if (g_depth != 0) {  // the frame comes before the events' update: no step runs; never inside one
+        LOG_INFO("Dark Souls 1.0: event %d (%s): an event step runs now: left as it is", r.event, r.what);
+        return;
     }
     int32_t bank = 0, id = 0;
     uint32_t len = 0;
@@ -652,36 +659,9 @@ void restart_one(uintptr_t manager, uintptr_t ev, const V100EventRestart& r, int
                 : "the game's restart refused it (left as it is)");
 }
 
-// The manager of EV, an event the game hands the dispatcher (a plain read under a structured guard); 0 when unreadable.
-uintptr_t manager_of(uintptr_t ev) {
-    __try {
-        return *reinterpret_cast<const uintptr_t*>(ev + g_ops.events.manager);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
-}
-
-// The first steps after a switch: each event manager they belong to is looked through once.
-void restart_waiting(uintptr_t ev, int d) {
-    uint64_t until = g_restart_until.load(std::memory_order_acquire);
-    if (!until) return;
-    if (GetTickCount64() > until) {
-        g_restart_until.compare_exchange_strong(until, 0);
-        return;
-    }
-    const uint32_t serial = g_restart_serial.load();
-    if (serial != g_restart_seen) {
-        g_restart_seen = serial;
-        g_restart_manager_count = 0;
-    }
+// The first frame after a switch: the manager's two lists looked through once.
+void restart_waiting(uintptr_t manager) {
     const GameOps::EventLayout& L = g_ops.events;
-    const uintptr_t manager = manager_of(ev);
-    if (!manager) return;
-    for (int i = 0; i < g_restart_manager_count; ++i) {
-        if (g_restart_managers[i] == manager) return;
-    }
-    if (g_restart_manager_count >= static_cast<int>(sizeof(g_restart_managers) / sizeof(g_restart_managers[0]))) return;
-    g_restart_managers[g_restart_manager_count++] = manager;
     const int to = g_restart_to.load();
     int events = 0, found = 0;
     for (int list = 0; list < 2; ++list) {
@@ -692,7 +672,7 @@ void restart_waiting(uintptr_t ev, int d) {
             for (const V100EventRestart& r : kV100EventRestarts) {
                 if (r.event != id) continue;
                 ++found;
-                restart_one(manager, p, r, d, to);
+                restart_one(manager, p, r, to);
             }
             p = next;
         }
@@ -707,7 +687,6 @@ void event_pre(uintptr_t ev) {
     const int d = g_depth++;
     if (d >= kSwapDepth) return;
     g_swaps[d].on = false;
-    g_running[d] = ev;
     if (!ev) return;
     if (g_track_pair_count) {
         __try {
@@ -715,7 +694,6 @@ void event_pre(uintptr_t ev) {
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
     }
-    if (g_restart_until.load(std::memory_order_relaxed)) restart_waiting(ev, d);
     if (!g_applied.load(std::memory_order_relaxed)) return;
     uintptr_t instr = 0, args = 0;
     int r = -1;
@@ -733,7 +711,6 @@ void event_post() {
         g_depth = 0;
         return;
     }
-    if (d < kSwapDepth) g_running[d] = 0;
     if (d >= kSwapDepth || !g_swaps[d].on) return;
     Swap& s = g_swaps[d];
     s.on = false;
@@ -744,6 +721,18 @@ void event_post() {
     uintptr_t* args = reinterpret_cast<uintptr_t*>(s.ev + L.args);
     if (*instr == reinterpret_cast<uintptr_t>(g_instr_copy[d])) *instr = s.instr;
     if (*args == reinterpret_cast<uintptr_t>(g_args_copy[d])) *args = s.args;
+}
+
+void events_frame(uintptr_t manager) {
+    const uint32_t serial = g_restart_serial.load(std::memory_order_acquire);
+    if (serial == g_restart_seen) return;
+    g_restart_seen = serial;
+    if (!manager) {
+        LOG_INFO("Dark Souls 1.0: the switch to %s: no map events now (they start with the rules at the next load)",
+                 g_restart_to.load() ? "the 1.0 rules" : "the final game's rules");
+        return;
+    }
+    restart_waiting(manager);
 }
 
 bool ground_drop_lot(int32_t lot) {
