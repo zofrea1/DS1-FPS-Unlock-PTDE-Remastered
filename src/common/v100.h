@@ -105,7 +105,11 @@ void msb_patch(const wchar_t* map, uint8_t* bytes, size_t size);
 // its next load. Talk: the hook after a talk script is registered hands its name (L"t101637"), its resident EzState
 // project and its file's size; the 1.0 bytes are written in place while the rules are wanted, the final ones put
 // back while not. Any thread.
-void lua_chunk(const char* name, const uint8_t** buf, size_t* size);
+// TEST (the game side's): loads BUF once with the game's own luaL_loadbuffer on CTX (the lua_State at hand) and takes
+// the result off its stack again: 1 the game takes it, 0 it refuses it (CODE its answer), -1 not known (that state is
+// not laid out as we know it). A patched copy the game refuses is never handed over: the final script runs.
+using LuaTest = int (*)(void* ctx, const uint8_t* buf, size_t size, const char* name, int* code);
+void lua_chunk(const char* name, const uint8_t** buf, size_t* size, LuaTest test, void* ctx);
 void esd_loaded(const wchar_t* name, uint8_t* project, size_t file_size);
 // The Sen's Fortress firebomb giant's AI script was loaded: ours (1.0's) or the final game's. Its bombs and lane events
 // follow (v100.cpp, giant_1v0).

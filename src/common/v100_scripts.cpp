@@ -65,6 +65,7 @@ struct LuaCopy {
     uint8_t* original = nullptr;  // the game's bytes our copy was made from
     uint8_t* patched = nullptr;   // ours (kept: the game reads it after we return)
     size_t size = 0;
+    int verdict = -1;             // the game's loader on ours: 1 takes it, 0 refuses it, -1 not known
 };
 LuaCopy g_lua[kChunks];
 std::mutex g_lua_lock;
@@ -263,10 +264,11 @@ std::mutex g_esd_lock;
 
 
 // 1 BUF/SIZE now our copy, 0 left as the game's. Under g_lua_lock.
-int lua_swap(int i, int g, const uint8_t** buf, size_t* size) {
+int lua_swap(int i, int g, const char* name, const uint8_t** buf, size_t* size, LuaTest test, void* ctx) {
     const V100LuaChunk& c = kV100LuaChunks[i];
     LuaCopy& copy = g_lua[i];
     if (copy.patched && copy.size == *size && same_guarded(copy.original, *buf, *size)) {
+        if (copy.verdict == 0) return 0;
         *buf = copy.patched;
         return 1;
     }
@@ -284,9 +286,18 @@ int lua_swap(int i, int g, const uint8_t** buf, size_t* size) {
     if (!original || !patched || !copy_guarded(original, *buf, *size)) return 0;
     std::memcpy(patched, original, *size);
     for (int k = 0; k < c.count; ++k) std::memcpy(patched + c.words[k].off[g], &c.words[k].new_w, 4);
-    copy = {original, patched, *size};
+    // The game's own loader checks ours once (a refused chunk would leave its enemies without their AI).
+    int code = 0;
+    const int verdict = test ? test(ctx, patched, *size, name, &code) : -1;
+    copy = {original, patched, *size, verdict};
+    if (verdict == 0) {
+        LOG_ERROR("Dark Souls 1.0: AI script %s (%s): the game's Lua loader refuses our copy (%d); the final game's runs",
+                  c.name, c.what, code);
+        return 0;
+    }
     if (g_lua_told[i].exchange(1) != 1) {
-        LOG_INFO("Dark Souls 1.0: AI script %s (%s): 1.0's (%d words)", c.name, c.what, c.count);
+        LOG_INFO("Dark Souls 1.0: AI script %s (%s): 1.0's (%d words; %s)", c.name, c.what, c.count,
+                 verdict == 1 ? "the game's Lua loader takes it" : "not checked by the game's loader here");
     }
     *buf = patched;
     return 1;
@@ -294,7 +305,7 @@ int lua_swap(int i, int g, const uint8_t** buf, size_t* size) {
 
 }  // namespace
 
-void lua_chunk(const char* name, const uint8_t** buf, size_t* size) {
+void lua_chunk(const char* name, const uint8_t** buf, size_t* size, LuaTest test, void* ctx) {
     if (!buf || !size || !*buf) return;
     const int g = game();
     for (int i = 0; i < kChunks; ++i) {
@@ -311,7 +322,7 @@ void lua_chunk(const char* name, const uint8_t** buf, size_t* size) {
             }
         } else if (wanted()) {
             std::lock_guard<std::mutex> lock(g_lua_lock);
-            ours = lua_swap(i, g, buf, size);
+            ours = lua_swap(i, g, name, buf, size, test, ctx);
         }
         if (std::strcmp(c.name, "286000_battle") == 0) giant_ai(ours == 1);
         return;

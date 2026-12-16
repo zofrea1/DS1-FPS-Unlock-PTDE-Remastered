@@ -282,10 +282,43 @@ constexpr uint32_t kLuaLoad = 0x0065CB30;
 constexpr uint8_t kLuaLoadHead[7] = {0x83, 0xEC, 0x08, 0x8B, 0x44, 0x24, 0x10};
 uint32_t g_lua_back = kLuaLoad + 7;
 
+thread_local int t_lua_test = 0;  // our own test load goes through untouched
+
+// v100::LuaTest. Lua 5.0's lua_State (32-bit): +8 top, +0xC base, +0x18 stack_last, +0x1C stack, +0x20 stacksize, with
+// stack_last = stack + (stacksize - 6) values; checked before anything is called. The load leaves one value on the
+// stack (the function, or the message): the top goes back to where it was, by index (the load may move the stack).
+int lua_test(void* ctx, const uint8_t* buf, size_t size, const char* name, int* code) {
+    const uint32_t L = reinterpret_cast<uintptr_t>(ctx);
+    uint32_t s[7] = {};
+    if (!L || !safe_read(L + 8, s, sizeof(s))) return -1;
+    const uint32_t top = s[0], base = s[1], last = s[4], stack = s[5];
+    const int32_t n = static_cast<int32_t>(s[6]);
+    if (!stack || stack > base || base > top || top > last || n <= 6 || (last - stack) % (n - 6) != 0) return -1;
+    const uint32_t obj = (last - stack) / (n - 6);
+    if ((obj != 8 && obj != 16) || (top - stack) % obj != 0) return -1;
+    const uint32_t index = (top - stack) / obj;
+    using LoadFn = int(__cdecl*)(uint32_t, const uint8_t*, uint32_t, const char*);
+    t_lua_test = 1;
+    const int r = reinterpret_cast<LoadFn>(kLuaLoad)(L, buf, static_cast<uint32_t>(size), name);
+    t_lua_test = 0;
+    uint32_t after[6] = {};
+    if (!safe_read(L + 8, after, sizeof(after))) return -1;
+    const uint32_t new_stack = after[5];
+    if (after[0] == new_stack + (index + 1) * obj) {
+        *reinterpret_cast<uint32_t*>(L + 8) = new_stack + index * obj;
+    } else {
+        LOG_ERROR("Dark Souls 1.0: the test load of an AI script left the Lua stack at %u values, not %u: left so",
+                  (after[0] - new_stack) / obj, index + 1);
+    }
+    *code = r;
+    return r == 0 ? 1 : 0;
+}
+
 void __stdcall lua_pre(uint32_t* frame) {
     // frame: [0] the return, [1] L, [2] the bytes, [3] the size, [4] the name
+    if (t_lua_test) return;
     v100::lua_chunk(reinterpret_cast<const char*>(frame[4]), reinterpret_cast<const uint8_t**>(&frame[2]),
-                    reinterpret_cast<size_t*>(&frame[3]));
+                    reinterpret_cast<size_t*>(&frame[3]), lua_test, reinterpret_cast<void*>(frame[1]));
 }
 
 __declspec(naked) void hk_lua_load() {

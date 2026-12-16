@@ -387,7 +387,44 @@ constexpr uint32_t kLuaLoad = 0xDCAEA0;
 constexpr uint8_t kLuaLoadHead[9] = {0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0x54, 0x24, 0x20};
 uint8_t* g_lua_stub = nullptr;
 
-void lua_pre(const char* name, const uint8_t** buf, size_t* size) { v100::lua_chunk(name, buf, size); }
+thread_local int t_lua_test = 0;  // our own test load goes through untouched
+
+// v100::LuaTest (src/ptde/v100game.cpp's): Lua 5.0's lua_State (64-bit): +0x10 top, +0x18 base, +0x30 stack_last,
+// +0x38 stack, +0x40 stacksize.
+int lua_test(void* ctx, const uint8_t* buf, size_t size, const char* name, int* code) {
+    const uintptr_t L = reinterpret_cast<uintptr_t>(ctx);
+    uintptr_t s[7] = {};
+    if (!L || !safe_read(L + 0x10, s, sizeof(s))) return -1;
+    const uintptr_t top = s[0], base = s[1], last = s[4], stack = s[5];
+    const int64_t n = static_cast<int32_t>(s[6] & 0xFFFFFFFF);
+    if (!stack || stack > base || base > top || top > last || n <= 6 || (last - stack) % (n - 6) != 0) return -1;
+    const uintptr_t obj = (last - stack) / (n - 6);
+    if ((obj != 16 && obj != 24) || (top - stack) % obj != 0) return -1;
+    const uintptr_t index = (top - stack) / obj;
+    using LoadFn = int (*)(uintptr_t, const uint8_t*, size_t, const char*);
+    t_lua_test = 1;
+    const int r = reinterpret_cast<LoadFn>(rva(kLuaLoad))(L, buf, size, name);
+    t_lua_test = 0;
+    uintptr_t after[6] = {};
+    if (!safe_read(L + 0x10, after, sizeof(after))) return -1;
+    const uintptr_t new_stack = after[5];
+    if (after[0] == new_stack + (index + 1) * obj) {
+        *reinterpret_cast<uintptr_t*>(L + 0x10) = new_stack + index * obj;
+    } else {
+        LOG_ERROR("Dark Souls 1.0: the test load of an AI script left the Lua stack at %llu values, not %llu: left so",
+                  static_cast<unsigned long long>((after[0] - new_stack) / obj),
+                  static_cast<unsigned long long>(index + 1));
+    }
+    *code = r;
+    return r == 0 ? 1 : 0;
+}
+
+// regs: the stub's saved r9 (the name), r8 (the size), rdx (the bytes), rcx (L); the stub loads r8 and rdx back.
+void lua_pre(uint64_t* regs) {
+    if (t_lua_test) return;
+    v100::lua_chunk(reinterpret_cast<const char*>(regs[0]), reinterpret_cast<const uint8_t**>(&regs[2]),
+                    reinterpret_cast<size_t*>(&regs[1]), lua_test, reinterpret_cast<void*>(regs[3]));
+}
 
 bool lua_hook() {
     std::lock_guard<std::mutex> lock(g_event_lock);
@@ -407,26 +444,22 @@ bool lua_hook() {
         uint8_t* page = code_page();
         if (!page) return false;
         uint8_t* stub = page + 0x100;
-        // push rcx/rdx/r8/r9 ; push rdx (the bytes' slot) ; push r8 (the size's slot) ; rcx = r9 (the name) ;
-        // rdx = &bytes ; r8 = &size ; sub rsp,28h ; call lua_pre ; add rsp,28h ; pop r8 ; pop rdx ; pop r9 ;
-        // add rsp,10h ; pop rcx ; sub rsp,38h ; mov [rsp+20h],rdx ; jmp [rip+0] -> luaL_loadbuffer+9.
-        // (Entered with rsp 8 past a multiple of 16: six pushes and 28h leave it at one for the call.)
-        uint8_t code[] = {0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x52, 0x41, 0x50,  // pushes
-                          0x4C, 0x89, 0xC9,                                    // mov rcx, r9
-                          0x48, 0x8D, 0x54, 0x24, 0x08,                        // lea rdx, [rsp+8]
-                          0x49, 0x89, 0xE0,                                    // mov r8, rsp
+        // push rcx ; push rdx ; push r8 ; push r9 ; rcx = rsp (the four) ; sub rsp,28h ; call lua_pre ;
+        // add rsp,28h ; pop r9 ; pop r8 ; pop rdx ; pop rcx ; sub rsp,38h ; mov [rsp+20h],rdx ;
+        // jmp [rip+0] -> luaL_loadbuffer+9. (Entered with rsp 8 past a multiple of 16: four pushes and 28h leave it
+        // at one for the call.)
+        uint8_t code[] = {0x51, 0x52, 0x41, 0x50, 0x41, 0x51,                  // pushes
+                          0x48, 0x89, 0xE1,                                    // mov rcx, rsp
                           0x48, 0x83, 0xEC, 0x28,                              // sub rsp, 28h
                           0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,                  // mov rax, lua_pre
                           0xFF, 0xD0,                                          // call rax
                           0x48, 0x83, 0xC4, 0x28,                              // add rsp, 28h
-                          0x41, 0x58, 0x5A, 0x41, 0x59,                        // pop r8 ; pop rdx ; pop r9
-                          0x48, 0x83, 0xC4, 0x10,                              // add rsp, 10h
-                          0x59,                                                // pop rcx
+                          0x41, 0x59, 0x41, 0x58, 0x5A, 0x59,                  // pop r9 ; pop r8 ; pop rdx ; pop rcx
                           0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0x54, 0x24, 0x20,  // the game's two
                           0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};     // jmp [rip+0]
         const uint64_t pre = reinterpret_cast<uint64_t>(&lua_pre);
         const uint64_t back = reinterpret_cast<uint64_t>(rva(kLuaLoad + 9));
-        std::memcpy(code + 26, &pre, 8);
+        std::memcpy(code + 15, &pre, 8);
         std::memcpy(code + sizeof(code) - 8, &back, 8);
         static_assert(sizeof(code) <= 0x80, "the stub fits its place on the page");
         std::memcpy(stub, code, sizeof(code));
