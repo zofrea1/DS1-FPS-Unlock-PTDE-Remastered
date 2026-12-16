@@ -328,7 +328,8 @@ bool event_hook() {
 // ev+0x80) and the step to the first line (0x811610: rcx the iterator, rdx a scratch pointer); PTDE 0xF9D9A0. We make
 // those three calls on the event we found. The finish's done mark (the flag "id + slot" through the flag setter
 // 0x4F5780, on a restart too) skips an event whose slot is below 0: the slot reads -1 for the finish's length.
-// Called from v100::events_frame, on the main thread before the events' update.
+// Prepare to Co-op detours the finish (a jmp over its first five bytes, install_event_done): the call goes through it,
+// as the game's own restart does. Called from v100::events_frame, on the main thread before the events' update.
 constexpr uint32_t kEventVtable = 0x13FABF8;
 constexpr uint32_t kEventFinish = 0x7D4230;
 constexpr uint8_t kEventFinishHead[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x33, 0xDB};
@@ -338,12 +339,20 @@ constexpr uint32_t kEventStep = 0x811610;
 constexpr uint8_t kEventStepHead[] = {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18};
 constexpr uint32_t kEventSlot = 0x34;
 
+// The finish as the game has it, or detoured: a jmp in place of its first five bytes, the rest as the game has it.
+bool finish_is_the_games() {
+    uint8_t* f = static_cast<uint8_t*>(rva(kEventFinish));
+    if (same(f, kEventFinishHead, sizeof(kEventFinishHead))) return true;
+    return safe_value<uint8_t>(reinterpret_cast<uintptr_t>(f)) == 0xE9 &&
+           same(f + 5, kEventFinishHead + 5, sizeof(kEventFinishHead) - 5);
+}
+
 bool event_restart(uintptr_t ev, int32_t id) {
     const uintptr_t vt = reinterpret_cast<uintptr_t>(rva(kEventVtable));
     if (!ev || safe_value<uintptr_t>(ev) != vt ||
         safe_value<uintptr_t>(vt + 0x28) != reinterpret_cast<uintptr_t>(rva(kEventFinish)) ||
         safe_value<uintptr_t>(vt + 0x18) != reinterpret_cast<uintptr_t>(rva(kEventIterator)) ||
-        !same(rva(kEventFinish), kEventFinishHead, sizeof(kEventFinishHead)) ||
+        !finish_is_the_games() ||
         !same(rva(kEventIterator), kEventIteratorHead, sizeof(kEventIteratorHead)) ||
         !same(rva(kEventStep), kEventStepHead, sizeof(kEventStepHead))) {
         return false;
