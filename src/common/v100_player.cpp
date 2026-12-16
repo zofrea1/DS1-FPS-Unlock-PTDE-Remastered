@@ -1,15 +1,14 @@
 // Dark Souls 1.0 rules: the player's actions (see v100.h, player_tick).
 //
-// Three of 1.0's rules for the player's body live in c0000.anibnd's TAE (when in an animation each window opens:
+// Two of 1.0's rules for the player's body live in c0000.anibnd's TAE (when in an animation each window opens:
 // chained attacks, cancels). The game keeps it resident from the first load on and reads it as it plays: a TAE copy
 // holds each event's start and end as floats, read every frame. The 1.0 values are written there in place, every place
 // checked first, and written back the same way; a window takes effect at its next read, so each item changes at any
 // frame.
 //  1 The greatswords' two-handed R1 chain (a25 4000-4002): 1.0's cancel and chain windows.
 //  2 The great axes' two-handed R1 (a32 4000/4001; 4002 imports 4001): the same.
-//  3 A parry that misses (a00 110): its attack cancel from frame 15 (final 17).
-// 1.0's walking while casting (its upper-body cast) and its guard (stricter lists and fewer cancel windows) are not
-// taken: the final game's stay (2026-12-16).
+// 1.0's walking while casting (its upper-body cast), its guard (stricter lists and fewer cancel windows) and its
+// missed parry (a00 110's attack cancel from frame 15, final 17) are not taken: the final game's stay (2026-12-16).
 
 #include "v100.h"
 
@@ -35,13 +34,13 @@ struct V100PlayerTae {
 
 #include "v100_player.inc"
 
-constexpr int kItems = 4;  // 1-3
-const char* const kItemName[kItems] = {"", "greatswords' two-handed R1", "great axes' two-handed R1", "missed parry"};
+constexpr int kItems = 3;  // 1-2
+const char* const kItemName[kItems] = {"", "greatswords' two-handed R1", "great axes' two-handed R1"};
 
 // What an item's places hold.
 enum Stand { kNone = -1, kFinal = 0, kV100 = 1, kMixed = 2, kForeign = 3, kUnread = 4 };
 
-int g_stand[kItems] = {kNone, kNone, kNone, kNone};  // as last seen (kNone: not looked yet)
+int g_stand[kItems] = {kNone, kNone, kNone};  // as last seen (kNone: not looked yet)
 GameOps::PlayerData g_seen{};  // the copies last looked at
 bool g_looked = false;         // g_seen holds a look
 bool g_dirty = false;          // a place may hold 1.0's: keep looking while not wanted
@@ -184,8 +183,7 @@ void player_tick(const GameOps& ops, bool want, const char* why) {
 }
 
 void player_status(char* out, size_t n) {
-    std::snprintf(out, n, "player: R1 greatsword %s, great axe %s, parry %s", stand_name(g_stand[1]),
-                  stand_name(g_stand[2]), stand_name(g_stand[3]));
+    std::snprintf(out, n, "player: R1 greatsword %s, great axe %s", stand_name(g_stand[1]), stand_name(g_stand[2]));
 }
 
 }  // namespace v100

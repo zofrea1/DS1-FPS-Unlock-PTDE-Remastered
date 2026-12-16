@@ -15,7 +15,7 @@
 // (at 25% / 50% / 100% exactly, and the Dark Wood Grain Ring's flip up to 50%) and the item discovery humanity gives.
 // Phase 2: the map scripts (v100_events.inc: single instructions swapped while they run, see event_pre) and the
 // bonfire warp list (six bonfires only 1.06 made warpable). Phase 3: the maps' layout, the AI and talk scripts.
-// Phase 4: the player's actions (v100_player.cpp: the greatswords' and great axes' two-handed R1, the missed parry).
+// Phase 4: the player's actions (v100_player.cpp: the greatswords' and great axes' two-handed R1).
 //
 // It can be switched at any time, both ways. Values are written over the game's own and written back when it is
 // switched off: a value that holds neither the final nor the 1.0 value (another mod's, a cheat's) is left alone. What
@@ -100,8 +100,8 @@ bool settled();
 // table, event rules and warp list. 3: the shops' rows, the maps' layout. 4: the AI and talk scripts. 5: the player's
 // actions. 6: the decisions of 2026-12-16 (the guard, walking while casting and Homing Soulmass final, Grant's 1.0
 // attack, every shop row final added hidden but Oswald's Indictment price, the Chaos Servant door's message from both
-// sides).
-constexpr uint16_t kRulesVersion = 6;
+// sides). 7: the missed parry final too.
+constexpr uint16_t kRulesVersion = 7;
 
 // Map events: the dispatcher's hook calls these around each instruction an event runs (the game's main thread). While
 // the 1.0 rules apply, an instruction of v100_events.inc is swapped for that one step: the event points at our copy of
