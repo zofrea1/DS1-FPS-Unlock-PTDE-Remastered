@@ -40,6 +40,26 @@ struct V100Value {
 
 constexpr int kParams = static_cast<int>(sizeof(kV100Params) / sizeof(kV100Params[0]));
 
+// ---------------------------------------------------------------- map events (phase 2)
+// One instruction of the final game's scripts, matched by its content (the event, -1 any; bank, id and its arguments
+// as they run, the event's parameters put in), and what the 1.0 rules run in its place for that step.
+constexpr int kEventArgsCap = 48;
+struct V100EventRule {
+    int32_t event;
+    int16_t bank, id;
+    uint8_t len;
+    uint8_t args[kEventArgsCap];
+    int16_t new_bank, new_id;
+    uint8_t new_len;
+    uint8_t new_args[kEventArgsCap];
+    const char* what;
+};
+
+#include "v100_events.inc"
+
+static_assert(kV100EventArgsMax <= kEventArgsCap, "v100_events.inc: an instruction's arguments are longer than ours");
+constexpr int kEventRules = static_cast<int>(sizeof(kV100EventRules) / sizeof(kV100EventRules[0]));
+
 GameOps g_ops;
 std::atomic<bool> g_installed{false};
 std::atomic<int> g_own{0};
@@ -50,6 +70,34 @@ std::mutex g_lock;                  // one apply at a time; the counts
 Counts g_counts;
 const uint8_t* g_files[kParams] = {};  // the PARAM files the last apply wrote to
 HANDLE g_event = nullptr;
+std::atomic<int> g_event_hook{0};  // 0 not tried, 1 in place (ours or a bundled mod's), -1 failed
+
+// The swaps in force, one per dispatch on the main thread's stack (a dispatch inside a dispatch gets its own).
+constexpr int kSwapDepth = 8;
+struct Swap {
+    uintptr_t ev;
+    uintptr_t instr;  // the game's
+    uintptr_t args;   // the game's (0: none)
+    bool on;
+};
+Swap g_swaps[kSwapDepth];
+int g_depth = 0;
+alignas(16) uint8_t g_instr_copy[kSwapDepth][0x18];
+alignas(16) uint8_t g_args_copy[kSwapDepth][kEventArgsCap];
+std::atomic<uint32_t> g_rule_runs[kEventRules];
+std::atomic<uint32_t> g_event_swaps{0};
+// The (bank, id) pairs the rules swap: every other instruction is let through at once.
+uint32_t g_pairs[16];
+int g_pair_count = 0;
+
+void note_pairs() {
+    for (const V100EventRule& r : kV100EventRules) {
+        const uint32_t key = static_cast<uint32_t>(r.bank) << 16 | static_cast<uint16_t>(r.id);
+        bool seen = false;
+        for (int i = 0; i < g_pair_count; ++i) seen |= g_pairs[i] == key;
+        if (!seen && g_pair_count < 16) g_pairs[g_pair_count++] = key;
+    }
+}
 
 // ---------------------------------------------------------------- the game's PARAM files
 // DS1's PARAM: +0x0A the row count (u16), +0x0C the type name, rows from +0x30 (id, data offset, name offset: 12 bytes
@@ -210,6 +258,15 @@ void apply(bool on, const File* files, const char* why) {
     bool code_ok = true;
     if (g_ops.code) code_ok = g_ops.code(on);
     g_code_on.store(on && code_ok ? 1 : 0);
+    // The event rules need the hook on the dispatcher: put in the first time they are wanted, and left (it lets every
+    // instruction through while the final rules apply).
+    if (on && g_ops.event_hook && g_event_hook.load() == 0) {
+        const bool hooked = g_ops.event_hook();
+        g_event_hook.store(hooked ? 1 : -1);
+        LOG_INFO("Dark Souls 1.0: map events: %d rules (%d ground-drop lots), %s", kEventRules,
+                 static_cast<int>(sizeof(kV100GroundLots) / sizeof(kV100GroundLots[0])),
+                 hooked ? "the hook on the event dispatcher is in" : "the hook on the event dispatcher could not go in");
+    }
     g_applied.store(on ? 1 : 0);
     const int total = static_cast<int>(sizeof(kV100Values) / sizeof(kV100Values[0]));
     LOG_INFO("Dark Souls 1.0: %s (%s). The table's %d values: %d written, %d already so, %d left alone (neither the "
@@ -262,6 +319,7 @@ void wake() {
 void install(const GameOps& ops, bool own_setting) {
     if (g_installed.exchange(true)) return;
     g_ops = ops;
+    note_pairs();
     g_own.store(own_setting ? 1 : 0);
     g_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     const int total = static_cast<int>(sizeof(kV100Values) / sizeof(kV100Values[0]));
@@ -291,6 +349,110 @@ void set_bundled(int state, const char* why) {
     }
 }
 
+// ---------------------------------------------------------------- map events
+namespace {
+
+// The rule for the instruction EV is about to run, or -1. Reads the game's event as the dispatcher is about to.
+int find_rule(uintptr_t ev, uintptr_t* instr_out, uintptr_t* args_field) {
+    const GameOps::EventLayout& L = g_ops.events;
+    const uintptr_t instr = *reinterpret_cast<const uintptr_t*>(ev + L.instr);
+    if (!instr) return -1;
+    const int32_t bank = *reinterpret_cast<const int32_t*>(instr);
+    const int32_t id = *reinterpret_cast<const int32_t*>(instr + 4);
+    const uint32_t key = static_cast<uint32_t>(bank) << 16 | static_cast<uint16_t>(id);
+    bool ours = false;
+    for (int i = 0; i < g_pair_count && !ours; ++i) ours = g_pairs[i] == key;
+    if (!ours) return -1;
+    const uint32_t len = *reinterpret_cast<const uint32_t*>(instr + 8);
+    if (len == 0 || len > kEventArgsCap) return -1;
+    const uintptr_t own_args = *reinterpret_cast<const uintptr_t*>(ev + L.args);
+    const uint8_t* args = reinterpret_cast<const uint8_t*>(own_args);
+    if (!args) {
+        const uintptr_t holder = *reinterpret_cast<const uintptr_t*>(ev + L.holder);
+        if (!holder) return -1;
+        const uintptr_t file = *reinterpret_cast<const uintptr_t*>(holder + L.holder_file);
+        if (!file) return -1;
+        const uint32_t base = *reinterpret_cast<const uint32_t*>(file + 0x44);
+        if (base == 0xFFFFFFFFu) return -1;
+        args = reinterpret_cast<const uint8_t*>(file + base + *reinterpret_cast<const uint32_t*>(instr + 0xC));
+    }
+    const int32_t event_id = *reinterpret_cast<const int32_t*>(ev + L.id);
+    for (int i = 0; i < kEventRules; ++i) {
+        const V100EventRule& r = kV100EventRules[i];
+        if (r.bank != bank || r.id != id || r.len != len) continue;
+        if (r.event >= 0 && r.event != event_id) continue;
+        if (std::memcmp(args, r.args, len) != 0) continue;
+        *instr_out = instr;
+        *args_field = own_args;
+        return i;
+    }
+    return -1;
+}
+
+// Swaps the instruction for rule R at depth D. The game's instruction record is copied (its layer and other fields
+// stay) with the rule's bank, id and length; the arguments are ours.
+void swap_in(uintptr_t ev, int d, int r, uintptr_t instr, uintptr_t args) {
+    const GameOps::EventLayout& L = g_ops.events;
+    const V100EventRule& rule = kV100EventRules[r];
+    std::memcpy(g_instr_copy[d], reinterpret_cast<const void*>(instr), sizeof(g_instr_copy[d]));
+    const int32_t bank = rule.new_bank, id = rule.new_id;
+    const uint32_t len = rule.new_len;
+    std::memcpy(g_instr_copy[d], &bank, 4);
+    std::memcpy(g_instr_copy[d] + 4, &id, 4);
+    std::memcpy(g_instr_copy[d] + 8, &len, 4);
+    std::memcpy(g_args_copy[d], rule.new_args, sizeof(g_args_copy[d]));
+    g_swaps[d] = {ev, instr, args, true};
+    *reinterpret_cast<uintptr_t*>(ev + L.instr) = reinterpret_cast<uintptr_t>(g_instr_copy[d]);
+    *reinterpret_cast<uintptr_t*>(ev + L.args) = reinterpret_cast<uintptr_t>(g_args_copy[d]);
+    g_event_swaps.fetch_add(1, std::memory_order_relaxed);
+    if (g_rule_runs[r].fetch_add(1, std::memory_order_relaxed) == 0) {
+        LOG_INFO("Dark Souls 1.0: event %d: %s", *reinterpret_cast<const int32_t*>(ev + L.id), rule.what);
+    }
+}
+
+}  // namespace
+
+void event_pre(uintptr_t ev) {
+    const int d = g_depth++;
+    if (d >= kSwapDepth) return;
+    g_swaps[d].on = false;
+    if (!ev || !g_applied.load(std::memory_order_relaxed)) return;
+    uintptr_t instr = 0, args = 0;
+    int r = -1;
+    __try {
+        r = find_rule(ev, &instr, &args);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        r = -1;
+    }
+    if (r >= 0) swap_in(ev, d, r, instr, args);
+}
+
+void event_post() {
+    const int d = --g_depth;
+    if (d < 0) {
+        g_depth = 0;
+        return;
+    }
+    if (d >= kSwapDepth || !g_swaps[d].on) return;
+    Swap& s = g_swaps[d];
+    s.on = false;
+    const GameOps::EventLayout& L = g_ops.events;
+    // Put back what is still ours: the game moves an event on by its line number (the record and arguments are worked
+    // out again for the next line), and frees the arguments it made for the line it leaves.
+    uintptr_t* instr = reinterpret_cast<uintptr_t*>(s.ev + L.instr);
+    uintptr_t* args = reinterpret_cast<uintptr_t*>(s.ev + L.args);
+    if (*instr == reinterpret_cast<uintptr_t>(g_instr_copy[d])) *instr = s.instr;
+    if (*args == reinterpret_cast<uintptr_t>(g_args_copy[d])) *args = s.args;
+}
+
+bool ground_drop_lot(int32_t lot) {
+    if (!g_applied.load(std::memory_order_relaxed) || lot <= 0) return false;
+    for (int32_t l : kV100GroundLots) {
+        if (l == lot) return true;
+    }
+    return false;
+}
+
 bool wanted() { return want_now(); }
 bool applied() { return g_applied.load() != 0; }
 bool settled() { return applied() == wanted(); }
@@ -309,9 +471,14 @@ bool command(const char* line) {
     else if (std::strcmp(arg, "own") == 0) set_bundled(-1, "remote command");
     const Counts c = last_counts();
     LOG_INFO("[cmd] v100: wanted %d, applied %d, code %d (state %d), own %d, bundled %d; last apply %d written, %d "
-             "already, %d left alone, %d missing",
+             "already, %d left alone, %d missing; event hook %d, %u swaps",
              wanted() ? 1 : 0, applied() ? 1 : 0, g_code_on.load(), g_ops.code_state ? g_ops.code_state() : -2,
-             own() ? 1 : 0, g_bundled.load(), c.written, c.already, c.foreign, c.missing);
+             own() ? 1 : 0, g_bundled.load(), c.written, c.already, c.foreign, c.missing, g_event_hook.load(),
+             g_event_swaps.load());
+    for (int i = 0; i < kEventRules; ++i) {
+        const uint32_t n = g_rule_runs[i].load();
+        if (n) LOG_INFO("[cmd] v100: %5u x %s", n, kV100EventRules[i].what);
+    }
     return true;
 }
 

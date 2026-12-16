@@ -10,10 +10,11 @@
 // its own table of numbers (v100_table.inc: which field of which param row, the final value and the 1.0 value) and a
 // few code changes of its own, and applies them in memory to the game's own data.
 //
-// Phase 1 (this): the params (souls, humanity, enemy toughness and AI, weapons, armour, spells, drops, prices, the
-// Demon Ruins and Lost Izalith rushes) and three rules in the game's code: the equip load base (34 + Endurance), the
-// weight classes (at 25% / 50% / 100% exactly, and the Dark Wood Grain Ring's flip up to 50%) and the item discovery
-// humanity gives. Map, event and script changes follow in later phases.
+// Phase 1: the params (souls, humanity, enemy toughness and AI, weapons, armour, spells, drops, prices, the Demon Ruins
+// and Lost Izalith rushes) and three rules in the game's code: the equip load base (34 + Endurance), the weight classes
+// (at 25% / 50% / 100% exactly, and the Dark Wood Grain Ring's flip up to 50%) and the item discovery humanity gives.
+// Phase 2: the map scripts (v100_events.inc: single instructions swapped while they run, see event_pre) and the
+// bonfire warp list (six bonfires only 1.06 made warpable). AI and talk scripts and the player's actions follow.
 //
 // It can be switched at any time, both ways. Values are written over the game's own and written back when it is
 // switched off: a value that holds neither the final nor the 1.0 value (another mod's, a cheat's) is left alone. What
@@ -38,6 +39,20 @@ struct GameOps {
     int (*code_state)() = nullptr;
     // False while the rules may not apply in this run (Remastered alone: the game went online). Null: always.
     bool (*may_apply)() = nullptr;
+    // Map events (FrpgEventIns): where an event keeps its id (int), the instruction that runs (a pointer to its record
+    // in the script file: bank, id, the arguments' length and offset), those arguments with the event's parameters
+    // put in (a pointer, null when it has none: then the script file's, [holder] + holder_file -> the file, whose
+    // +0x44 is where the arguments start).
+    struct EventLayout {
+        uint32_t id = 0;
+        uint32_t instr = 0;
+        uint32_t args = 0;
+        uint32_t holder = 0;
+        uint32_t holder_file = 0;
+    } events;
+    // Puts this game's hook on the event dispatcher (around its one call) unless a bundled mod's hook calls
+    // event_pre/event_post. Called once, the first time the 1.0 rules apply. Null: no event rules in this game.
+    bool (*event_hook)() = nullptr;
 };
 
 // Once, at start-up: the game's side, and the FPS Unlock's own setting. Starts the upkeep thread, which applies the
@@ -60,8 +75,19 @@ bool applied();
 // Applied, or not wanted: nothing is pending (for a bundled mod that waits before telling others).
 bool settled();
 
-// The rules' version, for a bundled mod's handshake: games with the same version apply the same table.
-constexpr uint16_t kRulesVersion = 1;
+// The rules' version, for a bundled mod's handshake: games with the same version apply the same tables. 2: phase 2's
+// table, event rules and warp list.
+constexpr uint16_t kRulesVersion = 2;
+
+// Map events: the dispatcher's hook calls these around each instruction an event runs (the game's main thread). While
+// the 1.0 rules apply, an instruction of v100_events.inc is swapped for that one step: the event points at our copy of
+// the instruction and our arguments, and back at the game's right after. Nothing of the script itself is written, so
+// a switch takes effect at the next instruction.
+void event_pre(uintptr_t ev);
+void event_post();
+// A lot that the 1.0 rules give back to an enemy (its NpcParam drop): it falls where the enemy dies instead of being
+// handed out by a script. False while the final rules apply.
+bool ground_drop_lot(int32_t lot);
 
 // What the last apply did, for a status line: values written, already right, left alone (someone else's), rows the
 // game does not have.

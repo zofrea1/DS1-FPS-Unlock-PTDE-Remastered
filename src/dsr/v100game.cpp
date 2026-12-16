@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <mutex>
 
 #include "../common/livepatch.h"
 #include "../common/log.h"
@@ -74,6 +75,19 @@ const Operand kOperands[] = {
 constexpr int kOperandCount = static_cast<int>(sizeof(kOperands) / sizeof(kOperands[0]));
 float* g_cells = nullptr;  // our values, one per operand
 
+// The bonfire warp list (0x1A325C0, as the Prepare to Die Edition's 0x12DE888): 21 entries of {its warp flag 200-220,
+// the bonfire's entity, its name's text}. Flags 214-219 (the Depths, the Undead Parish, the Painted World, the Tomb of
+// the Giants, the Duke's Archives, the Crystal Cave) are the ones 1.06 added; Remastered's own 220 comes after them, so
+// the walk cannot just stop early. The menu's list (0x6ED7E0) and the count that offers "Warp" (0x6ED260) read each
+// entry's flag through 0x4F57A0 (rcx the flag manager, edx the flag): under the 1.0 rules both calls go through a
+// small routine of ours that answers "not set" for 214-219 and passes every other flag on.
+constexpr uint32_t kFlagGet = 0x4F57A0;
+constexpr uint32_t kWarpCalls[2] = {0x6ED291, 0x6ED7EB};
+uint8_t* g_warp_thunk = nullptr;
+
+// The 1.0 rules' code pieces that are routines of ours: a page of executable memory near the game.
+uint8_t* g_code_page = nullptr;
+
 std::atomic<int> g_boot_flow{0};
 std::atomic<int> g_login_hooked{0};
 std::atomic<int> g_logged_in{0};
@@ -99,6 +113,47 @@ int32_t disp_to(uint32_t insn, const void* target) {
     return static_cast<int32_t>(static_cast<const uint8_t*>(target) - (rva(insn) + 8));
 }
 
+// An executable page near the game (once), for our routines that a call's rel32 must reach.
+uint8_t* code_page() {
+    if (g_code_page) return g_code_page;
+    auto* p = static_cast<uint8_t*>(alloc_near(rva(kWarpCalls[0])));
+    if (!p) return nullptr;
+    DWORD old = 0;
+    if (!VirtualProtect(p, 0x1000, PAGE_EXECUTE_READWRITE, &old)) return nullptr;
+    g_code_page = p;
+    return p;
+}
+
+// cmp edx,214 ; jb pass ; cmp edx,219 ; ja pass ; xor eax,eax ; ret ; pass: jmp [rip+0] -> the flag getter.
+bool make_warp_thunk() {
+    if (g_warp_thunk) return true;
+    uint8_t* page = code_page();
+    if (!page) return false;
+    uint8_t code[33] = {0x81, 0xFA, 0xD6, 0x00, 0x00, 0x00, 0x72, 0x0B, 0x81, 0xFA, 0xDB, 0x00, 0x00, 0x00, 0x77, 0x03,
+                        0x31, 0xC0, 0xC3, 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+    const uint64_t target = reinterpret_cast<uint64_t>(rva(kFlagGet));
+    std::memcpy(code + 25, &target, 8);
+    std::memcpy(page, code, sizeof(code));
+    FlushInstructionCache(GetCurrentProcess(), page, sizeof(code));
+    g_warp_thunk = page;
+    return true;
+}
+
+int32_t call_rel(uint32_t site, const void* target) {
+    return static_cast<int32_t>(static_cast<const uint8_t*>(target) - (rva(site) + 5));
+}
+
+// A warp call: 1 through ours, 0 the game's, -1 other.
+int warp_state(int i) {
+    uint8_t cur[5];
+    if (!safe_read(rva(kWarpCalls[i]), cur, 5) || cur[0] != 0xE8) return -1;
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    if (rel == call_rel(kWarpCalls[i], rva(kFlagGet))) return 0;
+    if (g_warp_thunk && rel == call_rel(kWarpCalls[i], g_warp_thunk)) return 1;
+    return -1;
+}
+
 bool same(uint8_t* p, const uint8_t* bytes, size_t n) {
     uint8_t buf[64];
     return n <= sizeof(buf) && safe_read(p, buf, n) && std::memcmp(buf, bytes, n) == 0;
@@ -122,7 +177,8 @@ int code_state() {
     count(same(rva(kClassFlip), kFlipV100, 1) ? 1 : same(rva(kClassFlip), kFlipFinal, 1) ? 0 : -1);
     count(same(rva(kClassBlock), kClassV100, 39) ? 1 : same(rva(kClassBlock), kClassFinal, 39) ? 0 : -1);
     for (int i = 0; i < kOperandCount; ++i) count(operand_state(i));
-    const int total = 2 + kOperandCount;
+    for (int i = 0; i < 2; ++i) count(warp_state(i));
+    const int total = 4 + kOperandCount;
     return on == total ? 1 : off == total ? 0 : -1;
 }
 
@@ -143,25 +199,35 @@ bool code(bool on) {
         }
         for (int i = 0; i < kOperandCount; ++i) g_cells[i] = kOperands[i].v100;
     }
+    if (!make_warp_thunk()) {
+        LOG_ERROR("Dark Souls 1.0: no page near the game for the warp list's routine (Win32=%lu)", GetLastError());
+        return false;
+    }
     const int state = code_state();
     if (state == (on ? 1 : 0)) return true;
     // Each part must be the final or the 1.0 one; anything else is someone else's and is left.
     bool ok = (same(rva(kClassFlip), kFlipV100, 1) || same(rva(kClassFlip), kFlipFinal, 1)) &&
               (same(rva(kClassBlock), kClassV100, 39) || same(rva(kClassBlock), kClassFinal, 39));
     for (int i = 0; i < kOperandCount; ++i) ok = ok && operand_state(i) >= 0;
+    for (int i = 0; i < 2; ++i) ok = ok && warp_state(i) >= 0;
     if (!ok) {
-        LOG_ERROR("Dark Souls 1.0: the weight class or item discovery code is not the game's (another build or mod?); "
-                  "left unchanged");
+        LOG_ERROR("Dark Souls 1.0: the weight class, item discovery or warp list code is not the game's (another build "
+                  "or mod?); left unchanged");
         return false;
     }
     static int32_t disps[kOperandCount];
-    LiveWrite w[2 + kOperandCount];
+    static int32_t warp_rels[2];
+    LiveWrite w[4 + kOperandCount];
     int n = 0;
     w[n++] = {rva(kClassFlip), on ? kFlipV100 : kFlipFinal, 1};
     w[n++] = {rva(kClassBlock), on ? kClassV100 : kClassFinal, sizeof(kClassV100)};
     for (int i = 0; i < kOperandCount; ++i) {
         disps[i] = on ? disp_to(kOperands[i].insn, &g_cells[i]) : disp_to(kOperands[i].insn, rva(kOperands[i].target));
         w[n++] = {rva(kOperands[i].insn + 4), reinterpret_cast<const uint8_t*>(&disps[i]), 4};
+    }
+    for (int i = 0; i < 2; ++i) {
+        warp_rels[i] = call_rel(kWarpCalls[i], on ? static_cast<const void*>(g_warp_thunk) : rva(kFlagGet));
+        w[n++] = {rva(kWarpCalls[i] + 1), reinterpret_cast<const uint8_t*>(&warp_rels[i]), 4};
     }
     return live_patch(w, n, "Dark Souls 1.0");
 }
@@ -199,7 +265,77 @@ bool may_apply() {
     return !g_logged_in.load();
 }
 
+// ---------------------------------------------------------------- map events
+// The EMEVD dispatcher (0x7CDCE0: rcx, xmm1 the frame time, r8 the event; PTDE 0xBC3AB0) has one caller, the event
+// update's call at 0x7D414A. Prepare to Co-op takes that call for its own hook and runs the 1.0 rules' swap from it
+// (v100game_events_external); without it, ours does. FrpgEventIns: +0x30 the id, +0xA8 the script's holder (its +8
+// the file), +0xB0 the instruction, +0xB8 the arguments with the parameters put in.
+constexpr uint32_t kDispatchCall = 0x7D414A;
+constexpr uint32_t kDispatch = 0x7CDCE0;
+using DispatchFn = uintptr_t (*)(uintptr_t self, float dt, uintptr_t ev, uintptr_t d);
+std::mutex g_event_lock;
+bool g_events_external = false;
+bool g_event_hooked = false;   // the call goes through ours
+uint8_t* g_event_stub = nullptr;  // jmp [rip+0] -> hk_dispatch, within the call's reach
+
+uintptr_t hk_dispatch(uintptr_t self, float dt, uintptr_t ev, uintptr_t d) {
+    v100::event_pre(ev);
+    const uintptr_t done = reinterpret_cast<DispatchFn>(rva(kDispatch))(self, dt, ev, d);
+    v100::event_post();
+    return done;
+}
+
+int32_t dispatch_call_now() {
+    uint8_t cur[5];
+    if (!safe_read(rva(kDispatchCall), cur, 5) || cur[0] != 0xE8) return 0;
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    return rel;
+}
+
+bool event_hook() {
+    std::lock_guard<std::mutex> lock(g_event_lock);
+    if (g_events_external) return true;  // Prepare to Co-op's hook calls the rules
+    if (g_event_hooked) return true;
+    if (dispatch_call_now() != call_rel(kDispatchCall, rva(kDispatch))) {
+        LOG_ERROR("Dark Souls 1.0: the event dispatcher's call at %X does not go to it (another mod's hook?); no event "
+                  "rules", kDispatchCall);
+        return false;
+    }
+    if (!g_event_stub) {
+        uint8_t* page = code_page();
+        if (!page) return false;
+        uint8_t* stub = page + 0x40;
+        uint8_t code[14] = {0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+        const uint64_t target = reinterpret_cast<uint64_t>(&hk_dispatch);
+        std::memcpy(code + 6, &target, 8);
+        std::memcpy(stub, code, sizeof(code));
+        FlushInstructionCache(GetCurrentProcess(), stub, sizeof(code));
+        g_event_stub = stub;
+    }
+    static int32_t to_ours = 0;
+    to_ours = call_rel(kDispatchCall, g_event_stub);
+    LiveWrite w = {rva(kDispatchCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    if (!live_patch(&w, 1, "Dark Souls 1.0 events")) return false;
+    g_event_hooked = true;
+    return true;
+}
+
 }  // namespace
+
+void v100game_events_external() {
+    std::lock_guard<std::mutex> lock(g_event_lock);
+    g_events_external = true;
+    if (!g_event_hooked) return;
+    // Ours went in first: the call goes back to the dispatcher for Prepare to Co-op's hook to take.
+    static int32_t to_game = 0;
+    to_game = call_rel(kDispatchCall, rva(kDispatch));
+    LiveWrite w = {rva(kDispatchCall + 1), reinterpret_cast<const uint8_t*>(&to_game), 4};
+    if (live_patch(&w, 1, "Dark Souls 1.0 events")) {
+        g_event_hooked = false;
+        LOG_INFO("Dark Souls 1.0: the event rules now run from Prepare to Co-op's hook");
+    }
+}
 
 void v100game_install(bool own) {
     v100::GameOps ops;
@@ -209,6 +345,12 @@ void v100game_install(bool own) {
     ops.code = code;
     ops.code_state = code_state;
     ops.may_apply = may_apply;
+    ops.events.id = 0x30;
+    ops.events.instr = 0xB0;
+    ops.events.args = 0xB8;
+    ops.events.holder = 0xA8;
+    ops.events.holder_file = 0x8;
+    ops.event_hook = event_hook;
     v100::install(ops, own);
 }
 

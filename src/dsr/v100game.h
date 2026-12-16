@@ -15,3 +15,6 @@ void v100game_note_boot_flow();
 void v100game_note_login_hooked();
 // The game logged in to the online play in this run (the login step went ahead).
 void v100game_note_login();
+// Prepare to Co-op's own hook on the event dispatcher's call runs the 1.0 rules' event swap (v100::event_pre and
+// event_post around the dispatcher): ours stands aside, and is taken out if it went in first.
+void v100game_events_external();

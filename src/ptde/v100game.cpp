@@ -93,6 +93,19 @@ const Operand kOperands[] = {
 };
 constexpr int kOperandCount = static_cast<int>(sizeof(kOperands) / sizeof(kOperands[0]));
 
+// The bonfire warp list (0x12DE888): 20 entries of {its warp flag 200-219, the bonfire's entity, its name's text}. The
+// last six (flags 214-219: the Depths, the Undead Parish, the Painted World, the Tomb of the Giants, the Duke's Archives
+// and the Crystal Cave) are the ones 1.06 added; the 1.00 disc had none of them. The menu's list (0xC40A48) and the
+// count that offers "Warp" at all (0xC406D0) walk the table to its end: under the 1.0 rules they stop after the first
+// fourteen. The flags themselves are still set at those bonfires (0xC40650), so they are warpable again at once when
+// the final rules come back.
+constexpr uint32_t kWarpListEnd = 0x00C40A7A;   // cmp ebx, 0x12DE978 (the flags' end)
+constexpr uint32_t kWarpCountEnd = 0x00C40700;  // cmp esi, 0x12DE97C (the entities' end)
+const uint8_t kWarpListFinal[4] = {0x78, 0xE9, 0x2D, 0x01};
+const uint8_t kWarpListV100[4] = {0x30, 0xE9, 0x2D, 0x01};   // 0x12DE930: 14 entries
+const uint8_t kWarpCountFinal[4] = {0x7C, 0xE9, 0x2D, 0x01};
+const uint8_t kWarpCountV100[4] = {0x34, 0xE9, 0x2D, 0x01};  // 0x12DE934
+
 uint8_t* at(uint32_t a) { return reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(a)); }
 
 bool same(uint32_t a, const uint8_t* bytes, size_t n) {
@@ -111,11 +124,13 @@ int code_state() {
     count(same(kClassABlock, kClassAV100, sizeof(kClassAV100)), same(kClassABlock, kClassAFinal, sizeof(kClassAFinal)));
     count(same(kClassBFlip, kFlipV100, 1), same(kClassBFlip, kFlipFinal, 1));
     count(same(kClassBBlock, kClassBV100, sizeof(kClassBV100)), same(kClassBBlock, kClassBFinal, sizeof(kClassBFinal)));
+    count(same(kWarpListEnd, kWarpListV100, 4), same(kWarpListEnd, kWarpListFinal, 4));
+    count(same(kWarpCountEnd, kWarpCountV100, 4), same(kWarpCountEnd, kWarpCountFinal, 4));
     for (const Operand& o : kOperands) {
         const uint32_t now = safe_value<uint32_t>(o.insn + 4);
         count(now == reinterpret_cast<uintptr_t>(o.v100), now == o.original);
     }
-    const int total = 4 + kOperandCount;
+    const int total = 6 + kOperandCount;
     return on == total ? 1 : off == total ? 0 : -1;
 }
 
@@ -135,7 +150,9 @@ bool code(bool on) {
         bool ok = (same(kClassAFlip, kFlipV100, 1) || same(kClassAFlip, kFlipFinal, 1)) &&
                   (same(kClassABlock, kClassAV100, 52) || same(kClassABlock, kClassAFinal, 52)) &&
                   (same(kClassBFlip, kFlipV100, 1) || same(kClassBFlip, kFlipFinal, 1)) &&
-                  (same(kClassBBlock, kClassBV100, 58) || same(kClassBBlock, kClassBFinal, 58));
+                  (same(kClassBBlock, kClassBV100, 58) || same(kClassBBlock, kClassBFinal, 58)) &&
+                  (same(kWarpListEnd, kWarpListV100, 4) || same(kWarpListEnd, kWarpListFinal, 4)) &&
+                  (same(kWarpCountEnd, kWarpCountV100, 4) || same(kWarpCountEnd, kWarpCountFinal, 4));
         for (const Operand& o : kOperands) {
             const uint32_t now = safe_value<uint32_t>(o.insn + 4);
             ok = ok && (now == reinterpret_cast<uintptr_t>(o.v100) || now == o.original);
@@ -147,17 +164,65 @@ bool code(bool on) {
         }
     }
     static uint32_t operand_bytes[kOperandCount];
-    LiveWrite w[4 + kOperandCount];
+    LiveWrite w[6 + kOperandCount];
     int n = 0;
     w[n++] = {at(kClassAFlip), on ? kFlipV100 : kFlipFinal, 1};
     w[n++] = {at(kClassABlock), on ? kClassAV100 : kClassAFinal, sizeof(kClassAV100)};
     w[n++] = {at(kClassBFlip), on ? kFlipV100 : kFlipFinal, 1};
     w[n++] = {at(kClassBBlock), on ? kClassBV100 : kClassBFinal, sizeof(kClassBV100)};
+    w[n++] = {at(kWarpListEnd), on ? kWarpListV100 : kWarpListFinal, 4};
+    w[n++] = {at(kWarpCountEnd), on ? kWarpCountV100 : kWarpCountFinal, 4};
     for (int i = 0; i < kOperandCount; ++i) {
         operand_bytes[i] = on ? static_cast<uint32_t>(reinterpret_cast<uintptr_t>(kOperands[i].v100)) : kOperands[i].original;
         w[n++] = {at(kOperands[i].insn + 4), reinterpret_cast<const uint8_t*>(&operand_bytes[i]), 4};
     }
     return live_patch(w, n, "Dark Souls 1.0");
+}
+
+// ---------------------------------------------------------------- map events
+// The EMEVD dispatcher (0xBC3AB0, the event in eax) has one caller, the event update 0xBBF3B0, at 0xBBF468: that call
+// goes through ours, which runs the 1.0 rules' swap around it (v100::event_pre/event_post). Prepare to Co-op hooks the
+// dispatcher's own first bytes, so the two stand one inside the other. FrpgEventIns: +0x28 the id, +0x74 the script's
+// holder (its +4 the file), +0x78 the instruction, +0x7C the arguments with the parameters put in (made by 0xBC3D50
+// when the event moves on to a line, freed when it leaves it; the args getter 0x528B30 takes them before the file's).
+constexpr uint32_t kDispatchCall = 0x00BBF468;
+constexpr uint32_t kDispatch = 0x00BC3AB0;
+uint32_t g_dispatch = kDispatch;
+
+void __stdcall dispatch_pre(uint32_t ev) { v100::event_pre(ev); }
+void __stdcall dispatch_post() { v100::event_post(); }
+
+__declspec(naked) void hk_dispatch() {
+    __asm {
+        pushad
+        push eax
+        call dispatch_pre
+        popad
+        call dword ptr [g_dispatch]
+        pushad
+        call dispatch_post
+        popad
+        ret
+    }
+}
+
+bool event_hook() {
+    uint8_t cur[5];
+    if (!safe_read(at(kDispatchCall), cur, 5) || cur[0] != 0xE8) {
+        LOG_ERROR("Dark Souls 1.0: no call at the event dispatcher's call site %08X (another build?)", kDispatchCall);
+        return false;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    if (kDispatchCall + 5 + rel != kDispatch) {
+        LOG_ERROR("Dark Souls 1.0: the event dispatcher's call goes elsewhere (%08X, another mod's hook?); no event rules",
+                  kDispatchCall + 5 + rel);
+        return false;
+    }
+    static int32_t to_ours = 0;
+    to_ours = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&hk_dispatch) - (kDispatchCall + 5));
+    LiveWrite w = {at(kDispatchCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    return live_patch(&w, 1, "Dark Souls 1.0 events");
 }
 
 }  // namespace
@@ -169,5 +234,11 @@ void v100game_install(bool own) {
     ops.param_file = param_file;
     ops.code = code;
     ops.code_state = code_state;
+    ops.events.id = 0x28;
+    ops.events.instr = 0x78;
+    ops.events.args = 0x7C;
+    ops.events.holder = 0x74;
+    ops.events.holder_file = 0x4;
+    ops.event_hook = event_hook;
     v100::install(ops, own);
 }
