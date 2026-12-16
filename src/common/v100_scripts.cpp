@@ -70,6 +70,20 @@ struct LuaCopy {
 LuaCopy g_lua[kChunks];
 std::mutex g_lua_lock;
 std::atomic<int> g_lua_told[kChunks];
+std::atomic<int> g_lua_selftest{0};
+
+// NAME's first characters, readable or not.
+void name_copy(const char* name, char* out, size_t n) {
+    out[0] = 0;
+    if (!name) return;
+    __try {
+        size_t i = 0;
+        for (; i + 1 < n && name[i]; ++i) out[i] = name[i];
+        out[i] = 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out[0] = 0;
+    }
+}
 
 // NAME as the game gives it ("537000_battle", or with a path, a '@', an extension): its base name is WANT.
 bool lua_name_is(const char* name, const char* want) {
@@ -308,6 +322,16 @@ int lua_swap(int i, int g, const char* name, const uint8_t** buf, size_t* size, 
 void lua_chunk(const char* name, const uint8_t** buf, size_t* size, LuaTest test, void* ctx) {
     if (!buf || !size || !*buf) return;
     const int g = game();
+    // Once: the first chunk through the hook while the rules are wanted, as the game gave it, loaded once more by the
+    // test (it shows the hook reads the game's arguments and the test works in this game, before a script of ours).
+    if (g_lua_selftest.load(std::memory_order_relaxed) == 0 && wanted() && g_lua_selftest.exchange(1) == 0) {
+        char seen[48];
+        name_copy(name, seen, sizeof(seen));
+        int code = 0;
+        const int v = test ? test(ctx, *buf, *size, name, &code) : -1;
+        LOG_INFO("Dark Souls 1.0: AI scripts: the first chunk through the hook: %s (%zu bytes); a test load of it: %s (%d)",
+                 seen[0] ? seen : "(no name)", *size, v == 1 ? "taken" : v == 0 ? "refused" : "not possible here", code);
+    }
     for (int i = 0; i < kChunks; ++i) {
         const V100LuaChunk& c = kV100LuaChunks[i];
         // By its name; or, a name we do not know, by its size (and its words, below).
