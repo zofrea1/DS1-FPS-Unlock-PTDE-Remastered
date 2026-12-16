@@ -3,8 +3,7 @@
 // decoded equal to 1.0's). The edits only: places and values. Do not edit by hand.
 
 // c0000.anibnd's TAE copies: item, TAE, place in the copy (Prepare to Die Edition, Remastered), final u32, 1.0 u32.
-// Items 1-3: an event's start or end time (a float); item 5: a cancel flag event's FlagType (0: do nothing).
-// Items: 1, 2.
+// Items 1, 2: an event's start or end time (a float).
 static const V100PlayerTae kV100PlayerTae[] = {
     {1, 25, {0x0A058, 0x0A058}, 0x3F2AAAAB, 0x3F088889},  // a25 4000 ev 8 start
     {1, 25, {0x0A05C, 0x0A05C}, 0x40422222, 0x4039999A},  // a25 4000 ev 8 end

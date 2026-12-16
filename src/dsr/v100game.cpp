@@ -554,7 +554,7 @@ bool lua_hook() {
         const uint64_t back = reinterpret_cast<uint64_t>(rva(kLuaLoad + 9));
         std::memcpy(code + 15, &pre, 8);
         std::memcpy(code + sizeof(code) - 8, &back, 8);
-        static_assert(sizeof(code) <= 0x80, "the stub fits its place on the page");
+        static_assert(sizeof(code) <= 0x40, "the stub fits its place on the page (the events' frame stub is at +0x140)");
         std::memcpy(stub, code, sizeof(code));
         FlushInstructionCache(GetCurrentProcess(), stub, sizeof(code));
         g_lua_stub = stub;
