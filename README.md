@@ -11,7 +11,7 @@ Looking for quality-of-life features in Prepare to Die Edition? [DSfix 3.0](http
 | | Remastered | Prepare to Die Edition |
 | --- | --- | --- |
 | Native frame rate | 60 | 30 |
-| Download (release `v3.7.0`) | `DS1-FPS-Unlock-v3.7.0-REMASTERED-DX11.zip` | `DS1-FPS-Unlock-v3.7.0-PTDE-DX9.zip` |
+| Download (release `v3.8.0`) | `DS1-FPS-Unlock-v3.8.0-REMASTERED-DX11.zip` | `DS1-FPS-Unlock-v3.8.0-PTDE-DX9.zip` |
 | Files | `dinput8.dll`, `DSR-FPS-Unlock.ini` | `xinput1_3.dll`, `PTDE-FPS-Unlock.ini`, `dxvk_d3d9.dll` (DXVK) |
 | Install next to | `DarkSoulsRemastered.exe` | `DARKSOULS.exe` |
 | Architecture | 64-bit | 32-bit |
@@ -277,7 +277,8 @@ An in-game page with the settings you may want to change while playing: press **
 - **Display**: the frame rate cap, the fullscreen refresh rate, borderless fullscreen, the HUD size and the size of the marks over the world, the mouse pointer.
 - **Picture**: depth of field strength, anti-aliasing (off, 2x, 4x, 8x or the game's option; off and on at once), smooth foliage edges, texture filtering, shadow detail, supersampling, colour precision, 10-bit output, swaying foliage, NPCs' feet on the ground.
 - **Draw distance**: map pieces (the game's, adjacent, adjacent+, all), the objects of nearby rooms, the detail and effect distances.
-- **Co-op** (Prepare to Co-op Edition): the password (typed on the keyboard, shown as dots), players in a session, invaders, the invasion cooldown, the health bars over players, players' feet on the ground, Crimson Blossoms, Bloody Mary, enemies scaled by nearby players, network updates, shared drops.
+- **Game rules**: [Dark Souls 1.0](#dark-souls-10) (at once). Not shown with Prepare to Co-op, which has the row on its Co-op page.
+- **Co-op** (Prepare to Co-op Edition): who can join, the password (typed on the keyboard, shown as dots), players in a session, Dark Souls 1.0, Crimson Blossoms, Bloody Mary, the invasion settings, enemies scaled by nearby players, shared drops, the health bars over players, players' feet on the ground, network updates.
 
 Each change is written to the INI at once (only the value on that setting's line changes). The page says when a row applies: at once (the frame rate cap, the HUD size, depth of field, smooth foliage edges, the draw distance rows), after a restart of the game (the rest), or, for the co-op rows, at once when no session runs and otherwise when the current one ends. The fixes, speed-ups and diagnostics stay in the INI only. `SettingsMenu = false` turns the page off; in Remastered it then also leaves the game's DXGI factory and swap chain alone, for an overlay that does not get on with the page.
 
@@ -287,8 +288,31 @@ Each change is written to the INI at once (only the value on that setting's line
 - **Frame rate**: the frame rate cap (at once), real time when the frame rate dips (`VariableFrameTime`, at once), menu presses counted once, standing up from a stuck bonfire, starting offline, skipping the start-up logos.
 - **Movement**: for each movement switch, the original game's feel or Remastered's: lock-on turn speed, sliding off a slope, walls and corners, ground that drops away, step height, momentum in the air, feet on stairs and slopes, slides, stick timing.
 - **Timing**: the same for the HUD bars, poison and other effects, scripted waits, crawling and repeating attacks, heat haze, swaying particles and trails (the last three also Auto: the original game's with the PTDE effects mod installed).
+- **Game rules**: [Dark Souls 1.0](#dark-souls-10), which keeps the game offline while it is on (at once in a game started offline, else at the next start).
 
 All of them apply at once except menu presses, the bonfire, stick timing, heat haze and trails (after a restart) and starting offline and the logos (at the next start). Changing the cap while the game runs keeps the frame pacer's clock continuous (before, a lower cap set the clock back by every frame the higher one had run ahead, and the game waited that long). The page is drawn in the swap chain's Present with Direct3D 11 (every piece of state it touches is put back); the controller is read through the game's own XInput import, the keyboard through its DirectInput keyboard and its user32 key reads, and while the page is open the game gets none of them.
+## Dark Souls 1.0
+
+The true Dark Souls starts here. `DarkSouls10` (3.8.0, off by default; FPS Unlock Settings, Game rules page) puts back the game's rules as they were on its first release, the 1.00 disc, before every patch. They were worked out from the first release's own data and code, not from the patch notes, and both games get the same rules. Nothing from the disc is shipped: the mod carries its own tables of the values that differ and applies them in memory. Its bugs and data mistakes stay fixed.
+
+What comes back:
+
+- **Fewer souls and almost no free humanity.** About 140 kinds of enemy pay less, typically 60% of the final game's, and the Catacombs' skeletons, ghosts and slimes pay nothing. Bosses pay smaller bonuses (the Bell Gargoyles 1,500 souls instead of 10,000) and give no Humanity, Twin Humanities or Homeward Bone. The humanity counted from kills comes far more rarely.
+- **Tougher, more aggressive enemies.** More HP on 42 kinds and more poise on 66. 26 kinds of enemy, every Hollow among them, walk toward you when they notice you. The Capra Demons by the Demon Ruins bonfire and the Bounding Demons of the Lost Izalith lava field start fighting from much farther away, the Bounding Demons all attack at once, and the demons the patch moved away stand where they stood.
+- **1.0's weapons and spells.** Elemental weapons are stronger, the stat-scaling infusions and most boss weapons weaker. Force breaks guards; Iron Flesh, Magic Shield, the soul spears and Tranquil Walk are stronger, Firestorm and the Lightning Spears weaker. 1.0's upgrade paths are back, Grant hits for 125, and two-handed greatswords and great axes recover from their R1 sooner.
+- **Harsher rules.** Each new curse halves your maximum HP again, down to about 6%. Absolution costs 2,000 souls a level, and the Warriors of Sunlight ask for 50.
+- **Thinner shops and drops.** No arrows, bolts or titanite shards from the merchants, Andre or the Giant Blacksmith, no shop for Vamos, and none of the items the patches added to the shops (Oswald's Indictment keeps the final game's price, 200). Drops are rarer and luck counts for more of them. The drops of crystal lizards, tails, Black Knights and Gargoyles land on the ground, where they can be lost.
+- **Less to carry.** The equip load is Endurance + 34, and the roll's weight classes change at exactly 25%, 50% and 100%. The item discovery that humanity gives rises more slowly.
+- **Bosses and the world.** Gwyn turns faster and never pauses to circle, the Four Kings come every 30 seconds with a dark blast that cannot be blocked, Seath gives you 45 seconds before his capture, and the Hellkite strafes the Undead Burg bridge from the start. Firelink Shrine's bonfire is fully kindled once the Lord Souls are placed, without Anastacia's prayer. Six bonfires cannot be warped to, leaving the Painted World puts you in front of its painting, the Chaos Servant's door opens only to its covenant from either side, the Painted World's undead dragon stays awake once woken, and the Sen's Fortress firebomb giant aims at its target.
+
+What stays as in the final game: 1.0's bugs and data mistakes, and Homing Soulmass, walking while casting, the guard (the parry while blocking and the rest), the parry's timing, the Mimic's grab, Frampt's and Kaathe's 100 souls an item, Shiva's group, hollow invasions, the Gravelord phantoms' timer, a covenant leader's kill giving sin, and the host's share of a boss's souls with the Cracked Red Eye Orb. Level-up costs are the same in both games: 1.0 runs the same formula. Prepare to Co-op's [docs/DARK-SOULS-1.0.md](https://github.com/zofrea1/DS1-Prepare-to-Coop-PTDE-Remastered/blob/main/docs/DARK-SOULS-1.0.md) has the whole comparison, area by area, with what was kept or restored and why.
+
+**Switch while playing.** The row applies at once. Enemies already loaded keep their rules until the next load screen. An event that already waits behind one of the rules' conditions (the Chaos Servant's door, the Hellkite, Firelink's bonfire) starts over under the new rules, without the game counting it as done. A shop shows its new list the next time you talk to its keeper, and what you bought stays bought.
+
+**Remastered keeps the game offline while it is on**, so the 1.0 rules never meet FromSoftware's servers: the game starts offline, and the title menu's Log In keeps it offline. Turned on in a game that went online, the rules come in at the next start, which is offline. Beside PvP Overhaul the game's own Launch setting decides, and the rules wait for a run that starts offline.
+
+**With [Prepare to Co-op](https://github.com/zofrea1/DS1-Prepare-to-Coop-PTDE-Remastered#dark-souls-10)** the setting is a row of its Co-op page instead, and the host decides for everyone in their world.
+
 ## Languages
 
 The mod's in-game text (FPS Unlock Settings and its messages) is shown in the game's language: French, German, Italian, Spanish (Spain and Latin America), Brazilian Portuguese, Polish, Russian, Japanese, Korean, Traditional and Simplified Chinese, with English for anything else. The translations are inside the DLL, so there is nothing more to install; game terms follow each language's official Dark Souls text. `Language` in the INI names a language other than the game's (`fr`, `de`, `it`, `es`, `es-419`, `pt-BR`, `pl`, `ru`, `ja`, `ko`, `zh-TW`, `zh-CN`, `en`; `auto` is the game's). A named language is used for the settings page and its hint line, which the mod draws with a Windows font. Text shown in the game's own boxes stays in the game's language, because the game's font has no letters for most other languages; the two Spanish ones, and Brazilian Portuguese on the English Prepare to Die Edition, share their letters and are used there too (3.4.1).
