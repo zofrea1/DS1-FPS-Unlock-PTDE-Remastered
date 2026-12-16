@@ -306,8 +306,9 @@ const SettingsMenuRow kDistance[] = {
 // Dark Souls 1.0 (src/common/v100.h). Prepare to Co-op's build has the row on its Co-op page instead (the host decides).
 const SettingsMenuChoice kRulesChoice[] = {{"false", L"Off (the final game)"}, {"true", L"On"}};
 const SettingsMenuRow kRules[] = {
-    {"DarkSouls10", L"Dark Souls 1.0", L"The game's rules as they were on its first release, before any patch: enemy souls, toughness and AI, "
-     L"weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed.", kRulesChoice,
+    {"DarkSouls10", L"Dark Souls 1.0", L"The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, "
+     L"toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes "
+     L"stay fixed.", kRulesChoice,
      _countof(kRulesChoice), apply_v100, false,
      L"Applies at once; enemies already loaded keep theirs until the next load screen", "false"},
 };

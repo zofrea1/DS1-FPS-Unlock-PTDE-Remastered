@@ -92,8 +92,9 @@ const SettingsMenuChoice kFeel[] = {{"true", L"The original game's"}, {"false", 
 // Dark Souls 1.0 (src/common/v100.h). Prepare to Co-op's build has the row on its Co-op page instead (the host decides).
 const SettingsMenuChoice kRulesChoice[] = {{"false", L"Off (the final game)"}, {"true", L"On (offline)"}};
 const SettingsMenuRow kRules[] = {
-    {"DarkSouls10", L"Dark Souls 1.0", L"The game's rules as they were on its first release, before any patch: enemy souls, toughness and AI, "
-     L"weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed. "
+    {"DarkSouls10", L"Dark Souls 1.0", L"The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, "
+     L"toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes "
+     L"stay fixed. "
      L"The game plays offline while it is on.", kRulesChoice,
      _countof(kRulesChoice), apply_v100, false,
      L"Applies at once in a game started offline; else at the next start, which is offline", "false"},
