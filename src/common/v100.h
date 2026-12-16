@@ -54,10 +54,13 @@ struct GameOps {
         uint32_t slot = 0;
         uint32_t next = 0;
     } events;
-    // Restarts the event ID in SLOT of MANAGER, as a script's Set Event State (2003[08], Restart) does: the game's own
-    // call. Only on the main thread, from events_frame. False when it is not there or the call's bytes are not the
-    // game's. Null: no restarts in this game.
-    bool (*event_restart)(uintptr_t manager, int32_t id, int32_t slot) = nullptr;
+    // Restarts EV (an event of the manager's lists, ID its id) as a script's Set Event State (2003[08], Restart) does
+    // once it has found it: the event's finish (restart) and a step to its first line, the game's own calls. Its done
+    // mark is left out: every finish sets the flag "id + slot" (for the Chaos Servant door that is the door's open
+    // flag, and Prepare to Co-op shares a door's end flag with the others), so the slot reads -1 for the finish's
+    // length, as the game's done mark skips an event without one. Only on the main thread, from events_frame. False
+    // when the event is not of the game's event class or the routines' bytes are not the game's. Null: no restarts.
+    bool (*event_restart)(uintptr_t ev, int32_t id) = nullptr;
     // Puts this game's hook on the events' frame (the one call that updates every event once a frame): it calls
     // events_frame with the event manager before the update. Puts it back when the game's protection restored the
     // call; true while it is in. Called with event_hook, and again at each switch. Null: no restarts in this game.

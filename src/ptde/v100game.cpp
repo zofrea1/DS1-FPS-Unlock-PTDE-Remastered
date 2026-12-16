@@ -225,18 +225,63 @@ bool event_hook() {
     return live_patch(&w, 1, "Dark Souls 1.0 events");
 }
 
-// Set Event State's call (2003[08], 0xBC1DD5): 0xF9D9A0, ecx the event manager (FrpgEventIns+0x24), edx the slot, then
-// the id and 1 to restart (0 to end) on the stack; ret 8, al found. It finds the event in the manager's two lists (+0,
-// +4; FrpgEventIns+0x4C the next, +0x28 the id, +0x2C the slot), restarts it (its vtable +0x14) and steps it to its
-// first line. Called from v100::events_frame, on the main thread before the events' update.
-constexpr uint32_t kSetEventState = 0x00F9D9A0;
-constexpr uint8_t kSetEventStateHead[] = {0x53, 0x56, 0x8B, 0x74, 0x24, 0x0C, 0x32, 0xDB};
-using SetEventStateFn = bool(__fastcall*)(uint32_t manager, int32_t slot, int32_t id, int32_t restart);
+// Set Event State (2003[08], 0xBC1DD5 -> 0xF9D9A0: ecx the event manager, edx the slot, then the id and 1 to restart)
+// finds the event in the manager's two lists (+0, +4; FrpgEventIns+0x4C the next, +0x28 the id, +0x2C the slot), then
+// calls its finish (vtable +0x14, 0x528C50: thiscall, push 1 to restart), its iterator (vtable +0xC, 0xAFEDA0: ev+0x60)
+// and the step to the first line (0xBC3D50: esi the iterator, push a scratch pointer; ret 4). We make those three
+// calls on the event we found. The finish's done mark (0xBBEEB0: the flag "id + slot" set straight in the store, on a
+// restart too) skips an event whose slot is below 0, and so does Prepare to Co-op's hook on it, which shares a door's
+// end flag: the slot reads -1 for the finish's length. Called from v100::events_frame, on the main thread before the
+// events' update.
+constexpr uint32_t kEventVtable = 0x011DCDA8;
+constexpr uint32_t kEventFinish = 0x00528C50;
+constexpr uint8_t kEventFinishHead[] = {0x80, 0x7C, 0x24, 0x04, 0x00, 0x56, 0x8B, 0xF1};
+constexpr uint32_t kEventIterator = 0x00AFEDA0;
+constexpr uint8_t kEventIteratorHead[] = {0x8D, 0x41, 0x60, 0xC3};
+constexpr uint32_t kEventStep = 0x00BC3D50;
+constexpr uint8_t kEventStepHead[] = {0x83, 0xEC, 0x0C, 0x8B, 0x46, 0x20, 0x53, 0x33};
+constexpr uint32_t kEventSlot = 0x2C;
 
-bool event_restart(uintptr_t manager, int32_t id, int32_t slot) {
-    if (!manager || !same(kSetEventState, kSetEventStateHead, sizeof(kSetEventStateHead))) return false;
-    return reinterpret_cast<SetEventStateFn>(static_cast<uintptr_t>(kSetEventState))(static_cast<uint32_t>(manager),
-                                                                                       slot, id, 1);
+bool event_restart(uintptr_t ev, int32_t id) {
+    if (!ev || safe_value<uint32_t>(ev) != kEventVtable ||
+        safe_value<uint32_t>(kEventVtable + 0x14) != kEventFinish ||
+        safe_value<uint32_t>(kEventVtable + 0xC) != kEventIterator ||
+        !same(kEventFinish, kEventFinishHead, sizeof(kEventFinishHead)) ||
+        !same(kEventIterator, kEventIteratorHead, sizeof(kEventIteratorHead)) ||
+        !same(kEventStep, kEventStepHead, sizeof(kEventStepHead))) {
+        return false;
+    }
+    const uint32_t e = static_cast<uint32_t>(ev);
+    int16_t* slot = reinterpret_cast<int16_t*>(ev + kEventSlot);
+    const int16_t was = *slot;
+    *slot = -1;
+    __asm {
+        mov ecx, e
+        push 1
+        mov eax, kEventFinish
+        call eax
+    }
+    *slot = was;
+    uint32_t it = 0;
+    __asm {
+        mov ecx, e
+        mov eax, kEventIterator
+        call eax
+        mov it, eax
+    }
+    if (it) {
+        int32_t scratch = id;  // Set Event State hands the step its own argument's place
+        __asm {
+            push esi
+            lea eax, scratch
+            push eax
+            mov esi, it
+            mov eax, kEventStep
+            call eax
+            pop esi
+        }
+    }
+    return true;
 }
 
 // The events' frame (0xF9EA20, cdecl, the frame time on the stack) updates every event of the event manager

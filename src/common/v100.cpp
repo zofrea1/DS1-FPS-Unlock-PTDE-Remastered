@@ -624,8 +624,8 @@ bool safe_line(uintptr_t ev, int32_t* bank, int32_t* id, uint32_t* len, uint8_t*
     return safe_read(from, args, *len);
 }
 
-// EV (an event of MANAGER's lists, R's) is restarted if it waits where it stands while it waits behind its rules.
-void restart_one(uintptr_t manager, uintptr_t ev, const V100EventRestart& r, int to) {
+// EV (an event of the manager's lists, R's) is restarted if it waits where it stands while it waits behind its rules.
+void restart_one(uintptr_t ev, const V100EventRestart& r, int to) {
     const GameOps::EventLayout& L = g_ops.events;
     if (g_depth != 0) {  // the frame comes before the events' update: no step runs; never inside one
         LOG_INFO("Dark Souls 1.0: event %d (%s): an event step runs now: left as it is", r.event, r.what);
@@ -653,10 +653,10 @@ void restart_one(uintptr_t manager, uintptr_t ev, const V100EventRestart& r, int
         }
     }
     const int16_t slot = safe_value<int16_t>(ev + L.slot);
-    const bool ok = g_ops.event_restart(manager, r.event, slot);
+    const bool ok = g_ops.event_restart(ev, r.event);
     LOG_INFO("Dark Souls 1.0: event %d (%s, slot %d) waited behind its rules: %s", r.event, r.what, slot,
              ok ? (to ? "restarted, it reads the 1.0 rules now" : "restarted, it reads the final game's rules now")
-                : "the game's restart refused it (left as it is)");
+                : "not the game's event class or routines (left as it is)");
 }
 
 // The first frame after a switch: the manager's two lists looked through once.
@@ -672,7 +672,7 @@ void restart_waiting(uintptr_t manager) {
             for (const V100EventRestart& r : kV100EventRestarts) {
                 if (r.event != id) continue;
                 ++found;
-                restart_one(manager, p, r, to);
+                restart_one(p, r, to);
             }
             p = next;
         }

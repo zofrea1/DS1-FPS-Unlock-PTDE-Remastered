@@ -322,17 +322,43 @@ bool event_hook() {
     return true;
 }
 
-// Set Event State's call (2003[08], 0x7D0C29): 0x7CB090(rcx the event manager (FrpgEventIns+0x28), edx the id, r8d the
-// slot, r9b 1 to restart); al found. It finds the event in the manager's two lists (+0, +8; FrpgEventIns+0x68 the
-// next, +0x30 the id, +0x34 the slot), restarts it (its vtable +0x28) and steps it to its first line (PTDE 0xF9D9A0).
+// Set Event State (2003[08], 0x7D0C29 -> 0x7CB090: rcx the event manager, edx the id, r8d the slot, r9b 1 to restart)
+// finds the event in the manager's two lists (+0, +8; FrpgEventIns+0x68 the next, +0x30 the id, +0x34 the slot), then
+// calls its finish (vtable +0x28, 0x7D4230: rcx the event, dl 1 to restart), its iterator (vtable +0x18, 0x7D4B80:
+// ev+0x80) and the step to the first line (0x811610: rcx the iterator, rdx a scratch pointer); PTDE 0xF9D9A0. We make
+// those three calls on the event we found. The finish's done mark (the flag "id + slot" through the flag setter
+// 0x4F5780, on a restart too) skips an event whose slot is below 0: the slot reads -1 for the finish's length.
 // Called from v100::events_frame, on the main thread before the events' update.
-constexpr uint32_t kSetEventState = 0x7CB090;
-constexpr uint8_t kSetEventStateHead[] = {0x48, 0x83, 0xEC, 0x28, 0x85, 0xD2, 0x0F, 0x88};
-using SetEventStateFn = bool (*)(uintptr_t manager, int32_t id, int32_t slot, bool restart);
+constexpr uint32_t kEventVtable = 0x13FABF8;
+constexpr uint32_t kEventFinish = 0x7D4230;
+constexpr uint8_t kEventFinishHead[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x33, 0xDB};
+constexpr uint32_t kEventIterator = 0x7D4B80;
+constexpr uint8_t kEventIteratorHead[] = {0x48, 0x8D, 0x81, 0x80, 0x00, 0x00, 0x00, 0xC3};
+constexpr uint32_t kEventStep = 0x811610;
+constexpr uint8_t kEventStepHead[] = {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18};
+constexpr uint32_t kEventSlot = 0x34;
 
-bool event_restart(uintptr_t manager, int32_t id, int32_t slot) {
-    if (!manager || !same(rva(kSetEventState), kSetEventStateHead, sizeof(kSetEventStateHead))) return false;
-    return reinterpret_cast<SetEventStateFn>(rva(kSetEventState))(manager, id, slot, true);
+bool event_restart(uintptr_t ev, int32_t id) {
+    const uintptr_t vt = reinterpret_cast<uintptr_t>(rva(kEventVtable));
+    if (!ev || safe_value<uintptr_t>(ev) != vt ||
+        safe_value<uintptr_t>(vt + 0x28) != reinterpret_cast<uintptr_t>(rva(kEventFinish)) ||
+        safe_value<uintptr_t>(vt + 0x18) != reinterpret_cast<uintptr_t>(rva(kEventIterator)) ||
+        !same(rva(kEventFinish), kEventFinishHead, sizeof(kEventFinishHead)) ||
+        !same(rva(kEventIterator), kEventIteratorHead, sizeof(kEventIteratorHead)) ||
+        !same(rva(kEventStep), kEventStepHead, sizeof(kEventStepHead))) {
+        return false;
+    }
+    int16_t* slot = reinterpret_cast<int16_t*>(ev + kEventSlot);
+    const int16_t was = *slot;
+    *slot = -1;
+    reinterpret_cast<void (*)(uintptr_t, bool)>(rva(kEventFinish))(ev, true);
+    *slot = was;
+    const uintptr_t it = reinterpret_cast<uintptr_t (*)(uintptr_t)>(rva(kEventIterator))(ev);
+    if (it) {
+        uint64_t scratch = static_cast<uint32_t>(id);  // Set Event State hands the step a place of its own frame
+        reinterpret_cast<void (*)(uintptr_t, uint64_t*)>(rva(kEventStep))(it, &scratch);
+    }
+    return true;
 }
 
 // The events' update (0x7CAC90: rcx the event manager ([0x1C8ADC0]), xmm1 the frame time; PTDE 0xF9DBA0) adds the
