@@ -321,6 +321,19 @@ bool event_hook() {
     return true;
 }
 
+// Set Event State's call (2003[08], 0x7D0C29): 0x7CB090(rcx the event manager (FrpgEventIns+0x28), edx the id, r8d the
+// slot, r9b 1 to restart); al found. It finds the event in the manager's two lists (+0, +8; FrpgEventIns+0x68 the
+// next, +0x30 the id, +0x34 the slot), restarts it (its vtable +0x28) and steps it to its first line (PTDE 0xF9D9A0).
+// Called from event_pre, inside an event's step on the main thread, as the scripts' own instruction is.
+constexpr uint32_t kSetEventState = 0x7CB090;
+constexpr uint8_t kSetEventStateHead[] = {0x48, 0x83, 0xEC, 0x28, 0x85, 0xD2, 0x0F, 0x88};
+using SetEventStateFn = bool (*)(uintptr_t manager, int32_t id, int32_t slot, bool restart);
+
+bool event_restart(uintptr_t manager, int32_t id, int32_t slot) {
+    if (!manager || !same(rva(kSetEventState), kSetEventStateHead, sizeof(kSetEventStateHead))) return false;
+    return reinterpret_cast<SetEventStateFn>(rva(kSetEventState))(manager, id, slot, true);
+}
+
 // ---------------------------------------------------------------- maps' layout
 // The MSB loader (0x51E040: rcx the MsbResCap, rdx the file bytes, r8 the size; PTDE 0xD24460) has one caller,
 // 0x51D9C0, at 0x51DA3C, reached only when the map is not resident already. That call goes through ours, which hands
@@ -633,6 +646,10 @@ void v100game_install(bool own) {
     ops.events.args = 0xB8;
     ops.events.holder = 0xA8;
     ops.events.holder_file = 0x8;
+    ops.events.slot = 0x34;
+    ops.events.manager = 0x28;
+    ops.events.next = 0x68;
+    ops.event_restart = event_restart;
     ops.event_hook = event_hook;
     ops.msb_hook = msb_hook;
     ops.lua_hook = lua_hook;

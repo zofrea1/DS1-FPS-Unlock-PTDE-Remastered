@@ -225,6 +225,20 @@ bool event_hook() {
     return live_patch(&w, 1, "Dark Souls 1.0 events");
 }
 
+// Set Event State's call (2003[08], 0xBC1DD5): 0xF9D9A0, ecx the event manager (FrpgEventIns+0x24), edx the slot, then
+// the id and 1 to restart (0 to end) on the stack; ret 8, al found. It finds the event in the manager's two lists (+0,
+// +4; FrpgEventIns+0x4C the next, +0x28 the id, +0x2C the slot), restarts it (its vtable +0x14) and steps it to its
+// first line. Called from event_pre, inside an event's step on the main thread, as the scripts' own instruction is.
+constexpr uint32_t kSetEventState = 0x00F9D9A0;
+constexpr uint8_t kSetEventStateHead[] = {0x53, 0x56, 0x8B, 0x74, 0x24, 0x0C, 0x32, 0xDB};
+using SetEventStateFn = bool(__fastcall*)(uint32_t manager, int32_t slot, int32_t id, int32_t restart);
+
+bool event_restart(uintptr_t manager, int32_t id, int32_t slot) {
+    if (!manager || !same(kSetEventState, kSetEventStateHead, sizeof(kSetEventStateHead))) return false;
+    return reinterpret_cast<SetEventStateFn>(static_cast<uintptr_t>(kSetEventState))(static_cast<uint32_t>(manager),
+                                                                                       slot, id, 1);
+}
+
 // ---------------------------------------------------------------- maps' layout
 // The MSB loader (0xD24460: ecx the size, then the MsbResCap and the file bytes on the stack; it cleans 8) has one
 // caller, 0xD25720, at 0xD257A3, reached only when the map is not resident already. That call goes through ours, which
@@ -496,6 +510,10 @@ void v100game_install(bool own) {
     ops.events.args = 0x7C;
     ops.events.holder = 0x74;
     ops.events.holder_file = 0x4;
+    ops.events.slot = 0x2C;
+    ops.events.manager = 0x24;
+    ops.events.next = 0x4C;
+    ops.event_restart = event_restart;
     ops.event_hook = event_hook;
     ops.msb_hook = msb_hook;
     ops.lua_hook = lua_hook;

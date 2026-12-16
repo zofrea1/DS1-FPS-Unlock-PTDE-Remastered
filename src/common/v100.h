@@ -43,14 +43,22 @@ struct GameOps {
     // Map events (FrpgEventIns): where an event keeps its id (int), the instruction that runs (a pointer to its record
     // in the script file: bank, id, the arguments' length and offset), those arguments with the event's parameters
     // put in (a pointer, null when it has none: then the script file's, [holder] + holder_file -> the file, whose
-    // +0x44 is where the arguments start).
+    // +0x44 is where the arguments start). Its slot (a short), the event manager it belongs to (the manager keeps its
+    // events in two lists, at its +0 and the pointer after, linked by `next`).
     struct EventLayout {
         uint32_t id = 0;
         uint32_t instr = 0;
         uint32_t args = 0;
         uint32_t holder = 0;
         uint32_t holder_file = 0;
+        uint32_t slot = 0;
+        uint32_t manager = 0;
+        uint32_t next = 0;
     } events;
+    // Restarts the event ID in SLOT of MANAGER, as a script's Set Event State (2003[08], Restart) does: the game's own
+    // call. Only on the main thread from within an event's step (event_pre). False when it is not there or the call's
+    // bytes are not the game's. Null: no restarts in this game.
+    bool (*event_restart)(uintptr_t manager, int32_t id, int32_t slot) = nullptr;
     // Puts this game's hook on the event dispatcher (around its one call) unless a bundled mod's hook calls
     // event_pre/event_post. Called once, the first time the 1.0 rules apply. Null: no event rules in this game.
     bool (*event_hook)() = nullptr;
@@ -100,13 +108,16 @@ bool settled();
 // table, event rules and warp list. 3: the shops' rows, the maps' layout. 4: the AI and talk scripts. 5: the player's
 // actions. 6: the decisions of 2026-12-16 (the guard, walking while casting and Homing Soulmass final, Grant's 1.0
 // attack, every shop row final added hidden but Oswald's Indictment price, the Chaos Servant door's message from both
-// sides). 7: the missed parry final too.
-constexpr uint16_t kRulesVersion = 7;
+// sides). 7: the missed parry final too. 8: a switch restarts the events waiting behind a rule's conditions.
+constexpr uint16_t kRulesVersion = 8;
 
 // Map events: the dispatcher's hook calls these around each instruction an event runs (the game's main thread). While
 // the 1.0 rules apply, an instruction of v100_events.inc is swapped for that one step: the event points at our copy of
 // the instruction and our arguments, and back at the game's right after. Nothing of the script itself is written, so
-// a switch takes effect at the next instruction.
+// a switch takes effect at the next instruction. The game reads an IF line once per run and keeps the conditions it
+// made while the event waits, so the events that wait behind a rule's conditions (the Chaos Servant door's two, the
+// Hellkite's two, Firelink's bonfire) are restarted by a switch, only while they stand at that wait (see
+// kV100EventRestarts): they read the rules again, as at a load.
 void event_pre(uintptr_t ev);
 void event_post();
 // The maps' layout (v100_msb.inc: the enemies the patches moved, the Four Kings' interval, the Crystal Cave hints):

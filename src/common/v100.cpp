@@ -55,11 +55,28 @@ struct V100EventRule {
     uint8_t needs;  // 1: only while the AI script hook is in (the firebomb giant's lanes)
     const char* what;
 };
+// An event a switch restarts while it waits behind a rule's conditions (rules version 8): the line it stands at while
+// it waits (the one after its MAIN condition), its first line (a start) and a blocker (length 0: none): an instruction
+// after whose run a second run of its first lines would change something, so the event is left until it starts again.
+struct V100EventRestart {
+    int32_t event;
+    int16_t bank, id;
+    uint8_t len;
+    uint8_t args[kEventArgsCap];
+    int16_t first_bank, first_id;
+    uint8_t first_len;
+    uint8_t first_args[kEventArgsCap];
+    int16_t block_bank, block_id;
+    uint8_t block_len;
+    uint8_t block_args[kEventArgsCap];
+    const char* what;
+};
 
 #include "v100_events.inc"
 
 static_assert(kV100EventArgsMax <= kEventArgsCap, "v100_events.inc: an instruction's arguments are longer than ours");
 constexpr int kEventRules = static_cast<int>(sizeof(kV100EventRules) / sizeof(kV100EventRules[0]));
+constexpr int kEventRestarts = static_cast<int>(sizeof(kV100EventRestarts) / sizeof(kV100EventRestarts[0]));
 
 GameOps g_ops;
 std::atomic<bool> g_installed{false};
@@ -96,15 +113,50 @@ std::atomic<uint32_t> g_event_swaps{0};
 // The (bank, id) pairs the rules swap: every other instruction is let through at once.
 uint32_t g_pairs[16];
 int g_pair_count = 0;
+// The same for the restarts' first lines and blockers (the events with a blocker are followed from their start).
+uint32_t g_track_pairs[8];
+int g_track_pair_count = 0;
+
+uint32_t pair_key(int bank, int id) { return static_cast<uint32_t>(bank) << 16 | static_cast<uint16_t>(id); }
+
+void add_pair(uint32_t* pairs, int* count, int cap, uint32_t key) {
+    for (int i = 0; i < *count; ++i) {
+        if (pairs[i] == key) return;
+    }
+    if (*count < cap) pairs[(*count)++] = key;
+}
 
 void note_pairs() {
-    for (const V100EventRule& r : kV100EventRules) {
-        const uint32_t key = static_cast<uint32_t>(r.bank) << 16 | static_cast<uint16_t>(r.id);
-        bool seen = false;
-        for (int i = 0; i < g_pair_count; ++i) seen |= g_pairs[i] == key;
-        if (!seen && g_pair_count < 16) g_pairs[g_pair_count++] = key;
+    for (const V100EventRule& r : kV100EventRules) add_pair(g_pairs, &g_pair_count, 16, pair_key(r.bank, r.id));
+    for (const V100EventRestart& r : kV100EventRestarts) {
+        if (!r.block_len) continue;
+        add_pair(g_track_pairs, &g_track_pair_count, 8, pair_key(r.first_bank, r.first_id));
+        add_pair(g_track_pairs, &g_track_pair_count, 8, pair_key(r.block_bank, r.block_id));
     }
 }
+
+// The restarts a switch asks for (rules version 8). The upkeep sets the deadline when the rules switch; the event
+// steps of the next few seconds (the main thread) look through each event manager they belong to once and restart the
+// events of kV100EventRestarts that wait where they stand. 0: none asked.
+std::atomic<uint64_t> g_restart_until{0};
+std::atomic<uint32_t> g_restart_serial{0};
+std::atomic<int> g_restart_to{0};  // the rules they read again: 1 the 1.0 rules, 0 the final game's
+constexpr uint64_t kRestartWindowMs = 3000;
+// Main thread only: the switch these managers were looked through for.
+uint32_t g_restart_seen = 0;
+uintptr_t g_restart_managers[8];
+int g_restart_manager_count = 0;
+// The events with a blocker, followed from their start (main thread only): started once their first line ran in our
+// sight, blocked once the blocker ran since. One not followed from its start is never restarted.
+struct Followed {
+    uintptr_t ev = 0;
+    bool started = false;
+    bool blocked = false;
+};
+Followed g_followed[8];
+int g_followed_next = 0;
+// The events whose step runs now, one per dispatch depth (a dispatch inside a dispatch): never restarted.
+uintptr_t g_running[kSwapDepth];
 
 // ---------------------------------------------------------------- the game's PARAM files
 // DS1's PARAM: +0x0A the row count (u16), +0x0C the type name, rows from +0x30 (id, data offset, name offset: 12 bytes
@@ -309,6 +361,12 @@ void apply(bool on, const File* files, const char* why) {
     if (g_ops.code) code_ok = g_ops.code(on);
     g_code_on.store(on && code_ok ? 1 : 0);
     g_applied.store(on ? 1 : 0);
+    // The events waiting behind a rule's conditions read them again (event_pre, the next event steps).
+    if (g_ops.event_restart && g_event_hook.load() == 1) {
+        g_restart_to.store(on ? 1 : 0);
+        g_restart_serial.fetch_add(1);
+        g_restart_until.store(GetTickCount64() + kRestartWindowMs);
+    }
     const int total = static_cast<int>(sizeof(kV100Values) / sizeof(kV100Values[0]));
     LOG_INFO("Dark Souls 1.0: %s (%s). The table's %d values: %d written, %d already so, %d left alone (neither the "
              "final nor the 1.0 value: another mod's), %d rows not in this game. Code (equip load, weight classes, item "
@@ -472,13 +530,193 @@ void swap_in(uintptr_t ev, int d, int r, uintptr_t instr, uintptr_t args) {
     }
 }
 
+// ---------------------------------------------------------------- restarts after a switch (rules version 8)
+bool same_line(int32_t bank, int32_t id, uint32_t len, const uint8_t* args, int16_t rb, int16_t ri, uint8_t rl,
+               const uint8_t* ra) {
+    return bank == rb && id == ri && len == rl && std::memcmp(args, ra, rl) == 0;
+}
+
+// The arguments of the line EV stands at (INSTR its record): the event's own, or the script file's; null when neither.
+// Plain reads: EV is the event the game hands the dispatcher (the caller's structured guard catches the rest).
+const uint8_t* plain_args(uintptr_t ev, uintptr_t instr) {
+    const GameOps::EventLayout& L = g_ops.events;
+    const uintptr_t own_args = *reinterpret_cast<const uintptr_t*>(ev + L.args);
+    if (own_args) return reinterpret_cast<const uint8_t*>(own_args);
+    const uintptr_t holder = *reinterpret_cast<const uintptr_t*>(ev + L.holder);
+    if (!holder) return nullptr;
+    const uintptr_t file = *reinterpret_cast<const uintptr_t*>(holder + L.holder_file);
+    if (!file) return nullptr;
+    const uint32_t base = *reinterpret_cast<const uint32_t*>(file + 0x44);
+    if (base == 0xFFFFFFFFu) return nullptr;
+    return reinterpret_cast<const uint8_t*>(file + base + *reinterpret_cast<const uint32_t*>(instr + 0xC));
+}
+
+Followed* followed(uintptr_t ev, bool make) {
+    for (Followed& f : g_followed) {
+        if (f.ev == ev) return &f;
+    }
+    if (!make) return nullptr;
+    Followed& f = g_followed[g_followed_next];
+    g_followed_next = (g_followed_next + 1) % static_cast<int>(sizeof(g_followed) / sizeof(g_followed[0]));
+    f = Followed{};
+    f.ev = ev;
+    return &f;
+}
+
+// Each step, whatever the rules: an event with a blocker that runs its first line has started in our sight; one that
+// runs its blocker since is blocked. Under the caller's structured guard.
+void follow_step(uintptr_t ev) {
+    const GameOps::EventLayout& L = g_ops.events;
+    const uintptr_t instr = *reinterpret_cast<const uintptr_t*>(ev + L.instr);
+    if (!instr) return;
+    const int32_t bank = *reinterpret_cast<const int32_t*>(instr);
+    const int32_t id = *reinterpret_cast<const int32_t*>(instr + 4);
+    const uint32_t key = pair_key(bank, id);
+    bool ours = false;
+    for (int i = 0; i < g_track_pair_count && !ours; ++i) ours = g_track_pairs[i] == key;
+    if (!ours) return;
+    const uint32_t len = *reinterpret_cast<const uint32_t*>(instr + 8);
+    if (len == 0 || len > kEventArgsCap) return;
+    const int32_t event_id = *reinterpret_cast<const int32_t*>(ev + L.id);
+    for (const V100EventRestart& r : kV100EventRestarts) {
+        if (!r.block_len || r.event != event_id) continue;
+        const uint8_t* args = plain_args(ev, instr);
+        if (!args) return;
+        if (same_line(bank, id, len, args, r.first_bank, r.first_id, r.first_len, r.first_args)) {
+            Followed* f = followed(ev, true);
+            f->started = true;
+            f->blocked = false;
+        } else if (same_line(bank, id, len, args, r.block_bank, r.block_id, r.block_len, r.block_args)) {
+            followed(ev, true)->blocked = true;  // one not seen starting stays not started
+        }
+        return;
+    }
+}
+
+// The line an event of a manager's list stands at (safe reads: these are not events the game handed us).
+bool safe_line(uintptr_t ev, int32_t* bank, int32_t* id, uint32_t* len, uint8_t* args) {
+    const GameOps::EventLayout& L = g_ops.events;
+    const uintptr_t instr = safe_value<uintptr_t>(ev + L.instr);
+    uint32_t head[3] = {};
+    if (!instr || !safe_read(instr, head, sizeof(head))) return false;
+    *bank = static_cast<int32_t>(head[0]);
+    *id = static_cast<int32_t>(head[1]);
+    *len = head[2];
+    if (*len > kEventArgsCap) return false;
+    if (*len == 0) return true;
+    uintptr_t from = safe_value<uintptr_t>(ev + L.args);
+    if (!from) {
+        const uintptr_t holder = safe_value<uintptr_t>(ev + L.holder);
+        const uintptr_t file = holder ? safe_value<uintptr_t>(holder + L.holder_file) : 0;
+        uint32_t base = 0, off = 0;
+        if (!file || !safe_get(file + 0x44, &base) || base == 0xFFFFFFFFu || !safe_get(instr + 0xC, &off)) return false;
+        from = file + base + off;
+    }
+    return safe_read(from, args, *len);
+}
+
+// EV (an event of MANAGER's lists, R's) is restarted if it waits where it stands while it waits behind its rules.
+void restart_one(uintptr_t manager, uintptr_t ev, const V100EventRestart& r, int d, int to) {
+    const GameOps::EventLayout& L = g_ops.events;
+    for (int i = 0; i <= d && i < kSwapDepth; ++i) {
+        if (g_running[i] == ev) {
+            LOG_INFO("Dark Souls 1.0: event %d (%s) is running a step now: left as it is", r.event, r.what);
+            return;
+        }
+    }
+    int32_t bank = 0, id = 0;
+    uint32_t len = 0;
+    uint8_t args[kEventArgsCap] = {};
+    if (!safe_line(ev, &bank, &id, &len, args)) {
+        LOG_INFO("Dark Souls 1.0: event %d (%s): its line could not be read: left as it is", r.event, r.what);
+        return;
+    }
+    if (!same_line(bank, id, len, args, r.bank, r.id, r.len, r.args)) {
+        LOG_INFO("Dark Souls 1.0: event %d (%s) does not wait behind its rules (it stands at %d[%02d]): left as it is",
+                 r.event, r.what, bank, id);
+        return;
+    }
+    if (r.block_len) {
+        const Followed* f = followed(ev, false);
+        if (!f || !f->started || f->blocked) {
+            LOG_INFO("Dark Souls 1.0: event %d (%s) waits behind its rules, but %s: left until it starts again", r.event,
+                     r.what, !f || !f->started ? "it was not followed from its start"
+                                               : "a second run of its first lines would change something");
+            return;
+        }
+    }
+    const int16_t slot = safe_value<int16_t>(ev + L.slot);
+    const bool ok = g_ops.event_restart(manager, r.event, slot);
+    LOG_INFO("Dark Souls 1.0: event %d (%s, slot %d) waited behind its rules: %s", r.event, r.what, slot,
+             ok ? (to ? "restarted, it reads the 1.0 rules now" : "restarted, it reads the final game's rules now")
+                : "the game's restart refused it (left as it is)");
+}
+
+// The manager of EV, an event the game hands the dispatcher (a plain read under a structured guard); 0 when unreadable.
+uintptr_t manager_of(uintptr_t ev) {
+    __try {
+        return *reinterpret_cast<const uintptr_t*>(ev + g_ops.events.manager);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// The first steps after a switch: each event manager they belong to is looked through once.
+void restart_waiting(uintptr_t ev, int d) {
+    uint64_t until = g_restart_until.load(std::memory_order_acquire);
+    if (!until) return;
+    if (GetTickCount64() > until) {
+        g_restart_until.compare_exchange_strong(until, 0);
+        return;
+    }
+    const uint32_t serial = g_restart_serial.load();
+    if (serial != g_restart_seen) {
+        g_restart_seen = serial;
+        g_restart_manager_count = 0;
+    }
+    const GameOps::EventLayout& L = g_ops.events;
+    const uintptr_t manager = manager_of(ev);
+    if (!manager) return;
+    for (int i = 0; i < g_restart_manager_count; ++i) {
+        if (g_restart_managers[i] == manager) return;
+    }
+    if (g_restart_manager_count >= static_cast<int>(sizeof(g_restart_managers) / sizeof(g_restart_managers[0]))) return;
+    g_restart_managers[g_restart_manager_count++] = manager;
+    const int to = g_restart_to.load();
+    int events = 0, found = 0;
+    for (int list = 0; list < 2; ++list) {
+        uintptr_t p = safe_value<uintptr_t>(manager + list * sizeof(uintptr_t));
+        for (int n = 0; p && n < 8192; ++n, ++events) {
+            const uintptr_t next = safe_value<uintptr_t>(p + L.next);  // before a restart moves it
+            const int32_t id = safe_value<int32_t>(p + L.id);
+            for (const V100EventRestart& r : kV100EventRestarts) {
+                if (r.event != id) continue;
+                ++found;
+                restart_one(manager, p, r, d, to);
+            }
+            p = next;
+        }
+    }
+    LOG_INFO("Dark Souls 1.0: the switch to %s: %d events looked through, %d of the %d that wait behind rules are here",
+             to ? "the 1.0 rules" : "the final game's rules", events, found, kEventRestarts);
+}
+
 }  // namespace
 
 void event_pre(uintptr_t ev) {
     const int d = g_depth++;
     if (d >= kSwapDepth) return;
     g_swaps[d].on = false;
-    if (!ev || !g_applied.load(std::memory_order_relaxed)) return;
+    g_running[d] = ev;
+    if (!ev) return;
+    if (g_track_pair_count) {
+        __try {
+            follow_step(ev);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    if (g_restart_until.load(std::memory_order_relaxed)) restart_waiting(ev, d);
+    if (!g_applied.load(std::memory_order_relaxed)) return;
     uintptr_t instr = 0, args = 0;
     int r = -1;
     __try {
@@ -495,6 +733,7 @@ void event_post() {
         g_depth = 0;
         return;
     }
+    if (d < kSwapDepth) g_running[d] = 0;
     if (d >= kSwapDepth || !g_swaps[d].on) return;
     Swap& s = g_swaps[d];
     s.on = false;
