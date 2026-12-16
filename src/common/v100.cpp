@@ -469,6 +469,9 @@ bool command(const char* line) {
     if (std::strcmp(arg, "on") == 0) set_bundled(1, "remote command");
     else if (std::strcmp(arg, "off") == 0) set_bundled(0, "remote command");
     else if (std::strcmp(arg, "own") == 0) set_bundled(-1, "remote command");
+    // The own setting, as the settings page's row switches it (the INI is not written): a co-op host's live switch.
+    else if (std::strcmp(arg, "setting on") == 0) set_own(true);
+    else if (std::strcmp(arg, "setting off") == 0) set_own(false);
     const Counts c = last_counts();
     LOG_INFO("[cmd] v100: wanted %d, applied %d, code %d (state %d), own %d, bundled %d; last apply %d written, %d "
              "already, %d left alone, %d missing; event hook %d, %u swaps",
