@@ -158,18 +158,30 @@ int write_item(int item, bool v100, const GameOps::PlayerData& d, int g) {
     int n = 0;
     const V100PlayerEsd* rows = esd_rows(g, &n);
     uint8_t want[kMaxPlace];
+    // A write that faults ends the item there: the places after it stay as they were.
+    bool failed = false;
     auto esd = [&](const V100PlayerEsd& p) {
-        if (p.item != item || esd_place(p, d.esd) == (v100 ? kV100 : kFinal)) return;
+        if (failed || p.item != item || esd_place(p, d.esd) == (v100 ? kV100 : kFinal)) return;
         image(p, v100, d.esd, want);
-        if (put(d.esd + p.off - kEsdHeader, want, p.len)) ++written;
+        if (put(d.esd + p.off - kEsdHeader, want, p.len)) {
+            ++written;
+        } else {
+            failed = true;
+        }
     };
     auto tae = [&]() {
         for (const V100PlayerTae& t : kV100PlayerTae) {
+            if (failed) return;
             if (t.item != item || !d.tae[t.tae]) continue;
             const uint32_t to = v100 ? t.v100 : t.final_v;
             const uintptr_t at = d.tae[t.tae] + t.off[g];
             uint32_t cur = 0;
-            if (safe_read(at, &cur, 4) && cur != to && put(at, reinterpret_cast<const uint8_t*>(&to), 4)) ++written;
+            if (!safe_read(at, &cur, 4) || cur == to) continue;
+            if (put(at, reinterpret_cast<const uint8_t*>(&to), 4)) {
+                ++written;
+            } else {
+                failed = true;
+            }
         }
     };
     if (v100) {
@@ -247,7 +259,9 @@ bool player_tick(const GameOps& ops, bool want, const char* why) {
         for (int i = 1; i < kItems; ++i) {
             steady &= g_stand[i] == (want ? kV100 : kFinal) || g_stand[i] == kForeign || (i == 4 && present);
         }
-        if (steady && quick_same(d, g)) return g_stand[4] != (want ? kV100 : kFinal);
+        if (steady && quick_same(d, g)) {
+            return g_stand[4] != (want ? kV100 : kFinal) && g_stand[4] != kForeign && g_stand[4] != kUnread;
+        }
     } else if (g_seen.esd) {
         LOG_INFO("Dark Souls 1.0: the game loaded c0000's animations or state machine again (%s)", why);
     }
@@ -271,7 +285,8 @@ bool player_tick(const GameOps& ops, bool want, const char* why) {
             g_stand[i] = s;
             continue;
         }
-        if (i == 4 && present) {
+        // Asked again just before the writes: a player that appeared since the first look may already be casting.
+        if (i == 4 && (present || (ops.player_present && ops.player_present()))) {
             // Not while a character may be casting: at the next load.
             pending = true;
             g_stand[i] = s;
