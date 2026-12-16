@@ -56,13 +56,17 @@ struct V100EventRule {
     const char* what;
 };
 // An event a switch restarts while it waits behind a rule's conditions (rules version 8): the line it stands at while
-// it waits (the one after its MAIN condition), its first line (a start) and a blocker (length 0: none): an instruction
-// after whose run a second run of its first lines would change something, so the event is left until it starts again.
+// it waits under the final rules (the one after its MAIN condition) and under the 1.0 rules (length 0: the same; the
+// rules can move its MAIN condition), its first line (a start) and a blocker (length 0: none): an instruction after
+// whose run a second run of its first lines would change something, so the event is left until it starts again.
 struct V100EventRestart {
     int32_t event;
     int16_t bank, id;
     uint8_t len;
     uint8_t args[kEventArgsCap];
+    int16_t v100_bank, v100_id;
+    uint8_t v100_len;
+    uint8_t v100_args[kEventArgsCap];
     int16_t first_bank, first_id;
     uint8_t first_len;
     uint8_t first_args[kEventArgsCap];
@@ -638,9 +642,12 @@ void restart_one(uintptr_t ev, const V100EventRestart& r, int to) {
         LOG_INFO("Dark Souls 1.0: event %d (%s): its line could not be read: left as it is", r.event, r.what);
         return;
     }
-    if (!same_line(bank, id, len, args, r.bank, r.id, r.len, r.args)) {
-        LOG_INFO("Dark Souls 1.0: event %d (%s) does not wait behind its rules (it stands at %d[%02d]): left as it is",
-                 r.event, r.what, bank, id);
+    // It waits as the rules it started under have it: the final game's at a switch to 1.0, 1.0's at a switch back.
+    const bool stands = to || !r.v100_len ? same_line(bank, id, len, args, r.bank, r.id, r.len, r.args)
+                                          : same_line(bank, id, len, args, r.v100_bank, r.v100_id, r.v100_len, r.v100_args);
+    if (!stands) {
+        LOG_INFO("Dark Souls 1.0: event %d (%s) does not wait behind the %s rules (it stands at %d[%02d]): left as it is",
+                 r.event, r.what, to ? "final game's" : "1.0", bank, id);
         return;
     }
     if (r.block_len) {

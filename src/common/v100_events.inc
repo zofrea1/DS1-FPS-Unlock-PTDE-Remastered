@@ -174,26 +174,32 @@ const V100EventRule kV100EventRules[] = {
 };
 
 // The events a live switch restarts while they wait where they stand (RESTARTS): the event, the line it
-// stands at while it waits (the one after its MAIN condition), its first line and the blocker (length 0:
-// none), each as bank, id, its arguments. Checked against both games' scripts.
+// stands at while it waits under the final rules (the one after its MAIN condition) and under the 1.0
+// rules (length 0: the same line), its first line and the blocker (length 0: none), each as bank, id, its
+// arguments. Checked against both games' scripts.
 const V100EventRestart kV100EventRestarts[] = {
     {11015302, 2003, 2, 8, {0x8E, 0x14, 0xA8, 0x00, 0x01, 0x00, 0x00, 0x00},
+     0, 0, 0, {},
      3, 6, 4, {0xF9, 0x00, 0x00, 0x00},
      0, 0, 0, {},
      "Hellkite: the bridge runs: m10_01_00_00 line 28"},
     {11015303, 1000, 7, 4, {0x02, 0x01, 0x02, 0x00},
+     0, 0, 0, {},
      3, 0, 8, {0x01, 0x00, 0x00, 0x00, 0x8A, 0x14, 0xA8, 0x00},
      0, 0, 0, {},
      "Hellkite: its timer: m10_01_00_00 line 17"},
     {11410340, 2003, 2, 8, {0xA4, 0x1B, 0xAE, 0x00, 0x01, 0x00, 0x00, 0x00},
+     0, 0, 4, {0x00, 0x01, 0xFF, 0x00},
      1003, 1, 8, {0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00},
      0, 0, 0, {},
-     "Chaos Servant door: m14_01_00_00 line 11"},
+     "Chaos Servant door: m14_01_00_00 line 11 (1.0: line 10)"},
     {11410341, 1003, 2, 8, {0x00, 0x01, 0x00, 0x00, 0xA4, 0x1B, 0xAE, 0x00},
+     0, 0, 0, {},
      2000, 2, 4, {0x00, 0x00, 0x00, 0x00},
      0, 0, 0, {},
      "Chaos Servant door's message: m14_01_00_00 line 20"},
     {11020105, 2009, 3, 20, {0xC0, 0x2A, 0xA8, 0x00, 0x08, 0x98, 0x0F, 0x00, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x34, 0x43, 0x1E, 0x00, 0x00, 0x00},
+     0, 0, 0, {},
      2005, 4, 8, {0x74, 0x95, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00},
      2005, 4, 8, {0x74, 0x95, 0x0F, 0x00, 0x01, 0x00, 0x00, 0x00},
      "Firelink bonfire: m10_02_00_00 line 10"},
