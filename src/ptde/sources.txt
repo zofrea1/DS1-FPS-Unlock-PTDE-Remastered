@@ -94,5 +94,6 @@ src\ptde\lockwatch.cpp
 src\ptde\texpreload.cpp
 src\common\v100.cpp
 src\common\v100_msb.cpp
+src\common\v100_scripts.cpp
 src\common\livepatch.cpp
 src\ptde\v100game.cpp

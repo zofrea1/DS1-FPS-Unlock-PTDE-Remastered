@@ -1,0 +1,350 @@
+// Dark Souls 1.0 rules: the AI and talk scripts (see v100.h, lua_chunk and esd_loaded).
+//
+// AI (Lua 5.0 chunks, one per enemy brain): Gwyn without his strafes and with 1.0's turning angles, the Four Kings
+// without their walks, Seath's 45 s, the Sen's Fortress firebomb giant choosing its throw by where its target stands.
+// The game keeps each chunk's file bytes and loads them (luaL_loadbuffer) whenever an area's AI is made: the game side
+// hooks that and we hand over a patched copy of ours instead, made once from the game's own (every final word checked
+// first; one that is not there leaves the whole chunk as it is).
+//
+// Talk (EzState projects, one per NPC's talk script): Oswald's absolution 2000 souls a level, Solaire and the Sunlight
+// Altar asking for more than 50 Sunlight Medals, Vamos without "Purchase Item". The game keeps each project resident
+// with its bytecode as in the file (from the file's 0x6C on, the offsets turned into pointers): the bytes are written in
+// place when the game side's hook sees the project registered, and put back the same way.
+
+#include "v100.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+#include "log.h"
+
+namespace v100 {
+namespace {
+
+struct V100LuaWord {
+    uint32_t off[2];  // in the chunk: Prepare to Die Edition, Remastered
+    uint32_t old_w;
+    uint32_t new_w;
+};
+struct V100LuaChunk {
+    const char* name;  // the chunk's base name
+    uint32_t size[2];
+    const V100LuaWord* words;
+    int count;
+    const char* what;
+};
+struct V100EsdBytes {
+    const char* talk;
+    uint32_t size[2];  // the .esd file's size
+    uint32_t off[2];   // in the .esd file
+    uint8_t len;
+    uint8_t old_b[5];
+    uint8_t new_b[5];
+    const char* what;
+};
+struct V100EsdVamos {
+    const char* talk;
+    uint32_t size[2];
+    uint32_t list[2];   // the state's entry command list
+    uint32_t fifth[2];  // its fifth record, "Purchase Item" (AddTalkListData 7)
+    uint32_t count[2];  // the list's count
+    uint32_t rec[2];    // a command record's size
+};
+
+#include "v100_scripts.inc"
+
+constexpr int kChunks = static_cast<int>(sizeof(kV100LuaChunks) / sizeof(kV100LuaChunks[0]));
+constexpr uint32_t kEsdHeader = 0x6C;  // the .esd file's header, not kept in the project
+
+// ---------------------------------------------------------------- AI
+struct LuaCopy {
+    uint8_t* original = nullptr;  // the game's bytes our copy was made from
+    uint8_t* patched = nullptr;   // ours (kept: the game reads it after we return)
+    size_t size = 0;
+};
+LuaCopy g_lua[kChunks];
+std::mutex g_lua_lock;
+std::atomic<int> g_lua_told[kChunks];
+
+// NAME as the game gives it ("537000_battle", or with a path, a '@', an extension): its base name is WANT.
+bool lua_name_is(const char* name, const char* want) {
+    const char* b = name;
+    for (const char* p = name; *p; ++p) {
+        if (*p == '/' || *p == '\\' || *p == '@' || *p == '=') b = p + 1;
+    }
+    const size_t n = std::strlen(want);
+    return _strnicmp(b, want, n) == 0 && (b[n] == 0 || b[n] == '.');
+}
+
+bool lua_name_guarded(const char* name, const char* want) {
+    __try {
+        return lua_name_is(name, want);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// 1 every word final, 0 one is not (another mod's, another version), -1 unreadable.
+int lua_words_final(const V100LuaChunk& c, int g, const uint8_t* buf) {
+    __try {
+        for (int i = 0; i < c.count; ++i) {
+            uint32_t w = 0;
+            std::memcpy(&w, buf + c.words[i].off[g], 4);
+            if (w != c.words[i].old_w) return 0;
+        }
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+bool copy_guarded(uint8_t* to, const uint8_t* from, size_t n) {
+    __try {
+        std::memcpy(to, from, n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool same_guarded(const uint8_t* a, const uint8_t* b, size_t n) {
+    __try {
+        return std::memcmp(a, b, n) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// ---------------------------------------------------------------- talk
+// NAME (wide, "t101637" or "t101637.esd") is TALK.
+bool talk_name_is(const wchar_t* name, const char* talk) {
+    size_t i = 0;
+    for (; talk[i]; ++i) {
+        if (name[i] != static_cast<wchar_t>(talk[i])) return false;
+    }
+    return name[i] == 0 || name[i] == L'.';
+}
+
+bool talk_name_guarded(const wchar_t* name, const char* talk) {
+    __try {
+        return talk_name_is(name, talk);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+struct TalkResult {
+    int written = 0;
+    int already = 0;
+    int foreign = 0;
+};
+
+// The byte edits of TALK in PROJECT, all or none: to 1.0's when ON, else back to final's.
+bool esd_bytes(const char* talk, uint8_t* project, size_t file_size, bool on, int g, TalkResult& r) {
+    bool any = false;
+    // First every place must hold one of the two values; then the writes.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const V100EsdBytes& e : kV100EsdBytes) {
+            if (std::strcmp(e.talk, talk) != 0) continue;
+            any = true;
+            if (file_size != e.size[g]) {
+                if (pass == 0) ++r.foreign;
+                return pass == 1;
+            }
+            uint8_t* at = project + e.off[g] - kEsdHeader;
+            const uint8_t* from = on ? e.old_b : e.new_b;
+            const uint8_t* to = on ? e.new_b : e.old_b;
+            if (pass == 0) {
+                if (std::memcmp(at, to, e.len) != 0 && std::memcmp(at, from, e.len) != 0) {
+                    ++r.foreign;
+                    return false;
+                }
+            } else if (std::memcmp(at, to, e.len) == 0) {
+                ++r.already;
+            } else {
+                std::memcpy(at, to, e.len);
+                ++r.written;
+            }
+        }
+        if (!any) return false;
+    }
+    return true;
+}
+
+// Vamos's menu: the fifth command of the list ("Purchase Item") out (the three after it move up one, the list counts
+// 7), or back. The records keep their argument pointers (into the same project), so they move whole. The fifth record
+// taken out is kept for its project, to put it back.
+struct VamosKept {
+    uint8_t* project;
+    uint8_t rec[24];
+};
+VamosKept g_vamos[4];
+int g_vamos_next = 0;
+
+bool vamos(uint8_t* project, size_t file_size, bool on, int g, TalkResult& r) {
+    const V100EsdVamos& v = kV100Vamos;
+    if (file_size != v.size[g]) {
+        ++r.foreign;
+        return false;
+    }
+    const size_t rec = v.rec[g];
+    uint8_t* fifth = project + v.fifth[g] - kEsdHeader;
+    uint8_t* count = project + v.count[g] - kEsdHeader;  // 4 bytes, or 8 on Remastered (the high half 0)
+    int32_t n = 0;
+    std::memcpy(&n, count, 4);
+    auto bank_id = [&](int i, int32_t bank, int32_t id) {
+        int32_t b = 0, d = 0;
+        std::memcpy(&b, fifth + i * rec, 4);
+        std::memcpy(&d, fifth + i * rec + 4, 4);
+        return b == bank && d == id;
+    };
+    VamosKept* kept = nullptr;
+    for (VamosKept& k : g_vamos) {
+        if (k.project == project) kept = &k;
+    }
+    if (on) {
+        if (n == 7 && kept) {
+            ++r.already;
+            return true;
+        }
+        if (n != 8 || !bank_id(0, 1, 0x13) || !bank_id(1, 1, 0x13) || !bank_id(2, 1, 0x13) || !bank_id(3, 1, 0x0A)) {
+            ++r.foreign;
+            return false;
+        }
+        if (!kept) {
+            kept = &g_vamos[g_vamos_next];
+            g_vamos_next = (g_vamos_next + 1) % 4;
+        }
+        kept->project = project;
+        std::memcpy(kept->rec, fifth, rec);
+        std::memmove(fifth, fifth + rec, 3 * rec);
+        n = 7;
+        std::memcpy(count, &n, 4);
+        ++r.written;
+        return true;
+    }
+    if (n == 8) {
+        ++r.already;
+        return true;
+    }
+    // Ours, as we left it: the list counts 7, the old last record still behind the moved ones.
+    if (n != 7 || !kept || !bank_id(2, 1, 0x0A) || !bank_id(3, 1, 0x0A) || std::memcmp(fifth + 2 * rec, fifth + 3 * rec, rec) != 0) {
+        ++r.foreign;
+        return false;
+    }
+    std::memmove(fifth + rec, fifth, 3 * rec);
+    std::memcpy(fifth, kept->rec, rec);
+    n = 8;
+    std::memcpy(count, &n, 4);
+    kept->project = nullptr;
+    ++r.written;
+    return true;
+}
+
+// 1 done (R says what), 0 not ours, -1 a fault.
+int esd_guarded(const char* talk, bool is_vamos, uint8_t* project, size_t file_size, bool on, int g, TalkResult* r) {
+    __try {
+        if (is_vamos) {
+            vamos(project, file_size, on, g, *r);
+        } else {
+            esd_bytes(talk, project, file_size, on, g, *r);
+        }
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+std::mutex g_esd_lock;
+
+
+// 1 BUF/SIZE now our copy, 0 left as the game's. Under g_lua_lock.
+int lua_swap(int i, int g, const uint8_t** buf, size_t* size) {
+    const V100LuaChunk& c = kV100LuaChunks[i];
+    LuaCopy& copy = g_lua[i];
+    if (copy.patched && copy.size == *size && same_guarded(copy.original, *buf, *size)) {
+        *buf = copy.patched;
+        return 1;
+    }
+    const int final_words = lua_words_final(c, g, *buf);
+    if (final_words != 1) {
+        if (g_lua_told[i].exchange(3) != 3) {
+            LOG_ERROR("Dark Souls 1.0: AI script %s (%s): %s; left as it is", c.name, c.what,
+                      final_words < 0 ? "could not be read" : "not the final game's words (another mod's?)");
+        }
+        return 0;
+    }
+    // A new copy (the old one, if any, is kept: another thread may still be reading it).
+    auto* original = static_cast<uint8_t*>(HeapAlloc(GetProcessHeap(), 0, *size));
+    auto* patched = static_cast<uint8_t*>(HeapAlloc(GetProcessHeap(), 0, *size));
+    if (!original || !patched || !copy_guarded(original, *buf, *size)) return 0;
+    std::memcpy(patched, original, *size);
+    for (int k = 0; k < c.count; ++k) std::memcpy(patched + c.words[k].off[g], &c.words[k].new_w, 4);
+    copy = {original, patched, *size};
+    if (g_lua_told[i].exchange(1) != 1) {
+        LOG_INFO("Dark Souls 1.0: AI script %s (%s): 1.0's (%d words)", c.name, c.what, c.count);
+    }
+    *buf = patched;
+    return 1;
+}
+
+}  // namespace
+
+void lua_chunk(const char* name, const uint8_t** buf, size_t* size) {
+    if (!buf || !size || !*buf) return;
+    const int g = game();
+    for (int i = 0; i < kChunks; ++i) {
+        const V100LuaChunk& c = kV100LuaChunks[i];
+        // By its name; or, a name we do not know, by its size (and its words, below).
+        const bool named = name && lua_name_guarded(name, c.name);
+        if (!named && *size != c.size[g]) continue;
+        if (!named && lua_words_final(c, g, *buf) != 1) continue;
+        int ours = 0;
+        if (*size != c.size[g]) {
+            if (g_lua_told[i].exchange(2) != 2) {
+                LOG_ERROR("Dark Souls 1.0: AI script %s (%s) is %zu bytes, not the final game's %u: left as it is", c.name,
+                          c.what, *size, c.size[g]);
+            }
+        } else if (wanted()) {
+            std::lock_guard<std::mutex> lock(g_lua_lock);
+            ours = lua_swap(i, g, buf, size);
+        }
+        if (std::strcmp(c.name, "286000_battle") == 0) giant_ai(ours == 1);
+        return;
+    }
+}
+
+void esd_loaded(const wchar_t* name, uint8_t* project, size_t file_size) {
+    if (!name || !project) return;
+    const char* talk = nullptr;
+    bool is_vamos = false;
+    if (talk_name_guarded(name, kV100Vamos.talk)) {
+        talk = kV100Vamos.talk;
+        is_vamos = true;
+    } else {
+        for (const V100EsdBytes& e : kV100EsdBytes) {
+            if (talk_name_guarded(name, e.talk)) talk = e.talk;
+        }
+    }
+    if (!talk) return;
+    const bool on = wanted();
+    TalkResult r;
+    int got = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_esd_lock);
+        got = esd_guarded(talk, is_vamos, project, file_size, on, game(), &r);
+    }
+    if (got < 0) {
+        LOG_ERROR("Dark Souls 1.0: talk script %s could not be read (a fault); left as it is", talk);
+    } else if (got > 0 && (r.written || r.foreign)) {
+        LOG_INFO("Dark Souls 1.0: talk script %s: %s (%d places written, %d already so%s)", talk,
+                 on ? "1.0's" : "the final game's", r.written, r.already,
+                 r.foreign ? "; not the final game's bytes (another mod's?): left as it is" : "");
+    }
+}
+
+}  // namespace v100

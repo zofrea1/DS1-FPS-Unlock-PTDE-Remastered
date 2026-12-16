@@ -52,6 +52,7 @@ struct V100EventRule {
     int16_t new_bank, new_id;
     uint8_t new_len;
     uint8_t new_args[kEventArgsCap];
+    uint8_t needs;  // 1: only while the AI script hook is in (the firebomb giant's lanes)
     const char* what;
 };
 
@@ -72,6 +73,11 @@ const uint8_t* g_files[kParams] = {};  // the PARAM files the last apply wrote t
 HANDLE g_event = nullptr;
 std::atomic<int> g_event_hook{0};  // 0 not tried, 1 in place (ours or a bundled mod's), -1 failed
 std::atomic<int> g_msb_hook{0};    // the same for the MSB loader's call
+std::atomic<int> g_lua_hook{0};    // the same for the AI scripts' loader (luaL_loadbuffer)
+std::atomic<int> g_esd_hook{0};    // the same for the talk scripts' loader
+// The Sen's Fortress firebomb giant's AI script as the game last loaded it: 1 ours (1.0's), 0 the final game's, -1 not
+// yet loaded. Its animations' bombs (BehaviorParam) and its lane events go with it.
+std::atomic<int> g_giant_ai{-1};
 
 // The swaps in force, one per dispatch on the main thread's stack (a dispatch inside a dispatch gets its own).
 constexpr int kSwapDepth = 8;
@@ -226,6 +232,17 @@ bool files_ready(File* files) {
     return true;
 }
 
+// The table's BehaviorParam rows (slot 12; only the Sen's Fortress firebomb giant's three throws differ) give its
+// animations their own bombs back, and the event rules marked "needs" keep final's lane events from starting: both go
+// with its 1.0 AI script (one without the other throws twice, or never). They follow the script the game last loaded
+// (a switch in Sen's Fortress takes them at its next load, with the AI); before it has loaded, the rules (ON) with the
+// AI script hook in.
+bool needs_ai(const V100Value& v) { return kV100Params[kV100Fields[v.field].param].slot == 12; }
+bool giant_1v0(bool on) {
+    const int a = g_giant_ai.load(std::memory_order_relaxed);
+    return a == 1 || (a == -1 && on && g_lua_hook.load(std::memory_order_relaxed) == 1);
+}
+
 // Writes the table one way. Under g_lock.
 Counts apply_params(const File* files, bool on) {
     Counts c;
@@ -237,8 +254,9 @@ Counts apply_params(const File* files, bool on) {
             ++c.missing;
             continue;
         }
-        const uint32_t from = on ? v.final_v : v.v100;
-        const uint32_t to = on ? v.v100 : v.final_v;
+        const bool v100 = needs_ai(v) ? giant_1v0(on) : on;
+        const uint32_t from = v100 ? v.final_v : v.v100;
+        const uint32_t to = v100 ? v.v100 : v.final_v;
         const uint32_t cur = read_field(row, fd, g);
         if (cur == to) {
             ++c.already;
@@ -251,29 +269,45 @@ Counts apply_params(const File* files, bool on) {
     return c;
 }
 
-void apply(bool on, const File* files, const char* why) {
-    std::lock_guard<std::mutex> lock(g_lock);
-    const Counts c = apply_params(files, on);
-    g_counts = c;
-    for (int p = 0; p < kParams; ++p) g_files[p] = files[p].base;
-    bool code_ok = true;
-    if (g_ops.code) code_ok = g_ops.code(on);
-    g_code_on.store(on && code_ok ? 1 : 0);
-    // The event rules need the hook on the dispatcher: put in the first time they are wanted, and left (it lets every
-    // instruction through while the final rules apply).
-    if (on && g_ops.event_hook && g_event_hook.load() == 0) {
+// The hooks the rules need, put in the first time they are wanted and left in (each lets everything through while the
+// final rules apply): the event dispatcher's, the MSB loader's, the AI and talk scripts' loaders. Under g_lock.
+void hooks() {
+    if (g_ops.event_hook && g_event_hook.load() == 0) {
         const bool hooked = g_ops.event_hook();
         g_event_hook.store(hooked ? 1 : -1);
         LOG_INFO("Dark Souls 1.0: map events: %d rules (%d ground-drop lots), %s", kEventRules,
                  static_cast<int>(sizeof(kV100GroundLots) / sizeof(kV100GroundLots[0])),
                  hooked ? "the hook on the event dispatcher is in" : "the hook on the event dispatcher could not go in");
     }
-    if (on && g_ops.msb_hook && g_msb_hook.load() == 0) {
+    if (g_ops.msb_hook && g_msb_hook.load() == 0) {
         const bool hooked = g_ops.msb_hook();
         g_msb_hook.store(hooked ? 1 : -1);
         LOG_INFO("Dark Souls 1.0: maps' layout: %s; a map takes it at its next load",
                  hooked ? "the hook on the MSB loader is in" : "the hook on the MSB loader could not go in");
     }
+    if (g_ops.lua_hook && g_lua_hook.load() == 0) {
+        const bool hooked = g_ops.lua_hook();
+        g_lua_hook.store(hooked ? 1 : -1);
+        LOG_INFO("Dark Souls 1.0: AI scripts: %s; an area's AI takes them at its next load",
+                 hooked ? "the hook on the Lua loader is in" : "the hook on the Lua loader could not go in");
+    }
+    if (g_ops.esd_hook && g_esd_hook.load() == 0) {
+        const bool hooked = g_ops.esd_hook();
+        g_esd_hook.store(hooked ? 1 : -1);
+        LOG_INFO("Dark Souls 1.0: talk scripts: %s; a map's talk takes them at its next load",
+                 hooked ? "the hook on the talk script loader is in" : "the hook on the talk script loader could not go in");
+    }
+}
+
+void apply(bool on, const File* files, const char* why) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (on) hooks();
+    const Counts c = apply_params(files, on);
+    g_counts = c;
+    for (int p = 0; p < kParams; ++p) g_files[p] = files[p].base;
+    bool code_ok = true;
+    if (g_ops.code) code_ok = g_ops.code(on);
+    g_code_on.store(on && code_ok ? 1 : 0);
     g_applied.store(on ? 1 : 0);
     const int total = static_cast<int>(sizeof(kV100Values) / sizeof(kV100Values[0]));
     LOG_INFO("Dark Souls 1.0: %s (%s). The table's %d values: %d written, %d already so, %d left alone (neither the "
@@ -310,6 +344,15 @@ DWORD WINAPI upkeep(void*) {
         }
         // Remastered's protection can put a patched routine's original bytes back: the changes go in again.
         if (want && g_msb_hook.load() == 1 && !g_ops.msb_hook()) g_msb_hook.store(-1);
+        if (want && g_esd_hook.load() == 1 && !g_ops.esd_hook()) g_esd_hook.store(-1);
+        if (want && g_lua_hook.load() == 1 && !g_ops.lua_hook()) {
+            // The firebomb giant's bombs go back to final's with its lane events.
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_lua_hook.store(-1);
+            g_giant_ai.store(0);
+            LOG_INFO("Dark Souls 1.0: the AI scripts' hook is gone; the firebomb giant throws by final's lanes");
+            apply_params(files, true);
+        }
         if (want && g_ops.code_state && g_code_on.load() && g_ops.code_state() == 0) {
             std::lock_guard<std::mutex> lock(g_lock);
             LOG_INFO("Dark Souls 1.0: the game's code was put back to the final rules; changing it again");
@@ -389,6 +432,7 @@ int find_rule(uintptr_t ev, uintptr_t* instr_out, uintptr_t* args_field) {
         const V100EventRule& r = kV100EventRules[i];
         if (r.bank != bank || r.id != id || r.len != len) continue;
         if (r.event >= 0 && r.event != event_id) continue;
+        if (r.needs && !giant_1v0(true)) continue;
         if (std::memcmp(args, r.args, len) != 0) continue;
         *instr_out = instr;
         *args_field = own_args;
@@ -462,6 +506,17 @@ bool ground_drop_lot(int32_t lot) {
 }
 
 bool wanted() { return want_now(); }
+
+void giant_ai(bool ours) {
+    if (g_giant_ai.exchange(ours ? 1 : 0) == (ours ? 1 : 0)) return;
+    std::lock_guard<std::mutex> lock(g_lock);
+    File files[kParams];
+    if (!files_ready(files)) return;
+    const Counts c = apply_params(files, g_applied.load() != 0);
+    LOG_INFO("Dark Souls 1.0: the firebomb giant's AI script is %s: its bombs and lanes are too (%d values written)",
+             ours ? "1.0's" : "the final game's", c.written);
+}
+int game() { return g_ops.game; }
 bool applied() { return g_applied.load() != 0; }
 bool settled() { return applied() == wanted(); }
 

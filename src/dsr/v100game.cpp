@@ -377,6 +377,126 @@ bool msb_hook() {
     return live_patch(&w, 1, "Dark Souls 1.0 maps");
 }
 
+// ---------------------------------------------------------------- AI scripts
+// luaL_loadbuffer (0xDCAEA0: rcx L, rdx the chunk's bytes, r8 its size, r9 its name; PTDE 0x65CB30) takes every Lua
+// chunk the game runs; an area's AI runs its enemies' chunks through it each time the area's AI is made. Its first two
+// instructions (sub rsp,38h ; mov [rsp+20h],rdx: neither depends on where it runs) make way for a jmp to our stub,
+// which hands the chunk to v100::lua_chunk (that may put our patched copy in rdx and r8), runs the two and goes on at
+// 0xDCAEA9. The upkeep looks at the jmp again in case the protection puts the bytes back.
+constexpr uint32_t kLuaLoad = 0xDCAEA0;
+constexpr uint8_t kLuaLoadHead[9] = {0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0x54, 0x24, 0x20};
+uint8_t* g_lua_stub = nullptr;
+
+void lua_pre(const char* name, const uint8_t** buf, size_t* size) { v100::lua_chunk(name, buf, size); }
+
+bool lua_hook() {
+    std::lock_guard<std::mutex> lock(g_event_lock);
+    uint8_t cur[9];
+    if (!safe_read(rva(kLuaLoad), cur, 9)) return false;
+    if (g_lua_stub && cur[0] == 0xE9) {
+        int32_t rel = 0;
+        std::memcpy(&rel, cur + 1, 4);
+        if (rva(kLuaLoad) + 5 + rel == g_lua_stub) return true;
+    }
+    if (std::memcmp(cur, kLuaLoadHead, 9) != 0) {
+        LOG_ERROR("Dark Souls 1.0: luaL_loadbuffer (%X) does not start as the game's (another mod's hook?); no 1.0 AI "
+                  "scripts", kLuaLoad);
+        return false;
+    }
+    if (!g_lua_stub) {
+        uint8_t* page = code_page();
+        if (!page) return false;
+        uint8_t* stub = page + 0x100;
+        // push rcx/rdx/r8/r9 ; push rdx (the bytes' slot) ; push r8 (the size's slot) ; rcx = r9 (the name) ;
+        // rdx = &bytes ; r8 = &size ; sub rsp,28h ; call lua_pre ; add rsp,28h ; pop r8 ; pop rdx ; pop r9 ;
+        // add rsp,10h ; pop rcx ; sub rsp,38h ; mov [rsp+20h],rdx ; jmp [rip+0] -> luaL_loadbuffer+9.
+        // (Entered with rsp 8 past a multiple of 16: six pushes and 28h leave it at one for the call.)
+        uint8_t code[] = {0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x52, 0x41, 0x50,  // pushes
+                          0x4C, 0x89, 0xC9,                                    // mov rcx, r9
+                          0x48, 0x8D, 0x54, 0x24, 0x08,                        // lea rdx, [rsp+8]
+                          0x49, 0x89, 0xE0,                                    // mov r8, rsp
+                          0x48, 0x83, 0xEC, 0x28,                              // sub rsp, 28h
+                          0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,                  // mov rax, lua_pre
+                          0xFF, 0xD0,                                          // call rax
+                          0x48, 0x83, 0xC4, 0x28,                              // add rsp, 28h
+                          0x41, 0x58, 0x5A, 0x41, 0x59,                        // pop r8 ; pop rdx ; pop r9
+                          0x48, 0x83, 0xC4, 0x10,                              // add rsp, 10h
+                          0x59,                                                // pop rcx
+                          0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0x54, 0x24, 0x20,  // the game's two
+                          0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};     // jmp [rip+0]
+        const uint64_t pre = reinterpret_cast<uint64_t>(&lua_pre);
+        const uint64_t back = reinterpret_cast<uint64_t>(rva(kLuaLoad + 9));
+        std::memcpy(code + 26, &pre, 8);
+        std::memcpy(code + sizeof(code) - 8, &back, 8);
+        static_assert(sizeof(code) <= 0x80, "the stub fits its place on the page");
+        std::memcpy(stub, code, sizeof(code));
+        FlushInstructionCache(GetCurrentProcess(), stub, sizeof(code));
+        g_lua_stub = stub;
+    } else {
+        LOG_INFO("Dark Souls 1.0: luaL_loadbuffer's first bytes were put back to the game's; ours again");
+    }
+    static uint8_t jmp[9] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90};
+    const int32_t to_stub = static_cast<int32_t>(g_lua_stub - (rva(kLuaLoad) + 5));
+    std::memcpy(jmp + 1, &to_stub, 4);
+    LiveWrite w = {rva(kLuaLoad), jmp, 9};
+    return live_patch(&w, 1, "Dark Souls 1.0 AI scripts");
+}
+
+// ---------------------------------------------------------------- talk scripts
+// A talk script bundle's onLoad (0x5AA010) registers each .esd at 0x5AA175 (0x537B60: rcx the name, rdx the file's
+// bytes, r8 its size; it gives the EsdResCap, whose +0x28 is the resident project: the file from 0x6C on, its offsets
+// made pointers, the bytecode as in the file; PTDE 0xFB829E). That call goes through ours, which hands the project to
+// v100::esd_loaded after the game has made it (or found it made).
+constexpr uint32_t kEsdRegisterCall = 0x5AA175;
+constexpr uint32_t kEsdRegister = 0x537B60;
+using EsdRegisterFn = uintptr_t (*)(const wchar_t* name, uint8_t* bytes, uint64_t size);
+uint8_t* g_esd_stub = nullptr;  // jmp [rip+0] -> hk_esd_register, within the call's reach
+
+uintptr_t hk_esd_register(const wchar_t* name, uint8_t* bytes, uint64_t size) {
+    const uintptr_t rc = reinterpret_cast<EsdRegisterFn>(rva(kEsdRegister))(name, bytes, size);
+    uintptr_t project = 0;
+    if (rc && name && safe_read(rc + 0x28, &project, 8) && project) {
+        v100::esd_loaded(name, reinterpret_cast<uint8_t*>(project), static_cast<size_t>(size));
+    }
+    return rc;
+}
+
+int32_t esd_call_now() {
+    uint8_t cur[5];
+    if (!safe_read(rva(kEsdRegisterCall), cur, 5) || cur[0] != 0xE8) return 0;
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    return rel;
+}
+
+bool esd_hook() {
+    std::lock_guard<std::mutex> lock(g_event_lock);
+    const int32_t now = esd_call_now();
+    if (g_esd_stub && now == call_rel(kEsdRegisterCall, g_esd_stub)) return true;
+    if (now != call_rel(kEsdRegisterCall, rva(kEsdRegister))) {
+        LOG_ERROR("Dark Souls 1.0: the talk script register's call at %X does not go to it (another mod's hook?); no "
+                  "1.0 talk scripts", kEsdRegisterCall);
+        return false;
+    }
+    if (!g_esd_stub) {
+        uint8_t* page = code_page();
+        if (!page) return false;
+        uint8_t* stub = page + 0xC0;
+        uint8_t code[14] = {0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+        const uint64_t target = reinterpret_cast<uint64_t>(&hk_esd_register);
+        std::memcpy(code + 6, &target, 8);
+        std::memcpy(stub, code, sizeof(code));
+        FlushInstructionCache(GetCurrentProcess(), stub, sizeof(code));
+        g_esd_stub = stub;
+    } else {
+        LOG_INFO("Dark Souls 1.0: the talk script register's call was put back to the game's; ours again");
+    }
+    static int32_t to_ours = 0;
+    to_ours = call_rel(kEsdRegisterCall, g_esd_stub);
+    LiveWrite w = {rva(kEsdRegisterCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    return live_patch(&w, 1, "Dark Souls 1.0 talk scripts");
+}
+
 }  // namespace
 
 void v100game_events_external() {
@@ -408,6 +528,8 @@ void v100game_install(bool own) {
     ops.events.holder_file = 0x8;
     ops.event_hook = event_hook;
     ops.msb_hook = msb_hook;
+    ops.lua_hook = lua_hook;
+    ops.esd_hook = esd_hook;
     v100::install(ops, own);
 }
 

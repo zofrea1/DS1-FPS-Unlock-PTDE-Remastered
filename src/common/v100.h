@@ -57,6 +57,10 @@ struct GameOps {
     // protection restored the call; true while it is in. Called the first time the 1.0 rules apply, then by the
     // upkeep while they are wanted. Null: no map layout changes in this game.
     bool (*msb_hook)() = nullptr;
+    // The same for the AI scripts' loader (luaL_loadbuffer's entry: it calls lua_chunk) and the talk scripts' (after a
+    // talk script is registered: it calls esd_loaded). Null: none in this game.
+    bool (*lua_hook)() = nullptr;
+    bool (*esd_hook)() = nullptr;
 };
 
 // Once, at start-up: the game's side, and the FPS Unlock's own setting. Starts the upkeep thread, which applies the
@@ -80,8 +84,8 @@ bool applied();
 bool settled();
 
 // The rules' version, for a bundled mod's handshake: games with the same version apply the same tables. 2: phase 2's
-// table, event rules and warp list. 3: the shops' rows, the maps' layout.
-constexpr uint16_t kRulesVersion = 3;
+// table, event rules and warp list. 3: the shops' rows, the maps' layout. 4: the AI and talk scripts.
+constexpr uint16_t kRulesVersion = 4;
 
 // Map events: the dispatcher's hook calls these around each instruction an event runs (the game's main thread). While
 // the 1.0 rules apply, an instruction of v100_events.inc is swapped for that one step: the event points at our copy of
@@ -94,6 +98,20 @@ void event_post();
 // while the 1.0 rules are wanted, the final values in them become 1.0's. A map already loaded keeps its layout until
 // it loads again (a warp, a death, a quit), so a switch takes effect there; a rest keeps it. Any thread.
 void msb_patch(const wchar_t* map, uint8_t* bytes, size_t size);
+
+// The scripts (v100_scripts.inc). AI: the game side's hook at luaL_loadbuffer's entry hands each chunk (NAME as the
+// game gives it, its bytes and size); while the 1.0 rules are wanted and it is one of ours with every final word in
+// place, BUF and SIZE come back as our patched copy (the game's own copy is never written). An area's AI takes them at
+// its next load. Talk: the hook after a talk script is registered hands its name (L"t101637"), its resident EzState
+// project and its file's size; the 1.0 bytes are written in place while the rules are wanted, the final ones put
+// back while not. Any thread.
+void lua_chunk(const char* name, const uint8_t** buf, size_t* size);
+void esd_loaded(const wchar_t* name, uint8_t* project, size_t file_size);
+// The Sen's Fortress firebomb giant's AI script was loaded: ours (1.0's) or the final game's. Its bombs and lane events
+// follow (v100.cpp, giant_1v0).
+void giant_ai(bool ours);
+// The table's column for this game: 0 Prepare to Die Edition, 1 Remastered.
+int game();
 
 // A lot that the 1.0 rules give back to an enemy (its NpcParam drop): it falls where the enemy dies instead of being
 // handed out by a script. False while the final rules apply.

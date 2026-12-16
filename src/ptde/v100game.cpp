@@ -273,6 +273,107 @@ bool msb_hook() {
     return live_patch(&w, 1, "Dark Souls 1.0 maps");
 }
 
+// ---------------------------------------------------------------- AI scripts
+// luaL_loadbuffer (0x65CB30, cdecl: L, the chunk's bytes, its size, its name) takes every Lua chunk the game runs; an
+// area's AI runs its enemies' chunks through it each time the area's AI is made. Its first two instructions
+// (sub esp,8 ; mov eax,[esp+0x10]) make way for a jmp to ours, which hands the chunk to v100::lua_chunk (that may put
+// our patched copy in the arguments), runs the two and goes on at 0x65CB37.
+constexpr uint32_t kLuaLoad = 0x0065CB30;
+constexpr uint8_t kLuaLoadHead[7] = {0x83, 0xEC, 0x08, 0x8B, 0x44, 0x24, 0x10};
+uint32_t g_lua_back = kLuaLoad + 7;
+
+void __stdcall lua_pre(uint32_t* frame) {
+    // frame: [0] the return, [1] L, [2] the bytes, [3] the size, [4] the name
+    v100::lua_chunk(reinterpret_cast<const char*>(frame[4]), reinterpret_cast<const uint8_t**>(&frame[2]),
+                    reinterpret_cast<size_t*>(&frame[3]));
+}
+
+__declspec(naked) void hk_lua_load() {
+    __asm {
+        pushad
+        lea eax, [esp + 0x20]
+        push eax
+        call lua_pre
+        popad
+        sub esp, 8
+        mov eax, dword ptr [esp + 0x10]
+        jmp dword ptr [g_lua_back]
+    }
+}
+
+bool lua_hook() {
+    uint8_t cur[7];
+    if (!safe_read(at(kLuaLoad), cur, 7)) return false;
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    if (cur[0] == 0xE9 && kLuaLoad + 5 + rel == reinterpret_cast<uintptr_t>(&hk_lua_load)) return true;
+    if (std::memcmp(cur, kLuaLoadHead, 7) != 0) {
+        LOG_ERROR("Dark Souls 1.0: luaL_loadbuffer (%08X) does not start as the game's (another mod's hook?); no 1.0 AI "
+                  "scripts", kLuaLoad);
+        return false;
+    }
+    static uint8_t jmp[7] = {0xE9, 0, 0, 0, 0, 0x90, 0x90};
+    const int32_t to_ours = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&hk_lua_load) - (kLuaLoad + 5));
+    std::memcpy(jmp + 1, &to_ours, 4);
+    LiveWrite w = {at(kLuaLoad), jmp, 7};
+    return live_patch(&w, 1, "Dark Souls 1.0 AI scripts");
+}
+
+// ---------------------------------------------------------------- talk scripts
+// A talk script bundle's onLoad (0xFB8140) registers each .esd at 0xFB829E (0xD195E0, stdcall: the name, the file's
+// bytes, its size; it gives the EsdResCap, whose +0x18 is the resident project: the file from 0x6C on, its offsets
+// made pointers, the bytecode as in the file). That call goes through ours, which hands the project to
+// v100::esd_loaded after the game has made it (or found it made).
+constexpr uint32_t kEsdRegisterCall = 0x00FB829E;
+constexpr uint32_t kEsdRegister = 0x00D195E0;
+uint32_t g_esd_register = kEsdRegister;
+
+void __stdcall esd_post(uint32_t rc, const wchar_t* name, uint32_t size) {
+    uint32_t project = 0;
+    if (rc && name && safe_read(rc + 0x18, &project, 4) && project) {
+        v100::esd_loaded(name, reinterpret_cast<uint8_t*>(project), size);
+    }
+}
+
+__declspec(naked) void hk_esd_register() {
+    __asm {
+        // [esp+4] the name, [esp+8] the bytes, [esp+0xC] the size; ecx as the caller left it
+        push dword ptr [esp + 0xC]
+        push dword ptr [esp + 0xC]
+        push dword ptr [esp + 0xC]
+        call dword ptr [g_esd_register]
+        pushad
+        mov ecx, esp
+        push dword ptr [ecx + 0x2C]
+        push dword ptr [ecx + 0x24]
+        push eax
+        call esd_post
+        popad
+        ret 0xC
+    }
+}
+
+bool esd_hook() {
+    uint8_t cur[5];
+    if (!safe_read(at(kEsdRegisterCall), cur, 5) || cur[0] != 0xE8) {
+        LOG_ERROR("Dark Souls 1.0: no call at the talk script register's call site %08X (another build?)", kEsdRegisterCall);
+        return false;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, cur + 1, 4);
+    const uint32_t to = kEsdRegisterCall + 5 + rel;
+    if (to == reinterpret_cast<uintptr_t>(&hk_esd_register)) return true;
+    if (to != kEsdRegister) {
+        LOG_ERROR("Dark Souls 1.0: the talk script register's call goes elsewhere (%08X, another mod's hook?); no 1.0 "
+                  "talk scripts", to);
+        return false;
+    }
+    static int32_t to_ours = 0;
+    to_ours = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&hk_esd_register) - (kEsdRegisterCall + 5));
+    LiveWrite w = {at(kEsdRegisterCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};
+    return live_patch(&w, 1, "Dark Souls 1.0 talk scripts");
+}
+
 }  // namespace
 
 void v100game_install(bool own) {
@@ -289,5 +390,7 @@ void v100game_install(bool own) {
     ops.events.holder_file = 0x4;
     ops.event_hook = event_hook;
     ops.msb_hook = msb_hook;
+    ops.lua_hook = lua_hook;
+    ops.esd_hook = esd_hook;
     v100::install(ops, own);
 }
