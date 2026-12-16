@@ -436,3 +436,27 @@
 > The game runs as it does without the mod.
 = ゲームは MOD なしの状態で動作します。
 
+> Game rules
+= ゲームのルール
+
+> Off (the final game)
+= OFF（最終版）
+
+> On (offline)
+= ON（オフライン）
+
+> Dark Souls 1.0
+= Dark Souls 1.0
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed. The game plays offline while it is on.
+= 本当の Dark Souls はここから始まる。発売当初のルール：敵のソウル・強靭度・AI、武器・防具・魔法の調整、ドロップ、価格、装備重量。バグは修正済みのままです。ON の間はオフラインです。
+
+> Applies at once in a game started offline; else at the next start, which is offline
+= オフラインで起動したゲームではすぐに、それ以外は次回の起動時（オフライン）に反映されます
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed.
+= 本当の Dark Souls はここから始まる。発売当初のルール：敵のソウル・強靭度・AI、武器・防具・魔法の調整、ドロップ、価格、装備重量。バグは修正済みのままです。
+
+> Applies at once; enemies already loaded keep theirs until the next load screen
+= すぐに反映されます。読み込み済みの敵は次のロード画面まで以前のルールのままです
+

@@ -435,3 +435,27 @@
 
 > The game runs as it does without the mod.
 = Игра работает так же, как без мода.
+
+> Game rules
+= Правила игры
+
+> Off (the final game)
+= Выкл. (финальная версия)
+
+> On (offline)
+= Вкл. (вне сети)
+
+> Dark Souls 1.0
+= Dark Souls 1.0
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed. The game plays offline while it is on.
+= Настоящий Dark Souls начинается здесь. Правила игры, какими они были на её выходе: души, стойкость и ИИ врагов, баланс оружия, брони и заклинаний, добыча и цены, вес снаряжения. Ошибки игры и её данных остаются исправленными. Пока включено, игра идёт вне сети.
+
+> Applies at once in a game started offline; else at the next start, which is offline
+= Действует сразу в игре, запущенной вне сети; иначе при следующем запуске, вне сети
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed.
+= Настоящий Dark Souls начинается здесь. Правила игры, какими они были на её выходе: души, стойкость и ИИ врагов, баланс оружия, брони и заклинаний, добыча и цены, вес снаряжения. Ошибки игры и её данных остаются исправленными.
+
+> Applies at once; enemies already loaded keep theirs until the next load screen
+= Действует сразу; уже загруженные враги сохраняют свои правила до следующей загрузки

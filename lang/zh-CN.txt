@@ -436,3 +436,27 @@
 > The game runs as it does without the mod.
 = 游戏将以未安装模组的状态运行。
 
+> Game rules
+= 游戏规则
+
+> Off (the final game)
+= 关闭（最终版）
+
+> On (offline)
+= 开启（脱机）
+
+> Dark Souls 1.0
+= Dark Souls 1.0
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed. The game plays offline while it is on.
+= 真正的 Dark Souls 从这里开始。首次发售时的规则：敌人的灵魂、韧性与 AI，武器、防具与法术平衡，掉落、价格与装备重量。错误与数据谬误仍保持修正。开启期间为脱机模式。
+
+> Applies at once in a game started offline; else at the next start, which is offline
+= 以脱机模式启动的游戏中立即生效；否则在下次启动（脱机）时生效
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed.
+= 真正的 Dark Souls 从这里开始。首次发售时的规则：敌人的灵魂、韧性与 AI，武器、防具与法术平衡，掉落、价格与装备重量。错误与数据谬误仍保持修正。
+
+> Applies at once; enemies already loaded keep theirs until the next load screen
+= 立即生效；已载入的敌人保持原有规则，直到下一个读取画面
+

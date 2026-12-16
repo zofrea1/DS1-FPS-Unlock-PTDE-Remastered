@@ -436,3 +436,27 @@
 > The game runs as it does without the mod.
 = 게임은 모드 없이 실행될 때와 똑같이 동작합니다.
 
+> Game rules
+= 게임 규칙
+
+> Off (the final game)
+= 꺼짐 (최종 버전)
+
+> On (offline)
+= 켜짐 (오프라인)
+
+> Dark Souls 1.0
+= Dark Souls 1.0
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed. The game plays offline while it is on.
+= 진정한 Dark Souls는 여기서 시작된다. 출시 당시의 규칙: 적의 소울·강인도·AI, 무기·방어구·마법 밸런스, 드롭, 가격, 장비 중량. 버그는 수정된 채로 유지됩니다. 켜면 오프라인으로 실행됩니다.
+
+> Applies at once in a game started offline; else at the next start, which is offline
+= 오프라인으로 시작한 게임에서는 즉시, 그 외에는 다음 시작(오프라인) 때 적용됩니다
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed.
+= 진정한 Dark Souls는 여기서 시작된다. 출시 당시의 규칙: 적의 소울·강인도·AI, 무기·방어구·마법 밸런스, 드롭, 가격, 장비 중량. 버그는 수정된 채로 유지됩니다.
+
+> Applies at once; enemies already loaded keep theirs until the next load screen
+= 즉시 적용됩니다. 이미 불러온 적은 다음 로딩 화면까지 이전 규칙을 유지합니다
+

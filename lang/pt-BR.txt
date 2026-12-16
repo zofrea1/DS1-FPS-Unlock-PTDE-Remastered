@@ -436,3 +436,27 @@
 > The game runs as it does without the mod.
 = O jogo funciona como funcionaria sem o mod.
 
+> Game rules
+= Regras do jogo
+
+> Off (the final game)
+= Desligado (versão final)
+
+> On (offline)
+= Ligado (offline)
+
+> Dark Souls 1.0
+= Dark Souls 1.0
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed. The game plays offline while it is on.
+= O verdadeiro Dark Souls começa aqui. As regras do jogo como eram no lançamento: almas, robustez e IA dos inimigos, equilíbrio de armas, armaduras e feitiços, drops e preços, carga de equipamento. Seus bugs e erros de dados continuam corrigidos. Enquanto está ligado, o jogo roda offline.
+
+> Applies at once in a game started offline; else at the next start, which is offline
+= Aplica-se imediatamente em um jogo iniciado offline; senão, na próxima inicialização, offline
+
+> The true Dark Souls starts here. The game's rules as they were on its first release: enemy souls, toughness and AI, weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed.
+= O verdadeiro Dark Souls começa aqui. As regras do jogo como eram no lançamento: almas, robustez e IA dos inimigos, equilíbrio de armas, armaduras e feitiços, drops e preços, carga de equipamento. Seus bugs e erros de dados continuam corrigidos.
+
+> Applies at once; enemies already loaded keep theirs until the next load screen
+= Aplica-se imediatamente; inimigos já carregados mantêm suas regras até o próximo carregamento
+
