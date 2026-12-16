@@ -306,6 +306,9 @@ struct Settings {
     // The game's keyboard no longer asks DirectInput to keep the Windows key from Windows, which also held back
     // other programs' hotkeys while the game was in front (hotkeys.h). Independent of FPSUnlock.
     bool allow_hotkeys = true;
+    // Dark Souls 1.0 (src/common/v100.h): the game's rules as they were on the 1.00 disc. Off by default. Independent
+    // of FPSUnlock. In Prepare to Co-op's build the host of a session decides it for everyone in the session.
+    bool dark_souls_10 = false;
     // Log a per-command summary for this many seconds after start (0 = off).
     int survey_seconds = 0;
 };

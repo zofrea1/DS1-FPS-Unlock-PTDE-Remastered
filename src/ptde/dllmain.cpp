@@ -34,6 +34,7 @@
 #include "window.h"
 #include "cursor.h"
 #include "xinput_proxy.h"
+#include "v100game.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -131,6 +132,8 @@ DWORD WINAPI worker(void*) {
     framekick_install(settings.fix_framerate_kick);
     audiodevice_install(settings.follow_default_audio_device);
     hotkeys_install(settings.allow_hotkeys);
+    // Dark Souls 1.0 (v100.h): its own switch, whatever FPSUnlock; in a bundled mod's build that mod decides.
+    v100game_install(settings.dark_souls_10);
     drivetype_install(settings.cache_drive_type, settings.profile);
     inputcache_configure(settings.cache_input_reads);
 

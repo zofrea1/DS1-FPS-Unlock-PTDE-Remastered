@@ -14,6 +14,7 @@
 #include "sfxexposure.h"
 #include "state.h"
 #include "trace.h"
+#include "v100.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -72,6 +73,7 @@ void apply_foot_ik(const char* v) { g_foot_ik_ptde_speed.store(on(v) ? 1 : 0, st
 void apply_foot_ik_npcs(const char* v) { g_foot_ik_npcs.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_slide(const char* v) { g_slide_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_hud(const char* v) { g_hud_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
+void apply_v100(const char* v) { v100::set_own(on(v)); }
 void apply_speffect(const char* v) { g_speffect_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_event_wait(const char* v) { g_event_wait_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_bullet(const char* v) { g_bullet_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
@@ -87,6 +89,15 @@ const SettingsMenuChoice kFps[] = {{"30", L"30"},   {"40", L"40"},   {"45", L"45
                                    {"300", L"300"}, {"360", L"360"}, {"480", L"480"}};
 const SettingsMenuChoice kOnOff[] = {{"true", L"On"}, {"false", L"Off"}};
 const SettingsMenuChoice kFeel[] = {{"true", L"The original game's"}, {"false", L"Remastered's"}};
+// Dark Souls 1.0 (src/common/v100.h). Prepare to Co-op's build has the row on its Co-op page instead (the host decides).
+const SettingsMenuChoice kRulesChoice[] = {{"false", L"Off (the final game)"}, {"true", L"On (offline)"}};
+const SettingsMenuRow kRules[] = {
+    {"DarkSouls10", L"Dark Souls 1.0", L"The game's rules as they were on its first release, before any patch: enemy souls, toughness and AI, "
+     L"weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed. "
+     L"The game plays offline while it is on.", kRulesChoice,
+     _countof(kRulesChoice), apply_v100, false,
+     L"Applies at once in a game started offline; else at the next start, which is offline", "false"},
+};
 const SettingsMenuChoice kLook[] = {{"auto", L"Auto"}, {"true", L"The original game's"}, {"false", L"Remastered's"}};
 
 const SettingsMenuRow kFrame[] = {
@@ -889,6 +900,7 @@ bool shots_command(const std::string& cmd) {
 
 bool harness_command(const std::string& cmd) {
     if (!FPSU_DIAGNOSTICS) return false;
+    if (cmd.compare(0, 4, "v100") == 0) return v100::command(cmd.c_str());  // Dark Souls 1.0's state (v100.h)
     if (cmd == "fakefocus 1" || cmd == "fakefocus 0") {
         if (!g_real_foreground) {
             void* fg = nullptr;
@@ -1279,6 +1291,7 @@ void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
     settingspage_add_page(L"Frame rate", kFrame, _countof(kFrame));
     settingspage_add_page(L"Movement", kMovement, _countof(kMovement));
     settingspage_add_page(L"Timing", kTiming, _countof(kTiming));
+    if (!dsr_extension()) settingspage_add_page(L"Game rules", kRules, _countof(kRules));
     const bool pad = hook_xinput();
     hook_user32_keys();
     const bool pc = hook_system_screens() > 0;

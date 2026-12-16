@@ -34,6 +34,10 @@ struct Settings {
     // Skip the start-up logos (INI SkipIntro, IntroSkip accepted): the logo dialog is never opened and the game
     // goes straight on to the title screen. Applies whether or not FPSUnlock is on.
     bool skip_intro = true;
+    // Dark Souls 1.0 (src/common/v100.h): the game's rules as they were on the 1.00 disc. Off by default. Independent
+    // of FPSUnlock. The FPS Unlock alone keeps them out of the final game's online play: with it on the game starts
+    // offline and stays so. In Prepare to Co-op's build the host of a session decides it for everyone in the session.
+    bool dark_souls_10 = false;
     // The game's own frame rate check ends online play after 30 seconds that averaged 15 FPS or less, which one
     // long pause is enough for (see framekick.h). true leaves the check out. Independent of FPSUnlock.
     bool fix_framerate_kick = true;

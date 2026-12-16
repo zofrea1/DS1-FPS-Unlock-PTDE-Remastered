@@ -18,6 +18,8 @@
 #include "resolution.h"
 #include "xinput_proxy.h"
 #include "dxgipresent.h"
+#include "extension.h"
+#include "v100.h"
 
 #include <d3d9.h>
 
@@ -209,6 +211,7 @@ void apply_foot_ik_npcs(const char* v) { footik_set_npcs(lower(v) != "false"); }
 void apply_sway_strength(const char* v) { foliage_set_strength(to_int(v)); }
 void apply_tree_sway(const char* v) { foliage_set_trees(lower(v) == "true"); }
 void apply_draw_objects(const char* v) { drawdist_set_widen(lower(v) == "false" ? 7 : 15); }
+void apply_v100(const char* v) { v100::set_own(lower(v) == "true"); }
 void apply_lod(const char* v) { drawdist_set_lod(to_int(v)); }
 void apply_fx_lod(const char* v) { drawdist_set_effect_lod(to_int(v)); }
 
@@ -300,6 +303,15 @@ const SettingsMenuRow kDistance[] = {
      _countof(kLod), apply_fx_lod, false},
 };
 
+// Dark Souls 1.0 (src/common/v100.h). Prepare to Co-op's build has the row on its Co-op page instead (the host decides).
+const SettingsMenuChoice kRulesChoice[] = {{"false", L"Off (the final game)"}, {"true", L"On"}};
+const SettingsMenuRow kRules[] = {
+    {"DarkSouls10", L"Dark Souls 1.0", L"The game's rules as they were on its first release, before any patch: enemy souls, toughness and AI, "
+     L"weapon, armour and spell balance, drops and prices, equip load. Its bugs and data mistakes stay fixed.", kRulesChoice,
+     _countof(kRulesChoice), apply_v100, false,
+     L"Applies at once; enemies already loaded keep theirs until the next load screen", "false"},
+};
+
 // ---------------------------------------------------------------- drawing
 struct Tex {
     IDirect3DTexture9* tex = nullptr;
@@ -315,8 +327,42 @@ void drop(Tex& t) {
     t = Tex{};
 }
 
+// pageshot NAME (RemoteControl): the page's next picture to fpsu-shots\NAME-page.bmp, as drawn (development only).
+char g_dump_name[64] = {};
+volatile LONG g_dump = 0;
+
+void dump_page(const SettingsPageImage* img) {
+    wchar_t dir[MAX_PATH];
+    GetModuleFileNameW(nullptr, dir, MAX_PATH);
+    if (wchar_t* slash = wcsrchr(dir, L'\\')) slash[1] = 0;
+    wchar_t path[MAX_PATH];
+    _snwprintf_s(path, _TRUNCATE, L"%sfpsu-shots", dir);
+    CreateDirectoryW(path, nullptr);
+    _snwprintf_s(path, _TRUNCATE, L"%sfpsu-shots\\%hs-page.bmp", dir, g_dump_name);
+    FILE* f = _wfopen(path, L"wb");
+    if (!f) return;
+    const uint32_t bytes = static_cast<uint32_t>(img->w) * img->h * 4;
+    BITMAPFILEHEADER fh{};
+    BITMAPINFOHEADER ih{};
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof(fh) + sizeof(ih);
+    fh.bfSize = fh.bfOffBits + bytes;
+    ih.biSize = sizeof(ih);
+    ih.biWidth = img->w;
+    ih.biHeight = -img->h;
+    ih.biPlanes = 1;
+    ih.biBitCount = 32;
+    ih.biCompression = BI_RGB;
+    fwrite(&fh, sizeof(fh), 1, f);
+    fwrite(&ih, sizeof(ih), 1, f);
+    fwrite(img->bits, 1, bytes, f);
+    fclose(f);
+    LOG_INFO("[cmd] pageshot %s: saved (%dx%d)", g_dump_name, img->w, img->h);
+}
+
 bool upload(IDirect3DDevice9* dev, Tex& t, const SettingsPageImage* img) {
     if (!img || !img->bits) return false;
+    if (&t == &g_panel_tex && InterlockedExchange(&g_dump, 0) != 0) dump_page(img);
     if (t.tex && (t.w != img->w || t.h != img->h)) drop(t);
     if (!t.tex) {
         const HRESULT hr = dev->CreateTexture(img->w, img->h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t.tex, nullptr);
@@ -526,6 +572,7 @@ void settingsmenu_install(const wchar_t* ini_path, int key) {
     settingspage_add_page(L"Display", kDisplay, _countof(kDisplay));
     settingspage_add_page(L"Picture", kPicture, _countof(kPicture));
     settingspage_add_page(L"Draw distance", kDistance, _countof(kDistance));
+    if (!ptde_extension()) settingspage_add_page(L"Game rules", kRules, _countof(kRules));
     inputcache_require_hook();
     // Each System menu dialog's Draw: its own method table entry. All of them hold the base class's Draw; one that
     // holds anything else (another build, another mod) is left alone.
@@ -568,6 +615,10 @@ void settingsmenu_dialogs(char* out, int size) {
                   page_offered() ? "offered" : "not offered");
 }
 void settingsmenu_set_open(bool open) { settingspage_set_open(open); }
+void settingsmenu_dump_page(const char* name) {
+    lstrcpynA(g_dump_name, name, sizeof(g_dump_name));
+    InterlockedExchange(&g_dump, 1);
+}
 bool settingsmenu_is_open() { return settingspage_is_open(); }
 
 void settingsmenu_present(IDirect3DDevice9* device) {

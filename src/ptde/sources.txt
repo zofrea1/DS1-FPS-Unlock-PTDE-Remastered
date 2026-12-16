@@ -92,3 +92,6 @@ src\ptde\streamwatch.cpp
 src\ptde\iowatch.cpp
 src\ptde\lockwatch.cpp
 src\ptde\texpreload.cpp
+src\common\v100.cpp
+src\common\livepatch.cpp
+src\ptde\v100game.cpp

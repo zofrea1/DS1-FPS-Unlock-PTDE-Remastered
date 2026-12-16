@@ -29,3 +29,6 @@ src\common\audiodevice.cpp
 src\dsr\exitcrash.cpp
 src\dsr\overlay.cpp
 src\common\settingspage.cpp
+src\common\v100.cpp
+src\common\livepatch.cpp
+src\dsr\v100game.cpp

@@ -21,6 +21,7 @@
 #include "stickflick.h"
 #include "trace.h"
 #include "turnhistory.h"
+#include "v100game.h"
 #include "fpsu_version.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -7383,6 +7384,19 @@ uint64_t hook_launch_step(void* flow) {
 }
 
 uint64_t hook_login_step(void* flow, float dt) {
+    // The FPS Unlock alone with Dark Souls 1.0 on (DarkSouls10): its rules stay out of the final game's online play.
+    const bool rules_offline = !seamless_coop_loaded() && !bundled_mod_networking() && v100game_holds_offline();
+    if (rules_offline) {
+        if (uint8_t* options = g_network_options()) {
+            options[kLaunchSetting] = 0;
+            static std::atomic<int> said{0};
+            if (said.exchange(1) == 0) {
+                LOG_INFO("StartOffline: the game was about to log in; it stays offline while Dark Souls 1.0 "
+                         "(DarkSouls10) is on");
+            }
+        }
+        return g_launch_step(flow);
+    }
     if (!seamless_coop_loaded() && !bundled_mod_networking() && !onlineguard::allow_login()) {
         // A refusal never reaches the login. The launch step reads the same options pointer (0x755D40) itself and
         // needs it: a game without one could not have taken its own offline path either.
@@ -7395,6 +7409,7 @@ uint64_t hook_login_step(void* flow, float dt) {
         }
         return g_launch_step(flow);
     }
+    v100game_note_login();
     return g_login_step(flow, dt);
 }
 
@@ -7453,7 +7468,12 @@ bool install_start_offline() {
         onlineguard::enforce_now("the title menu's Log In cannot be checked");
         return true;
     }
-    if (g_protection_off.load(std::memory_order_relaxed) != 0) {
+    v100game_note_login_hooked();
+    if (v100game_holds_offline()) {
+        LOG_INFO("StartOffline: the title menu's Log In keeps the game offline while Dark Souls 1.0 (DarkSouls10) is on "
+                 "(login step 0x%08X)",
+                 kLoginStepFn);
+    } else if (g_protection_off.load(std::memory_order_relaxed) != 0) {
         LOG_INFO("StartOffline: the title menu's Log In goes online once the online guard has checked the game's code "
                  "(login step 0x%08X)",
                  kLoginStepFn);
@@ -7566,6 +7586,7 @@ void install_boot_flow() {
     if (g_start_offline.load(std::memory_order_relaxed) != 0) {
         install_start_offline();
     }
+    v100game_note_boot_flow();
     framekick_install(g_fix_framerate_kick.load(std::memory_order_relaxed) != 0);
     exitcrash_install(g_fix_exit_crash.load(std::memory_order_relaxed) != 0);
 }

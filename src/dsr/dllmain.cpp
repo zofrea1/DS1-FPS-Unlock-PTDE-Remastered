@@ -19,6 +19,7 @@
 #include "patchwatch.h"
 #include "audiodevice.h"
 #include "onlineguard.h"
+#include "v100game.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -102,6 +103,22 @@ DWORD WINAPI worker(void*) {
         LOG_INFO("StartOffline: on for this run: the game's protection could not be switched off (see the line above), "
                  "and online it would report the FPS Unlock's changes as tampering");
     }
+    // Dark Souls 1.0 on: its rules stay out of the final game's online play, so the run starts offline and its login
+    // step keeps it there (patches.cpp hook_login_step). A bundled mod that runs the online play itself (Prepare to
+    // Co-op on) decides the rules instead, and StartOffline then leaves the launch setting to it.
+    if (settings.dark_souls_10 && !settings.start_offline) {
+        wchar_t dir[MAX_PATH];
+        lstrcpynW(dir, exe_path, MAX_PATH);
+        if (wchar_t* slash = wcsrchr(dir, L'\\')) slash[1] = 0;
+        if (overhaul_installed(dir)) {
+            LOG_INFO("DarkSouls10: beside PvP Overhaul the game's own launch setting decides; the 1.0 rules wait for a "
+                     "run that starts offline");
+        } else {
+            settings.start_offline = true;
+            LOG_INFO("StartOffline: on for this run: Dark Souls 1.0 (DarkSouls10) is on, and its rules are kept out of "
+                     "the final game's online play");
+        }
+    }
     LOG_INFO("FPSUnlock: %s", settings.fps_unlock ? "true" : "false");
     LOG_INFO("MaxFPS: %d", settings.target_fps);
     LOG_INFO("BonfireFix: %s", settings.bonfire_unstick ? "true" : "false");
@@ -121,6 +138,8 @@ DWORD WINAPI worker(void*) {
     }
     // The sound device: its own switch, whatever FPSUnlock (fmod_event64.dll's import table, not the game's code).
     audiodevice_install(settings.follow_default_audio_device);
+    // Dark Souls 1.0 (v100.h): its own switch, whatever FPSUnlock, after a bundled mod's hold on patching.
+    v100game_install(settings.dark_souls_10);
     // FPSUnlock is the master switch: nothing below, diagnostics included, runs without it. StartOffline, SkipIntro,
     // FixFramerateKick, FixExitCrash and FollowDefaultAudioDevice have their own switches. A bundled mod does not
     // depend on it.

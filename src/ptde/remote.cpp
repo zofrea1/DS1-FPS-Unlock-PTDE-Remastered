@@ -1,3 +1,4 @@
+#include "v100.h"
 #include "remote.h"
 #include "d3d.h"
 
@@ -2837,6 +2838,16 @@ void run(const std::string& line) {
     if (run_more(t)) return;
     const std::string& c = t[0];
     auto num = [&](size_t k, long dflt) { return k < t.size() ? std::strtol(t[k].c_str(), nullptr, 0) : dflt; };
+    if (c == "pageshot" && t.size() > 1) {  // pageshot NAME: the settings page's picture (it is drawn after `shot`)
+        settingsmenu_dump_page(t[1].c_str());
+        out("pageshot %s", t[1].c_str());
+        return;
+    }
+    if (c == "v100") {  // v100 [on|off|own]: Dark Souls 1.0's state (v100.h), the answer in the log
+        v100::command(line.c_str());
+        out("v100 %s", t.size() > 1 ? t[1].c_str() : "status");
+        return;
+    }
     if (c == "sfxlive" && t.size() > 2) {  // outside the chain below (its nesting is at the compiler's limit)
         sfx_set_live(num(1, 1) != 0, num(2, 1) != 0);
         out("sfxlive sway %ld actions %ld", num(1, 1), num(2, 1));
