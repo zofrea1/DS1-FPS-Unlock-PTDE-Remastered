@@ -14,6 +14,7 @@
 #include "onlineguard.h"
 #include "remote.h"
 #include "ladder.h"
+#include "nearalloc.h"
 #include "sfxexposure.h"
 #include "fpsu_buildcfg.h"
 #include "rollhistory.h"
@@ -349,25 +350,6 @@ void* make_qpc_thunk() {
     VirtualProtect(code, 0x1000, PAGE_EXECUTE_READ, &old);
     FlushInstructionCache(GetCurrentProcess(), code, 0x1000);
     return code;
-}
-
-void* alloc_near(uint8_t* site) {
-    SYSTEM_INFO info{};
-    GetSystemInfo(&info);
-    const uintptr_t gran = info.dwAllocationGranularity;
-    const auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(g_image);
-    const auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(g_image + dos->e_lfanew);
-    uintptr_t cursor = (reinterpret_cast<uintptr_t>(g_image) + nt->OptionalHeader.SizeOfImage + gran - 1) &
-                       ~(gran - 1);
-    const uintptr_t limit = reinterpret_cast<uintptr_t>(site) + 0x70000000ull;
-    for (; cursor < limit; cursor += gran) {
-        void* page = VirtualAlloc(reinterpret_cast<void*>(cursor), 0x1000, MEM_RESERVE | MEM_COMMIT,
-                                  PAGE_READWRITE);
-        if (page) {
-            return page;
-        }
-    }
-    return nullptr;
 }
 
 // Constants the game reads every frame, recomputed from the frame time by apply_frame_step().

@@ -2,6 +2,7 @@
 
 #include "fpsu_buildcfg.h"
 #include "log.h"
+#include "nearalloc.h"
 #include "saferead.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -346,21 +347,6 @@ void hook_tone_map(void* hdr, uint8_t* ctx, void* targets) {
 }
 
 // ---------------------------------------------------------------- install
-
-void* alloc_near(uint8_t* site) {
-    SYSTEM_INFO info{};
-    GetSystemInfo(&info);
-    const uintptr_t gran = info.dwAllocationGranularity;
-    const auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(g_image);
-    const auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(g_image + dos->e_lfanew);
-    uintptr_t cursor = (reinterpret_cast<uintptr_t>(g_image) + nt->OptionalHeader.SizeOfImage + gran - 1) & ~(gran - 1);
-    const uintptr_t limit = reinterpret_cast<uintptr_t>(site) + 0x70000000ull;
-    for (; cursor < limit; cursor += gran) {
-        void* page = VirtualAlloc(reinterpret_cast<void*>(cursor), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-        if (page) return page;
-    }
-    return nullptr;
-}
 
 // Entry hook: SITE's first N bytes (PROLOGUE) jump to HOOK; returns the trampoline that runs them and goes on.
 void* hook_entry(uint32_t rva, const uint8_t* prologue, size_t n, void* hook, const char* what) {

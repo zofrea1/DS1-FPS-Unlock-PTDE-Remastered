@@ -11,3 +11,5 @@ nexus/
 # test_sunquery stand-in DLLs (tools/test_rendermath/build_sunquery.bat)
 tools/test_rendermath/sunquery_dll/
 tools/test_rendermath/sunquery_game/
+# test_nearalloc builds (tools/test_nearalloc/build.bat)
+tools/test_nearalloc/*.exe

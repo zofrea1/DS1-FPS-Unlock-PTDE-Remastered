@@ -13,6 +13,7 @@ src\common\rollhistory.cpp
 src\common\turnhistory.cpp
 src\dsr\settings.cpp
 src\dsr\bonfire.cpp
+src\dsr\nearalloc.cpp
 src\dsr\patches.cpp
 src\dsr\trace.cpp
 src\dsr\watch.cpp
