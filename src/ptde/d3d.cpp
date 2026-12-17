@@ -1,4 +1,3 @@
-#include "depthrev.h"
 #include "d3d.h"
 
 #include "aspect.h"
@@ -303,7 +302,6 @@ HRESULT WINAPI hook_reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* pp) {
         }
         d3d->Release();
     }
-    depthrev_adjust_present(pp, settings().reversed_depth);
     const D3DFORMAT asked = fit_back_buffer_format(pp, "Reset");
     d3dperf_reset();
     surfpool_reset();
@@ -353,7 +351,6 @@ HRESULT WINAPI hook_create_device(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type
         aspect_adjust_present(d3d, adapter, pp, "CreateDevice");
     }
     if (settings().fps_unlock) adjust_present_parameters(d3d, adapter, pp, "CreateDevice");
-    depthrev_adjust_present(pp, settings().reversed_depth);
     if (resolution_output_10bit() && !g_dxvk_active && g_proton_10bit < 0 && d3d_under_proton()) {
         char text[512];
         const HWND w = pp && pp->hDeviceWindow ? pp->hDeviceWindow : window;
@@ -385,7 +382,6 @@ HRESULT WINAPI hook_create_device(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type
                   client.right - client.left, client.bottom - client.top);
     }
     if (SUCCEEDED(hr) && out && *out) {
-        depthrev_hook_device(*out, settings().reversed_depth && g_dxvk_active);  // beneath every other hook (ReversedDepth, experimental)
         occl_capture_device(*out);  // before any hook
         const PtdeExtension* ext = ptde_extension();
         if (ext && ext->device_created) ext->device_created(*out);
@@ -510,6 +506,15 @@ HRESULT WINAPI hook_create_device(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type
                          "shadow comparison is used; ShadowMapResolution keeps the texel weave fine");
             }
         }
+        if (settings().reversed_depth_listed) {
+            static bool told = false;
+            if (!told) {
+                told = true;
+                LOG_INFO("ReversedDepth is no longer a setting (3.8.0): it kept the depth in reversed 32-bit float, "
+                         "but the game's own depth math rounds about as coarsely before it, so distant flicker "
+                         "hardly changed. The game's own depth is used");
+            }
+        }
         dofwatch_hook_device(*out);
         occl_set_device(*out);
     }
@@ -559,9 +564,6 @@ void route_to_dxvk() {
     _snwprintf_s(path, _TRUNCATE, L"%s%s", dir, kDxvkFileName);
     dxgipresent_set_pacing(settings().dxvk_paced_present, limiter_requested_fps);
     dxgipresent_set_hdr_chain(settings().dxvk_hdr_swap_chain);
-    // ReversedDepth: DXVK keeps the game's 24-bit depth buffers in 32-bit float ones (as it always does on GPUs
-    // without 24-bit depth, AMD's among them), with stencil and multisampling as before.
-    if (settings().reversed_depth) dxvk_add_option("d3d9.useD32forD24", "True");  // only read when DXVK loads
     // DxvkMaxFrameLatency: unless the player's dxvk.conf next to the game says otherwise (DXVK_CONFIG is checked by
     // dxvk_add_option itself).
     const int latency = settings().dxvk_max_frame_latency;

@@ -487,7 +487,7 @@ Settings settings_load(const wchar_t* dll_path) {
         } else if (key == "largeaddressaware") {
             s.large_address_aware = parse_bool(val);
         } else if (key == "reverseddepth") {
-            s.reversed_depth = parse_bool(val);
+            s.reversed_depth_listed = true;  // removed in 3.8.0 (it changed next to nothing)
         } else if (key == "fixframeratekick") {
             s.fix_framerate_kick = parse_bool(val);
         } else if (key == "survey") {
