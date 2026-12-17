@@ -15,6 +15,7 @@
 #include "../common/saferead.h"
 #include "../common/v100.h"
 #include "extension.h"
+#include "nearalloc.h"
 
 namespace {
 
@@ -91,23 +92,6 @@ uint8_t* g_code_page = nullptr;
 std::atomic<int> g_boot_flow{0};
 std::atomic<int> g_login_hooked{0};
 std::atomic<int> g_logged_in{0};
-
-// A read/write page within reach of a rip-relative operand at SITE (above the image, as patches.cpp's alloc_near).
-void* alloc_near(uint8_t* site) {
-    SYSTEM_INFO info{};
-    GetSystemInfo(&info);
-    const uintptr_t gran = info.dwAllocationGranularity;
-    const auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(image());
-    const auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(image() + dos->e_lfanew);
-    uintptr_t cursor = (reinterpret_cast<uintptr_t>(image()) + nt->OptionalHeader.SizeOfImage + gran - 1) & ~(gran - 1);
-    const uintptr_t limit = reinterpret_cast<uintptr_t>(site) + 0x70000000ull;
-    for (; cursor < limit; cursor += gran) {
-        if (void* p = VirtualAlloc(reinterpret_cast<void*>(cursor), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
-            return p;
-        }
-    }
-    return nullptr;
-}
 
 int32_t disp_to(uint32_t insn, const void* target) {
     return static_cast<int32_t>(static_cast<const uint8_t*>(target) - (rva(insn) + 8));
