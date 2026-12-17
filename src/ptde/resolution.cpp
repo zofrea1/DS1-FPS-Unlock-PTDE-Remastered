@@ -107,11 +107,16 @@ constexpr UINT kOriginalWidth = 1024;
 using CreateTextureFn = HRESULT(WINAPI*)(IDirect3DDevice9*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL,
                                          IDirect3DTexture9**, HANDLE*);
 CreateTextureFn o_create_texture = nullptr;
-// DSfix in between (the game holds DSfix's device wrapper): its dofOverrideResolution enlarges the 512x360 and
-// 256x180 targets that keep their original sizes here. Those are made on the device under the wrapper instead, so
-// DSfix never sees them (it only wraps the device; textures pass through it as they are).
+// DSfix in between (the game holds DSfix's device wrapper): its dofOverrideResolution enlarges every 512x360 and
+// 256x180 texture, whatever its use, and those targets keep their original sizes here. They are made on the device
+// under the wrapper instead, so DSfix never sees them (it only wraps the device; textures pass through it as they
+// are). That takes the depth textures as well as the colour targets: the effects' 512x360 depth (T64) and the water
+// reflection's 256x180 one. Enlarged beside a 512x360 colour target, the effects' depth no longer matched what
+// EffectsResolution and WaterResolution look for, so the game's own 512x360 effects stayed, laid over the scene with a
+// depth of another size: outlines in fog came out stair-stepped on the 512x360 grid (issue #12).
 bool g_bypass_dsfix = false;
 volatile LONG g_bypassed = 0;
+volatile LONG g_bypassed_depth = 0;
 using CreatePSFn = HRESULT(WINAPI*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
 using SetPSFn = HRESULT(WINAPI*)(IDirect3DDevice9*, IDirect3DPixelShader9*);
 using SetTextureFn = HRESULT(WINAPI*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
@@ -1505,7 +1510,7 @@ HRESULT WINAPI hk_set_viewport(IDirect3DDevice9* dev, const D3DVIEWPORT9* vp) {
 HRESULT WINAPI hk_create_texture(IDirect3DDevice9* dev, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT f,
                                  D3DPOOL pool, IDirect3DTexture9** out, HANDLE* shared) {
     const bool post = (w == 512 && h == 360) || (w == 256 && h == 180);
-    if (g_bypass_dsfix && post && (usage & D3DUSAGE_RENDERTARGET) && out && !shared) {
+    if (g_bypass_dsfix && post && (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) && out && !shared) {
         // The device under the wrapper: any texture the wrapper hands out knows it.
         IDirect3DTexture9* probe = nullptr;
         if (SUCCEEDED(o_create_texture(dev, 4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &probe, nullptr)) && probe) {
@@ -1516,7 +1521,12 @@ HRESULT WINAPI hk_create_texture(IDirect3DDevice9* dev, UINT w, UINT h, UINT lev
                 const HRESULT hr = real->CreateTexture(w, h, levels, usage, f, pool, out, nullptr);
                 real->Release();
                 if (SUCCEEDED(hr)) {
-                    if (InterlockedIncrement(&g_bypassed) == 1) {
+                    if (usage & D3DUSAGE_DEPTHSTENCIL) {
+                        if (InterlockedIncrement(&g_bypassed_depth) == 1) {
+                            LOG_INFO("Resolution: the %ux%u depth textures (effects, water reflection) are made beside "
+                                     "DSfix, so its dofOverrideResolution leaves them at their original sizes", w, h);
+                        }
+                    } else if (InterlockedIncrement(&g_bypassed) == 1) {
                         LOG_INFO("Resolution: the %ux%u depth of field and glare targets are made beside DSfix, so its "
                                  "dofOverrideResolution leaves them at their original sizes", w, h);
                     }
