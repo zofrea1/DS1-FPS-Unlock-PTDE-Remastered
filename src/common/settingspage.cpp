@@ -580,8 +580,13 @@ void build_panel(int screen_w, int screen_h) {
             }
             text(s, rowf, kWhite, K(50), y, label_w, row_h - K(4), label.c_str(),
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            text(s, rowf, sel ? kGold : r.def.live ? kLive : kWhite, value_x, y, W - value_x - K(50), row_h - K(4),
-                 value.c_str(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            COLORREF value_col = sel ? kGold : r.def.live ? kLive : kWhite;
+            if (!r.def.text && !r.def.live && !r.choices.empty() && r.choices[r.current].rgb) {
+                const uint32_t c = r.choices[r.current].rgb;  // the choice's own (settingspage.h), chosen row or not
+                value_col = RGB((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+            }
+            text(s, rowf, value_col, value_x, y, W - value_x - K(50), row_h - K(4), value.c_str(),
+                 DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             if (r.restart) {
                 text(s, smallf, kLater, W / 2 - K(140), y, K(160), row_h - K(4), tr(L"restart"), DT_RIGHT | DT_VCENTER |
                      DT_SINGLELINE);

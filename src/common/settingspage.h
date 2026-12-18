@@ -11,7 +11,12 @@
 struct SettingsMenuChoice {
     const char* ini;       // the value written to the INI
     const wchar_t* label;  // shown
+    // The value's colour while this choice is the row's, as 0xRRGGBB; 0: the page's own (white, gold on the row
+    // chosen). A choice there for completeness that few should pick (Prepare to Co-op's One-time drops "Off", 3.8.0)
+    // is drawn in kSettingsChoiceWarn.
+    uint32_t rgb = 0;
 };
+constexpr uint32_t kSettingsChoiceWarn = 0xEB5A46;  // red, readable on the page's dark back and on the chosen row
 struct SettingsMenuRow {
     const char* key;  // INI key
     const wchar_t* label;
