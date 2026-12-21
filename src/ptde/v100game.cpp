@@ -382,7 +382,9 @@ constexpr uint32_t kLuaLoad = 0x0065CB30;
 constexpr uint8_t kLuaLoadHead[7] = {0x83, 0xEC, 0x08, 0x8B, 0x44, 0x24, 0x10};
 uint32_t g_lua_back = kLuaLoad + 7;
 
-thread_local int t_lua_test = 0;  // our own test load goes through untouched
+// Set while this thread makes our own test load, which goes through untouched. In a TlsAlloc slot rather than a
+// thread_local variable, so the DLL has no static TLS section (as sfx.cpp; package_release.bat checks it).
+DWORD g_lua_test_slot = TlsAlloc();
 
 // v100::LuaTest. Lua 5.0's lua_State (32-bit): +8 top, +0xC base, +0x18 stack_last, +0x1C stack, +0x20 stacksize, with
 // stack_last = stack + (stacksize - 6) values; checked before anything is called. The load leaves one value on the
@@ -398,9 +400,9 @@ int lua_test(void* ctx, const uint8_t* buf, size_t size, const char* name, int* 
     if ((obj != 8 && obj != 16) || (top - stack) % obj != 0) return -1;
     const uint32_t index = (top - stack) / obj;
     using LoadFn = int(__cdecl*)(uint32_t, const uint8_t*, uint32_t, const char*);
-    t_lua_test = 1;
+    if (g_lua_test_slot == TLS_OUT_OF_INDEXES || !TlsSetValue(g_lua_test_slot, &g_lua_test_slot)) return -1;
     const int r = reinterpret_cast<LoadFn>(kLuaLoad)(L, buf, static_cast<uint32_t>(size), name);
-    t_lua_test = 0;
+    TlsSetValue(g_lua_test_slot, nullptr);
     uint32_t after[6] = {};
     if (!safe_read(L + 8, after, sizeof(after))) return -1;
     const uint32_t new_stack = after[5];
@@ -416,7 +418,10 @@ int lua_test(void* ctx, const uint8_t* buf, size_t size, const char* name, int* 
 
 void __stdcall lua_pre(uint32_t* frame) {
     // frame: [0] the return, [1] L, [2] the bytes, [3] the size, [4] the name
-    if (t_lua_test) return;
+    const DWORD error = GetLastError();  // TlsGetValue clears the thread's last error; the game's code keeps its own
+    const bool testing = g_lua_test_slot != TLS_OUT_OF_INDEXES && TlsGetValue(g_lua_test_slot) != nullptr;
+    SetLastError(error);
+    if (testing) return;
     v100::lua_chunk(reinterpret_cast<const char*>(frame[4]), reinterpret_cast<const uint8_t**>(&frame[2]),
                     reinterpret_cast<size_t*>(&frame[3]), lua_test, reinterpret_cast<void*>(frame[1]));
 }
