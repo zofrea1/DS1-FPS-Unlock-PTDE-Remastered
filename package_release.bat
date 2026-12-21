@@ -22,20 +22,20 @@ if errorlevel 1 exit /b 1
 if exist build\release rmdir /s /q build\release
 mkdir build\release\remastered build\release\ptde
 
-rem Neither DLL may import the diagnostics' thread context, thread suspension or keyboard functions, and PTDE's may
-rem not have a static TLS section (Thread Storage Directory). Remastered's links dearxan (switching the game's
-rem protection off for online play), whose Rust code imports SuspendThread and GetThreadContext and has a TLS section,
-rem as Prepare to Co-op's Remastered DLL does: those are allowed there.
+rem Neither DLL may import the diagnostics' functions that change a thread's context or read the keyboard, and PTDE's
+rem may not have a static TLS section (Thread Storage Directory; Remastered's links dearxan, whose Rust code has one).
+rem CreateToolhelp32Snapshot, SuspendThread and GetThreadContext are allowed since 3.8.0: the Dark Souls 1.0 rules'
+rem live switch pauses the game's threads while it changes code (src\common\livepatch.cpp).
 cmd /c "call %VCVARS% x64 >nul && dumpbin /nologo /imports /headers build\ptde\xinput1_3.dll" > build\release\pe-check.txt
 if errorlevel 1 exit /b 1
 cmd /c "call %VCVARS% x64 >nul && dumpbin /nologo /imports /headers build\dsr\dinput8.dll" > build\release\pe-check-dsr.txt
 if errorlevel 1 exit /b 1
-findstr /r /c:" SuspendThread$" /c:" GetThreadContext$" /c:" SetThreadContext$" /c:" CreateToolhelp32Snapshot$" /c:" GetAsyncKeyState$" build\release\pe-check.txt
+findstr /r /c:" SetThreadContext$" /c:" GetAsyncKeyState$" build\release\pe-check.txt
 if not errorlevel 1 (
     echo The PTDE DLL imports a diagnostics function; see build\release\pe-check.txt.
     exit /b 1
 )
-findstr /r /c:" SetThreadContext$" /c:" CreateToolhelp32Snapshot$" /c:" GetAsyncKeyState$" build\release\pe-check-dsr.txt
+findstr /r /c:" SetThreadContext$" /c:" GetAsyncKeyState$" build\release\pe-check-dsr.txt
 if not errorlevel 1 (
     echo The Remastered DLL imports a diagnostics function; see build\release\pe-check-dsr.txt.
     exit /b 1
