@@ -214,6 +214,7 @@ bool event_hook() {
     }
     int32_t rel = 0;
     std::memcpy(&rel, cur + 1, 4);
+    if (kDispatchCall + 5 + rel == reinterpret_cast<uintptr_t>(&hk_dispatch)) return true;  // in already
     if (kDispatchCall + 5 + rel != kDispatch) {
         LOG_ERROR("Dark Souls 1.0: the event dispatcher's call goes elsewhere (%08X, another mod's hook?); no event rules",
                   kDispatchCall + 5 + rel);

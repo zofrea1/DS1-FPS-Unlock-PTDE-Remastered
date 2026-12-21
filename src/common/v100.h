@@ -66,7 +66,8 @@ struct GameOps {
     // call; true while it is in. Called with event_hook, and again at each switch. Null: no restarts in this game.
     bool (*frame_hook)() = nullptr;
     // Puts this game's hook on the event dispatcher (around its one call) unless a bundled mod's hook calls
-    // event_pre/event_post. Called once, the first time the 1.0 rules apply. Null: no event rules in this game.
+    // event_pre/event_post, or puts it back when the game's protection restored the call; true while it is in. Called
+    // the first time the 1.0 rules apply, then by the upkeep while they are wanted. Null: no event rules in this game.
     bool (*event_hook)() = nullptr;
     // Puts this game's hook on the MSB loader's one call (it calls msb_patch), or puts it back when the game's
     // protection restored the call; true while it is in. Called the first time the 1.0 rules apply, then by the
@@ -167,8 +168,11 @@ void player_tick(const GameOps& ops, bool want, const char* why);
 void player_status(char* out, size_t n);
 
 // A lot that the 1.0 rules give back to an enemy (its NpcParam drop): it falls where the enemy dies instead of being
-// handed out by a script. False while the final rules apply.
+// handed out by a script. False while the final rules apply, or while the event rules that take the script's award away
+// are not in (the enemy keeps the final game's drop then).
 bool ground_drop_lot(int32_t lot);
+// Whether LOT is such a lot, whatever the rules now: its drop comes one way or the other.
+bool ground_lot(int32_t lot);
 
 // What the last apply did, for a status line: values written, already right, left alone (someone else's), rows the
 // game does not have.

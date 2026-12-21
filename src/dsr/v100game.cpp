@@ -281,8 +281,9 @@ int32_t call_now(uint32_t site) {
 bool event_hook() {
     std::lock_guard<std::mutex> lock(g_event_lock);
     if (g_events_external) return true;  // Prepare to Co-op's hook calls the rules
-    if (g_event_hooked) return true;
-    if (call_now(kDispatchCall) != call_rel(kDispatchCall, rva(kDispatch))) {
+    const int32_t now = call_now(kDispatchCall);
+    if (g_event_stub && now == call_rel(kDispatchCall, g_event_stub)) return true;
+    if (now != call_rel(kDispatchCall, rva(kDispatch))) {
         LOG_ERROR("Dark Souls 1.0: the event dispatcher's call at %X does not go to it (another mod's hook?); no event "
                   "rules", kDispatchCall);
         return false;
@@ -298,6 +299,7 @@ bool event_hook() {
         FlushInstructionCache(GetCurrentProcess(), stub, sizeof(code));
         g_event_stub = stub;
     }
+    if (g_event_hooked) LOG_INFO("Dark Souls 1.0: the event dispatcher's call was put back to the game's; ours again");
     static int32_t to_ours = 0;
     to_ours = call_rel(kDispatchCall, g_event_stub);
     LiveWrite w = {rva(kDispatchCall + 1), reinterpret_cast<const uint8_t*>(&to_ours), 4};

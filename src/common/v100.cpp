@@ -293,6 +293,13 @@ bool giant_1v0(bool on) {
     return a == 1 || (a == -1 && on && g_lua_hook.load(std::memory_order_relaxed) == 1);
 }
 
+// The table's own drops for the enemies whose drop their script hands out in the final game (NpcParam, slot 6): 1.0's
+// only while the event dispatcher's hook is in, as it is the event rules that take the scripts' award away. Without
+// them the enemy would drop its lot and its script award it too.
+bool ground_value(const V100Value& v) {
+    return kV100Params[kV100Fields[v.field].param].slot == 6 && ground_lot(static_cast<int32_t>(v.v100));
+}
+
 // Writes the table one way. Under g_lock.
 Counts apply_params(const File* files, bool on) {
     Counts c;
@@ -304,7 +311,9 @@ Counts apply_params(const File* files, bool on) {
             ++c.missing;
             continue;
         }
-        const bool v100 = needs_ai(v) ? giant_1v0(on) : on;
+        const bool v100 = needs_ai(v)       ? giant_1v0(on)
+                          : ground_value(v) ? on && g_event_hook.load(std::memory_order_relaxed) == 1
+                                            : on;
         const uint32_t from = v100 ? v.final_v : v.v100;
         const uint32_t to = v100 ? v.v100 : v.final_v;
         const uint32_t cur = read_field(row, fd, g);
@@ -327,7 +336,8 @@ void hooks() {
         g_event_hook.store(hooked ? 1 : -1);
         LOG_INFO("Dark Souls 1.0: map events: %d rules (%d ground-drop lots), %s", kEventRules,
                  static_cast<int>(sizeof(kV100GroundLots) / sizeof(kV100GroundLots[0])),
-                 hooked ? "the hook on the event dispatcher is in" : "the hook on the event dispatcher could not go in");
+                 hooked ? "the hook on the event dispatcher is in"
+                        : "the hook on the event dispatcher could not go in (the enemies' drops stay the final game's)");
     }
     if (g_ops.frame_hook && g_ops.event_restart && g_event_hook.load() == 1 && g_frame_hook.load() == 0) {
         const bool hooked = g_ops.frame_hook();
@@ -416,6 +426,14 @@ DWORD WINAPI upkeep(void*) {
             continue;
         }
         // Remastered's protection can put a patched routine's original bytes back: the changes go in again.
+        if (want && g_event_hook.load() == 1 && !g_ops.event_hook()) {
+            // The scripts award the enemies' drops again: their own go back to final's.
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_event_hook.store(-1);
+            LOG_INFO("Dark Souls 1.0: the hook on the event dispatcher is gone; the map events and the enemies' drops "
+                     "are the final game's");
+            apply_params(files, true);
+        }
         if (want && g_msb_hook.load() == 1 && !g_ops.msb_hook()) g_msb_hook.store(-1);
         if (want && g_esd_hook.load() == 1 && !g_ops.esd_hook()) g_esd_hook.store(-1);
         if (want && g_lua_hook.load() == 1 && !g_ops.lua_hook()) {
@@ -426,9 +444,14 @@ DWORD WINAPI upkeep(void*) {
             LOG_INFO("Dark Souls 1.0: the AI scripts' hook is gone; the firebomb giant throws by final's lanes");
             apply_params(files, true);
         }
-        if (want && g_ops.code_state && g_code_on.load() && g_ops.code_state() == 0) {
+        // It can put back some of the sites alone (a mix, -1), so anything but all of ours is looked at; code() leaves a
+        // site that holds neither the final nor the 1.0 bytes, and says so.
+        const int code_now = want && g_ops.code_state && g_code_on.load() ? g_ops.code_state() : 1;
+        if (code_now != 1) {
             std::lock_guard<std::mutex> lock(g_lock);
-            LOG_INFO("Dark Souls 1.0: the game's code was put back to the final rules; changing it again");
+            LOG_INFO("Dark Souls 1.0: %s; changing it again",
+                     code_now == 0 ? "the game's code was put back to the final rules"
+                                   : "some of the game's code was put back to the final rules");
             if (!g_ops.code(true)) g_code_on.store(0);
         }
         // The talk scripts a switch during a load could not reach, and c0000's data loaded again.
@@ -701,7 +724,9 @@ void event_pre(uintptr_t ev) {
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
     }
-    if (!g_applied.load(std::memory_order_relaxed)) return;
+    // Not either once the hook counts as gone while something still calls it: the enemies' drops are final's then, and
+    // so is their scripts' award.
+    if (!g_applied.load(std::memory_order_relaxed) || g_event_hook.load(std::memory_order_relaxed) != 1) return;
     uintptr_t instr = 0, args = 0;
     int r = -1;
     __try {
@@ -742,12 +767,17 @@ void events_frame(uintptr_t manager) {
     restart_waiting(manager);
 }
 
-bool ground_drop_lot(int32_t lot) {
-    if (!g_applied.load(std::memory_order_relaxed) || lot <= 0) return false;
+bool ground_lot(int32_t lot) {
+    if (lot <= 0) return false;
     for (int32_t l : kV100GroundLots) {
         if (l == lot) return true;
     }
     return false;
+}
+
+bool ground_drop_lot(int32_t lot) {
+    return g_applied.load(std::memory_order_relaxed) && g_event_hook.load(std::memory_order_relaxed) == 1 &&
+           ground_lot(lot);
 }
 
 bool wanted() { return want_now(); }
