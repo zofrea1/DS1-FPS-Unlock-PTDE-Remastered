@@ -602,9 +602,11 @@ void build_panel(int screen_w, int screen_h) {
             const Row& r = p.rows[g_row];
             wchar_t live_help[480] = L"";
             if (r.def.live_help) r.def.live_help(live_help, _countof(live_help));
-            text(s, smallf, kWhite, K(50), help_top + K(14), W - K(100), K(84), live_help[0] ? live_help : tr(r.def.help),
-                 DT_LEFT | DT_WORDBREAK);
-            text(s, smallf, r.def.apply && !r.def.when ? kLive : kLater, K(50), help_top + K(104), W - K(100), K(32),
+            // Room for four lines, in the taller Japanese, Korean and Chinese fonts three (K(84), three and two of
+            // them, cut the last line of the longest translations). The line below ends where the keys' line begins.
+            text(s, smallf, kWhite, K(50), help_top + K(14), W - K(100), K(110),
+                 live_help[0] ? live_help : tr(r.def.help), DT_LEFT | DT_WORDBREAK);
+            text(s, smallf, r.def.apply && !r.def.when ? kLive : kLater, K(50), help_top + K(126), W - K(100), K(32),
                  r.def.when  ? tr(r.def.when)
                  : !r.def.key ? L""
                  : r.def.apply ? tr(L"Applies at once")
