@@ -137,6 +137,9 @@ bool find_key(const std::string& text, const char* key, size_t* value_at, size_t
                 size_t v = eq + 1;
                 while (v < end && (text[v] == ' ' || text[v] == '\t')) ++v;
                 size_t e = end;
+                // '#' starts a comment behind a value too (settings_read): no part of the value, and kept.
+                const size_t hash = text.find('#', v);
+                if (hash != std::string::npos && hash < e) e = hash;
                 while (e > v && (text[e - 1] == '\r' || text[e - 1] == ' ' || text[e - 1] == '\t')) --e;
                 *value_at = v;
                 *value_end = e;
