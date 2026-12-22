@@ -73,6 +73,7 @@ src\ptde\steamguard.cpp
 src\ptde\intro.cpp
 src\ptde\laa.cpp
 src\ptde\framekick.cpp
+src\ptde\queryguard.cpp
 src\ptde\hotkeys.cpp
 src\common\audiodevice.cpp
 src\ptde\focus.cpp

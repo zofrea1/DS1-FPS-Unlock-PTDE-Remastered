@@ -18,6 +18,7 @@
 #include "intro.h"
 #include "laa.h"
 #include "framekick.h"
+#include "queryguard.h"
 #include "hotkeys.h"
 #include "audiodevice.h"
 #include "focus.h"
@@ -130,6 +131,7 @@ DWORD WINAPI worker(void*) {
     intro_install(settings.skip_intro);
     laa_ensure(settings.large_address_aware);
     framekick_install(settings.fix_framerate_kick);
+    queryguard_install();
     audiodevice_install(settings.follow_default_audio_device);
     hotkeys_install(settings.allow_hotkeys);
     // Dark Souls 1.0 (v100.h): its own switch, whatever FPSUnlock; in a bundled mod's build that mod decides.
