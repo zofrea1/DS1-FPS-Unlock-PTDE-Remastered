@@ -11,10 +11,12 @@
 
 namespace {
 
-// The query object's reset callbacks in its second vtable (see queryguard.h): `this` is the object + 4.
+// The two callbacks of a query for a lost device and a reset (see queryguard.h). `this` is a small object of its own
+// ({vtable, the query object}, made at 0x590D00), not the query object.
 constexpr uint32_t kLostSlot = 0x010DA974, kLostFn = 0x00590CA0;
 constexpr uint32_t kResetSlot = 0x010DA978, kResetFn = 0x00590CC0;
-constexpr uint32_t kQueryAt = 0x10 - 4;  // from the callbacks' `this`
+constexpr uint32_t kQueryObject = 4;  // from the callbacks' `this`: the query object
+constexpr uint32_t kQueryAt = 0x10;   // in the query object: its IDirect3DQuery9
 
 struct StandIn : IDirect3DQuery9 {
     HRESULT WINAPI QueryInterface(REFIID, void** out) override {
@@ -35,7 +37,8 @@ struct StandIn : IDirect3DQuery9 {
 StandIn g_stand_in;
 
 IDirect3DQuery9** query_of(void* self) {
-    return reinterpret_cast<IDirect3DQuery9**>(static_cast<uint8_t*>(self) + kQueryAt);
+    uint8_t* object = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(self) + kQueryObject);
+    return reinterpret_cast<IDirect3DQuery9**>(object + kQueryAt);
 }
 
 void __fastcall hk_lost(void* self, void*) {

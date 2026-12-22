@@ -419,6 +419,18 @@ volatile bool g_shotfb_requested = false;
 volatile bool g_passdump_requested = false;
 std::string g_passdump_name;
 std::string g_shotfb_name;
+// `lostquery SECS [device] [raw]`: what a lost display device does to the game's own visibility queries (queryguard.h).
+// Alone: the render thread, after a frame, calls the "lost" callback of each and SECS later the "reset" one, with the device
+// as it was. The list is the renderer's (+0xA48 to +0xA4C). `device`: for SECS the device says it needs a reset and every
+// Reset fails, as when a display is lost; then one goes through (the game's own way, 0x584EC0 and 0x584F10). `raw`: the
+// game's own callbacks are put back first, as without the guard.
+uintptr_t g_query_renderer = 0;  // seen as the game makes its queries (0x590C7A returns there)
+volatile LONG g_lost_req = 0;    // seconds
+volatile LONG g_lost_device_req = 0;
+ULONGLONG g_lost_until = 0;
+ULONGLONG g_device_until = 0;    // the device plays lost until then
+bool g_device_back = false;      // ... and has to be reset once after it
+int g_device_failed = 0;
 volatile LONG g_query_frames = 0;  // log occlusion query results for this many more frames
 // frameocc NAME: a frame log whose indexed draws each count their visible samples (an occlusion query around each; the
 // counts are read back at Present, waiting, and listed at the end of the log as "occ K samples N").
@@ -1002,6 +1014,94 @@ void gt_present(IDirect3DDevice9* dev) {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Hooks.
+bool safe_read(uintptr_t a, void* outp, size_t n);
+
+void lost_query_each(int slot, bool call) {
+    uint32_t from = 0, to = 0;
+    if (!g_query_renderer || !safe_read(g_query_renderer + 0xA48, &from, 4) ||
+        !safe_read(g_query_renderer + 0xA4C, &to, 4) || to < from || to - from > 65536) {
+        out("lostquery: the list of the queries was not found (renderer %08X)", static_cast<unsigned>(g_query_renderer));
+        return;
+    }
+    int all = 0, queries = 0, none = 0;
+    for (uint32_t p = from; p + 4 <= to; p += 4) {
+        uint32_t self = 0, vt = 0, fn = 0, object = 0, before = 0, after = 0;
+        if (!safe_read(p, &self, 4) || !self || !safe_read(self, &vt, 4)) continue;
+        ++all;
+        if (vt != 0x010DA974 || !safe_read(self + 4, &object, 4) || !safe_read(object + 0x10, &before, 4)) continue;
+        ++queries;
+        after = before;
+        if (call && safe_read(vt + slot * 4, &fn, 4) && fn) {
+            reinterpret_cast<HRESULT(__thiscall*)(uint32_t)>(fn)(self);
+            safe_read(object + 0x10, &after, 4);
+        }
+        if (!after) ++none;
+        if (queries <= 12) {
+            out("lostquery: query object %08X: its query %08X -> %08X", object, before, after);
+        }
+    }
+    out("lostquery: %s: %d of the renderer's %d callbacks are queries, %d without one now",
+        !call ? "as they are" : slot == 0 ? "lost" : "reset", queries, all, none);
+}
+
+void lost_query_frame() {
+    if (const LONG secs = InterlockedExchange(&g_lost_req, 0)) {
+        const ULONGLONG until = GetTickCount64() + static_cast<ULONGLONG>(secs) * 1000;
+        if (InterlockedExchange(&g_lost_device_req, 0)) {
+            lost_query_each(0, false);
+            g_device_failed = 0;
+            g_device_back = true;
+            g_device_until = until;
+        } else {
+            g_lost_until = until;
+            lost_query_each(0, true);
+        }
+    } else if (g_lost_until && GetTickCount64() >= g_lost_until) {
+        g_lost_until = 0;
+        lost_query_each(1, true);
+    }
+}
+
+using TestLevelFn = HRESULT(WINAPI*)(IDirect3DDevice9*);
+using ResetDeviceFn = HRESULT(WINAPI*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
+TestLevelFn o_test_level;
+ResetDeviceFn o_reset_device;
+
+HRESULT WINAPI hk_test_level(IDirect3DDevice9* dev) {
+    return g_device_back ? D3DERR_DEVICENOTRESET : o_test_level(dev);
+}
+
+HRESULT WINAPI hk_reset_device(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
+    if (g_device_back && GetTickCount64() < g_device_until) {
+        if (g_device_failed++ == 0) {
+            out("lostquery: the first Reset fails");
+            lost_query_each(0, false);
+        }
+        return D3DERR_DEVICELOST;
+    }
+    if (g_snap_rt) {  // a surface of ours in the default pool would make every Reset fail
+        g_snap_rt->Release();
+        g_snap_rt = nullptr;
+    }
+    const HRESULT hr = o_reset_device(dev, pp);
+    if (g_device_back) {
+        g_device_back = false;
+        out("lostquery: %d Reset(s) failed, the next one: %08X", g_device_failed, static_cast<unsigned>(hr));
+    }
+    return hr;
+}
+
+// The game's own callbacks back in their place (the guard's own are in there otherwise).
+bool lost_query_raw() {
+    const uint32_t own[2] = {0x00590CA0, 0x00590CC0};
+    DWORD old = 0;
+    void* slots = reinterpret_cast<void*>(0x010DA974);
+    if (!VirtualProtect(slots, sizeof(own), PAGE_READWRITE, &old)) return false;
+    std::memcpy(slots, own, sizeof(own));
+    VirtualProtect(slots, sizeof(own), old, &old);
+    return true;
+}
+
 HRESULT WINAPI hk_present(IDirect3DDevice9* dev, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
     if (g_capturing) {
         cap("Present");
@@ -1049,6 +1149,7 @@ HRESULT WINAPI hk_present(IDirect3DDevice9* dev, const RECT* a, const RECT* b, H
         }
     }
     if (g_query_frames > 0) InterlockedDecrement(&g_query_frames);
+    lost_query_frame();
     if (g_seq_left > 0 && GetTickCount64() >= g_seq_next) {
         g_seq_next = GetTickCount64() + g_seq_interval;
         seq_tick(dev);
@@ -1649,6 +1750,10 @@ HRESULT WINAPI hk_create_query(IDirect3DDevice9* dev, D3DQUERYTYPE t, IDirect3DQ
             g_queries[*q] = id;
         }
         out("create Q%d query type %d caller %p", id, static_cast<int>(t), _ReturnAddress());
+        if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == 0x00590C7A) {  // [the query object + 0xC] is the renderer
+            uint32_t renderer = 0;
+            if (safe_read(reinterpret_cast<uintptr_t>(q) - 0x10 + 0xC, &renderer, 4)) g_query_renderer = renderer;
+        }
         if (!o_query_issue) {
             o_query_issue = reinterpret_cast<QueryIssueFn>(patch(*q, kQueryIssue, reinterpret_cast<void*>(&hk_query_issue)));
             o_query_get_data =
@@ -2697,6 +2802,20 @@ std::vector<uintptr_t> g_chrs_found;  // the "chrs" command's characters
 bool run_more(const std::vector<std::string>& t) {
     const std::string& c = t[0];
     auto num = [&](size_t k, long dflt) { return k < t.size() ? std::strtol(t[k].c_str(), nullptr, 0) : dflt; };
+    if (c == "lostquery") {  // here and not in the chain below, which is as long as the compiler takes
+        const LONG secs = static_cast<LONG>(num(1, 5));
+        bool raw = false, device = false;
+        for (size_t k = 2; k < t.size(); ++k) {
+            raw = raw || t[k] == "raw";
+            device = device || t[k] == "device";
+        }
+        if (raw) raw = lost_query_raw();
+        InterlockedExchange(&g_lost_device_req, device ? 1 : 0);
+        InterlockedExchange(&g_lost_req, secs > 0 ? secs : 1);
+        out("lostquery: %ld s, %s%s", secs, device ? "the device plays lost" : "the callbacks alone",
+            raw ? ", without the guard" : "");
+        return true;
+    }
     if (c == "dialogs") {
         // dialogs: the watched menu dialogs drawing now, and whether FPS Unlock Settings is offered there.
         char line[512];
@@ -3773,6 +3892,8 @@ void remote_hook_device(IDirect3DDevice9* dev) {
     hook(dev, kSetPSConstF, o_set_ps_const, reinterpret_cast<void*>(&hk_set_ps_const));
     hook(dev, kSetVSConstF, o_set_vs_const, reinterpret_cast<void*>(&hk_set_vs_const));
     hook(dev, kCreateQuery, o_create_query, reinterpret_cast<void*>(&hk_create_query));
+    hook(dev, 3, o_test_level, reinterpret_cast<void*>(&hk_test_level));       // `lostquery`
+    hook(dev, 16, o_reset_device, reinterpret_cast<void*>(&hk_reset_device));  // `lostquery`
     {
         IDirect3DVertexBuffer9* vb = nullptr;
         if (SUCCEEDED(dev->CreateVertexBuffer(16, D3DUSAGE_WRITEONLY, 0, D3DPOOL_SYSTEMMEM, &vb, nullptr)) && vb) {
