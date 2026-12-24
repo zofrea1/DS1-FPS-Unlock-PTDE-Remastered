@@ -11,6 +11,7 @@
 #include "footik.h"
 #include "exitcrash.h"
 #include "framekick.h"
+#include "padbind.h"
 #include "netsample.h"
 #include "onlineguard.h"
 #include "remote.h"
@@ -7622,8 +7623,8 @@ bool install_skip_intro() {
 }
 
 // The boot flow's table swaps (SkipIntro, StartOffline), once the game window is up: the table is filled
-// before the window exists and is first read after it. FixFramerateKick and FixExitCrash go in here too: like them
-// they apply whether or not FPSUnlock is on.
+// before the window exists and is first read after it. FixFramerateKick, FixController and FixExitCrash go in
+// here too: like them they apply whether or not FPSUnlock is on.
 void install_boot_flow() {
     static std::atomic<int> done{0};
     if (done.exchange(1) != 0) {
@@ -7639,6 +7640,7 @@ void install_boot_flow() {
     }
     v100game_note_boot_flow();
     framekick_install(g_fix_framerate_kick.load(std::memory_order_relaxed) != 0);
+    padbind_install(g_fix_controller.load(std::memory_order_relaxed) != 0);
     exitcrash_install(g_fix_exit_crash.load(std::memory_order_relaxed) != 0);
 }
 

@@ -26,6 +26,7 @@ src\dsr\sfxexposure.cpp
 src\dsr\settingsmenu.cpp
 src\dsr\remote.cpp
 src\dsr\framekick.cpp
+src\dsr\padbind.cpp
 src\common\audiodevice.cpp
 src\dsr\exitcrash.cpp
 src\dsr\overlay.cpp

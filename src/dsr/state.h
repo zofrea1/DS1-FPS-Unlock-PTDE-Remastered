@@ -89,6 +89,8 @@ inline std::atomic<int> g_protection_off{0};
 inline std::atomic<int> g_skip_intro{1};
 // 1 = the game's 30-second frame rate check is left out (INI FixFramerateKick, framekick.h).
 inline std::atomic<int> g_fix_framerate_kick{1};
+// 1 = a connected controller without button bindings gets them (INI FixController, padbind.h).
+inline std::atomic<int> g_fix_controller{1};
 // 1 = the physics world's constraint filter leaves the world's listeners before the game frees it on closing (INI
 // FixExitCrash, exitcrash.h).
 inline std::atomic<int> g_fix_exit_crash{1};

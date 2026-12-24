@@ -7,6 +7,7 @@
 #include "log.h"
 #include "netsample.h"
 #include "overlay.h"
+#include "padbind.h"
 #include "patches.h"
 #include "proxy.h"
 #include "remote.h"
@@ -923,6 +924,24 @@ bool harness_command(const std::string& cmd) {
         return true;
     }
     if (camrec_command(cmd)) return true;
+    if (padbind_command(cmd)) return true;
+    if (cmd == "padquiet 1" || cmd == "padquiet 0") {
+        // Pad 0 connected (neutral) without telling the game, as Steam Input's virtual pad appears: the game finds it
+        // at its next look, within 5 s. 0: gone again, with the removal told as Windows does.
+        const bool on = cmd.back() == '1';
+        InterlockedExchange(&g_fake_pad_announced, 1);
+        InterlockedExchange64(&g_fake_pad_ready_at, static_cast<LONG64>(GetTickCount64()));
+        InterlockedExchange64(&g_inject_until, 0);
+        InterlockedExchange(&g_fake_pad_on, on ? 1 : 0);
+        HWND window = harness_game_window();
+        DWORD_PTR answer = 0;
+        if (!on && window) {
+            SendMessageTimeoutW(window, WM_DEVICECHANGE, DBT_DEVICEREMOVECOMPLETE,
+                                reinterpret_cast<LPARAM>(&g_fake_pad_arrival), SMTO_ABORTIFHUNG, 5000, &answer);
+        }
+        LOG_INFO("[cmd] padquiet %d: pad 0 %s", on ? 1 : 0, on ? "connected, the game not told" : "gone, the game told");
+        return true;
+    }
     if (shots_command(cmd)) return true;
     if (patchwatch_command(cmd)) return true;
     if (cmd == "stamtick") {

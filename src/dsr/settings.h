@@ -42,6 +42,9 @@ struct Settings {
     // The game's own frame rate check ends online play after 30 seconds that averaged 15 FPS or less, which one
     // long pause is enough for (see framekick.h). true leaves the check out. Independent of FPSUnlock.
     bool fix_framerate_kick = true;
+    // A controller the game first sees while it runs is read but has no button bindings, so it does nothing in the
+    // game (see padbind.h). true has the game make them. Independent of FPSUnlock.
+    bool fix_controller = true;
     // The game frees the physics world's constraint collision filter before the world when it closes, and the world
     // then calls the freed filter, which now and then crashes the game on its way out (see exitcrash.h). true takes
     // the filter out of the world's listeners first. Independent of FPSUnlock.

@@ -233,6 +233,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.dark_souls_10 = parse_bool(val);
         } else if (key == "fixframeratekick") {
             s.fix_framerate_kick = parse_bool(val);
+        } else if (key == "fixcontroller") {
+            s.fix_controller = parse_bool(val);
         } else if (key == "fixexitcrash") {
             s.fix_exit_crash = parse_bool(val);
         } else if (key == "followdefaultaudiodevice") {
