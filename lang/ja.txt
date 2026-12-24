@@ -139,6 +139,12 @@
 > The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
 = ゲームが動作する最高フレームレートです。負荷の高い場所でもPCが維持できる値より少し低く、かつディスプレイのリフレッシュレートより低く設定してください。
 
+> Faster loading screens
+= ロード画面の短縮
+
+> The game loads one step a frame, so the frame rate cap holds a load back. On: behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.
+= ゲームは1フレームごとに1段階ずつ読み込むため、フレームレート上限がロードを遅くします。オン: ロード画面の間はPCの出せる最高速度で動きます。上限が低いほど効果があります。
+
 > DXVK frame timing
 = DXVK のフレームタイミング
 

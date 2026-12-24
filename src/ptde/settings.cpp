@@ -184,6 +184,10 @@ Settings settings_load(const wchar_t* dll_path) {
             s.allow_hotkeys = parse_bool(val);
             return;
         }
+        if (key == "fasterloads") {
+            s.faster_loads = parse_bool(val);
+            return;
+        }
         if (key == "fpsunlock") {
             s.fps_unlock = parse_bool(val);
         } else if (key == "maxfps" || key == "targetfps") {

@@ -10,6 +10,7 @@
 #include "gauge.h"
 #include "ghost.h"
 #include "limiter.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "present.h"
 #include "d3d.h"
@@ -30,6 +31,7 @@
 #include "dsfix.h"
 #include "resolution.h"
 #include "menuscale.h"
+#include "saferead.h"
 #include "script.h"
 #include "sfx.h"
 #include "slidecontact.h"
@@ -256,6 +258,16 @@ float even_step(LONGLONG from, LONGLONG to, float measured) {
     return off > -2.0 && off < 2.0 ? 1.0f / static_cast<float>(fps) : measured;
 }
 
+// The loading screen's state, FrpgMenuMan [0x13786D0] +7ECh; FrpgMenuDlgNowLoading's update (0xC383C0) moves it on.
+constexpr uint32_t kMenuManVar = 0x013786D0;
+constexpr uint32_t kMenuLoadingScreen = 0x7EC;
+
+void loads_frame() {
+    static LoadWatch watch;
+    const uint32_t menus = safe_value<uint32_t>(static_cast<uintptr_t>(kMenuManVar));
+    watch.frame(menus ? safe_value<int>(static_cast<uintptr_t>(menus + kMenuLoadingScreen)) : 0);
+}
+
 // Runs on the draw thread at every frame boundary.
 void frame_boundary() {
     // The cap waits on the game thread or just before Present (here only when neither could be hooked). Its wait
@@ -267,6 +279,7 @@ void frame_boundary() {
     const LONGLONG t = frame_clock(t_real);
     g_last_clock = t;
     g.wait_sum += limiter_take_wait_ms();
+    loads_frame();
     if (g.last != 0) {
         const double dt_ms = ms_between(g.last, t);
         g.last_dt_ms = dt_ms;
@@ -472,6 +485,7 @@ void frame_force_step(float seconds) {
 
 bool frame_install(const Settings& settings) {
     g_even_steps = settings.even_frame_steps;
+    g_faster_loads = settings.faster_loads;
     if (reinterpret_cast<uint32_t>(GetModuleHandleW(nullptr)) != kImageBase) {
         LOG_ERROR("The game image is not loaded at its preferred base; absolute hook addresses are invalid");
         return false;

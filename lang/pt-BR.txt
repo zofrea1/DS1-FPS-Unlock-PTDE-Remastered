@@ -139,6 +139,12 @@
 > The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
 = A maior taxa de quadros em que o jogo roda. Mantenha-a um pouco abaixo do que seu PC sustenta em locais movimentados e abaixo da taxa de atualização da sua tela.
 
+> Faster loading screens
+= Carregamentos mais rápidos
+
+> The game loads one step a frame, so the frame rate cap holds a load back. On: behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.
+= O jogo carrega um passo por quadro, então o limite de quadros atrasa o carregamento. Ligado: durante a tela de carregamento ele roda tão rápido quanto o seu PC consegue. Quanto menor o limite, maior o ganho.
+
 > DXVK frame timing
 = Temporização de quadros DXVK
 

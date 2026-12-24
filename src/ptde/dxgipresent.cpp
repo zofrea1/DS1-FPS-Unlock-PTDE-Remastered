@@ -22,6 +22,7 @@
 #include "limiter.h"
 #include "layout.h"
 #include "frame.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "shaders/dxgi_hdr10_ps.h"
 #include "shaders/dxgi_scrgb_ps.h"
@@ -458,6 +459,12 @@ void learn_late(LONGLONG content, LONGLONG flippable) {
 LONGLONG flip_target(LONGLONG content, LONGLONG ready_t, int mode) {
     LONGLONG target = ready_t;
     if (mode != 1) return target;
+    if (g_load_fast.load(std::memory_order_relaxed)) {
+        // Behind a loading screen (FasterLoads) a frame goes when it is ready, and says nothing about the others.
+        g_late_prev_content = 0;
+        g_frame_steady = false;
+        return target;
+    }
     if (content > 0) {
         const uint32_t step = g_late_prev_content > 0 ? to_us(content - g_late_prev_content) : 0;
         g_late_prev_content = content;

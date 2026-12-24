@@ -139,6 +139,12 @@
 > The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
 = La frequenza fotogrammi massima del gioco. Tienila un po' sotto quella che il tuo PC regge nei luoghi più affollati, e sotto la frequenza di aggiornamento dello schermo.
 
+> Faster loading screens
+= Caricamenti più rapidi
+
+> The game loads one step a frame, so the frame rate cap holds a load back. On: behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.
+= Il gioco carica un passo per fotogramma, quindi il limite di fotogrammi rallenta il caricamento. Attivo: dietro la schermata di caricamento va alla massima velocità del tuo PC. Più basso è il limite, più si guadagna.
+
 > DXVK frame timing
 = Tempi dei fotogrammi DXVK
 

@@ -33,6 +33,7 @@
 #include "sfx.h"
 #include "rendermath.h"
 #include "watch.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "scanwatch.h"
 
@@ -2814,6 +2815,11 @@ bool run_more(const std::vector<std::string>& t) {
         InterlockedExchange(&g_lost_req, secs > 0 ? secs : 1);
         out("lostquery: %ld s, %s%s", secs, device ? "the device plays lost" : "the callbacks alone",
             raw ? ", without the guard" : "");
+        return true;
+    }
+    if (c == "fasterloads") {  // fasterloads 0|1 (outside the chain below: its nesting is at the compiler's limit)
+        g_faster_loads = num(1, 1) != 0;
+        out("fasterloads %d", g_faster_loads ? 1 : 0);
         return true;
     }
     if (c == "dialogs") {

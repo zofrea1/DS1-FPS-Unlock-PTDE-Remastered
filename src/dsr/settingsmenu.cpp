@@ -3,6 +3,7 @@
 
 #include "extension.h"
 #include "fpsu_buildcfg.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "netsample.h"
 #include "overlay.h"
@@ -62,6 +63,7 @@ void apply_max_fps(const char* v) {
     n = n < kMinMaxFps ? kMinMaxFps : (n > kMaxMaxFps ? kMaxMaxFps : n);
     g_target_fps.store(static_cast<uint32_t>(n), std::memory_order_relaxed);
 }
+void apply_faster_loads(const char* v) { g_faster_loads = on(v); }
 void apply_variable(const char* v) { g_variable_dt.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_lock_on(const char* v) { g_camera_ptde_speed.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
 void apply_slide_friction(const char* v) { g_slide_ptde.store(on(v) ? 1 : 0, std::memory_order_relaxed); }
@@ -105,6 +107,9 @@ const SettingsMenuRow kFrame[] = {
     {"MaxFPS", L"Frame rate cap", L"The highest frame rate the game runs at. Keep it a little below what your PC holds "
      L"in busy places, and below your display's refresh rate (set Frequency in the game's PC settings).", kFps,
      _countof(kFps), apply_max_fps, false},
+    {"FasterLoads", L"Faster loading screens", L"The game loads one step a frame, so the frame rate cap holds a load back. On: "
+     L"behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.", kOnOff,
+     _countof(kOnOff), apply_faster_loads, false},
     {"VariableFrameTime", L"Real time when the frame rate dips", L"On: the game is handed the measured frame time, so "
      L"it keeps its speed when the frame rate dips. Off: a fixed step of 1/cap, so it runs slow below the cap.",
      kOnOff, _countof(kOnOff), apply_variable, false},
@@ -955,6 +960,16 @@ bool harness_command(const std::string& cmd) {
     if (std::sscanf(cmd.c_str(), "face %f", &v[0]) == 1) {
         const uintptr_t body = harness_body();
         LOG_INFO("[cmd] face %.4f: %s", v[0], body && harness_floats(body + 4, v, 1, true) ? "done" : "no player");
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "fasterloads %d", &ms) == 1) {
+        g_faster_loads = ms != 0;
+        LOG_INFO("[cmd] fasterloads %d", ms != 0 ? 1 : 0);
+        return true;
+    }
+    if (std::sscanf(cmd.c_str(), "vsync %d", &ms) == 1) {  // as if the game's Vertical sync were on
+        g_test_vsync = ms != 0;
+        LOG_INFO("[cmd] vsync %d", ms != 0 ? 1 : 0);
         return true;
     }
     if (std::sscanf(cmd.c_str(), "fps %d", &ms) == 1) {

@@ -21,6 +21,7 @@ struct Settings {
     // Hand the game the measured frame time instead of a fixed 1/TargetFPS. TargetFPS then
     // only caps the frame rate, and the game keeps real-time speed when the rate dips.
     bool variable_frame_time = true;
+    bool faster_loads = true;  // no frame waits behind a loading screen (loadwatch.h)
     // De-duplicates menu button presses so one press is not seen several times per frame at
     // high frame rates. Turn off if menus ever stop responding.
     bool menu_input_filter = true;

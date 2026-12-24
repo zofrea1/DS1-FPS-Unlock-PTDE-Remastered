@@ -104,6 +104,7 @@ struct Settings {
     int high_precision_output = 2;
     int ui_scale_world = 100;      // UIScaleWorld: marks over things in the world (layout.h)
     bool even_frame_steps = true;  // EvenFrameSteps: the cap's schedule as the frames' clock (frame.cpp)
+    bool faster_loads = true;      // FasterLoads: no frame waits behind a loading screen (loadwatch.h)
     // With the game's own anti-aliasing (multisampling) on: alpha-tested surfaces write coverage (atoc.h).
     bool alpha_to_coverage = true;
     // With it on: the depth the effects and the depth of field read stays exact through the multisampling (one

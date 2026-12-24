@@ -219,6 +219,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.target_fps = parse_max_fps(val, s.target_fps);
         } else if (key == "variableframetime") {
             s.variable_frame_time = parse_bool(val);
+        } else if (key == "fasterloads") {
+            s.faster_loads = parse_bool(val);
         } else if (key == "menuinputfilter") {
             s.menu_input_filter = parse_bool(val);
         } else if (key == "bonfirefix" || key == "bonfireunstick") {

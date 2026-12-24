@@ -116,6 +116,7 @@ DWORD WINAPI worker(void*) {
     LOG_INFO("FPSUnlock: %s", settings.fps_unlock ? "true" : "false");
     LOG_INFO("MaxFPS: %d", settings.target_fps);
     LOG_INFO("FPSLimitPoint: %s", settings.fps_limit_early ? "early" : "present");
+    LOG_INFO("FasterLoads: %s", settings.faster_loads ? "true" : "false");
     LOG_INFO("DXVK: %s", settings.dxvk ? "true" : "false");
     LOG_INFO("FixAspect: %s", settings.fix_aspect ? "true" : "false");
     dpi_aware_log(settings.fps_unlock && settings.dpi_aware);

@@ -2,6 +2,7 @@
 
 #include "diag.h"
 #include "saferead.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "profile.h"
 #include "effectlife.h"
@@ -271,6 +272,23 @@ constexpr uint32_t kLoopAnchor = 0x678;   // int64: counter value of frame 0
 constexpr uint32_t kLoopNext = 0x690;     // uint32: next frame number
 constexpr int64_t kCatchUpFrames = 12;    // 3 x the largest frame divisor (4)
 
+// The loading screen's state, FrpgMenuMan [0x1C88D98] +800h (its accessors 0x71B600 and 0x71B640);
+// FrpgMenuDlgNowLoading's update moves it on.
+constexpr uint32_t kMenuManVar = 0x1C88D98;
+constexpr uint32_t kMenuLoadingScreen = 0x800;
+
+void load_step(int64_t real);
+
+// Once a frame, from the frame loop's own measurement: whether a loading screen is up (FasterLoads), and the step the
+// timers get while the world stands still behind it.
+void loads_frame(int64_t real) {
+    static LoadWatch watch;
+    const uintptr_t menus = safe_value<uintptr_t>(reinterpret_cast<uintptr_t>(image_rva(kMenuManVar)));
+    const int state = menus ? safe_value<int>(menus + kMenuLoadingScreen) : 0;
+    watch.frame(state);
+    load_step(state >= 1 && state <= 3 ? real : 0);
+}
+
 BOOL hook_qpc_pacer(LARGE_INTEGER* counter, uint8_t* loop) {
     const BOOL ok = g_qpc(counter);
     if (!ok || !counter || g_scheduler_active.load(std::memory_order_acquire) == 0) {
@@ -308,15 +326,22 @@ BOOL hook_qpc_pacer(LARGE_INTEGER* counter, uint8_t* loop) {
         g_pacer_anchor = real;
         g_pacer_value = real;
     }
-    const int64_t target = g_target_fps.load(std::memory_order_relaxed);
+    if (measure) {
+        loads_frame(real);
+    }
+    const int64_t cap = g_target_fps.load(std::memory_order_relaxed);
+    const int64_t target = g_load_fast.load(std::memory_order_relaxed) && cap < kLoadFps ? kLoadFps : cap;
     if (target != g_pacer_target) {
         if (g_pacer_target != 0) {
             g_pacer_value += (real - g_pacer_anchor) * g_pacer_target / 60;
             g_pacer_anchor = real;
-            LOG_INFO("Frame pacer: cap %lld -> %lld FPS", static_cast<long long>(g_pacer_target),
-                     static_cast<long long>(target));
         }
         g_pacer_target = target;
+    }
+    static int64_t last_cap = cap;
+    if (cap != last_cap) {
+        LOG_INFO("Frame pacer: cap %lld -> %lld FPS", static_cast<long long>(last_cap), static_cast<long long>(cap));
+        last_cap = cap;
     }
     int64_t value = g_pacer_value + (real - g_pacer_anchor) * target / 60;
     if (measure && g_qpc_freq > 0) {
@@ -532,6 +557,44 @@ void apply_frame_step(float dt) {
     if (g_sway_cell) {
         write_sway_cell(dt);
     }
+}
+
+// Behind a loading screen the simulation stands still, and with it the step above, while the game's frames go on: what
+// counts by that step there (the network timers, FixNetworkTimers) kept the last frame's from before the load, whatever
+// the frames took. Such a frame gets its own measured time. REAL is the counter at this frame, 0 with no loading screen.
+// The first simulated frame after it has no step from before to be measured by and takes the cap's.
+#if FPSU_DIAGNOSTICS
+std::atomic<int> g_step_log{0};  // the next simulated frames' steps go to the log (after a loading screen)
+#endif
+void load_step(int64_t real) {
+    static int64_t last = 0;
+    static uint64_t sims = 0;
+    const uint64_t n = g_sim_count.load(std::memory_order_relaxed);
+#if FPSU_DIAGNOSTICS
+    static double stood = 0.0, counted = 0.0;
+    static int frames = 0;
+    if (real != 0 && last != 0 && n == sims && g_qpc_freq != 0) {
+        stood += static_cast<double>(real - last) / static_cast<double>(g_qpc_freq);
+        counted += g_net_cell ? *g_net_cell / 60.0 : 0.0;  // the step the last frame's network timers had
+        ++frames;
+    }
+    if (real == 0 && frames) {
+        LOG_INFO("Loading screen: the world stood still for %.3f s in %d frames; the network timers' steps add up to %.3f s",
+                 stood, frames, counted);
+        stood = counted = 0.0;
+        frames = 0;
+        g_step_log = 3;
+    }
+#endif
+    if (real != 0 && last != 0 && n == sims && g_qpc_freq != 0) {
+        const float sample = static_cast<float>(static_cast<double>(real - last) / static_cast<double>(g_qpc_freq));
+        const float dt = sample < kMinStep ? kMinStep : (sample > kMaxStep ? kMaxStep : sample);
+        g_frame_dt.store(dt, std::memory_order_relaxed);
+        apply_frame_step(dt);
+        g_dt_last_qpc = 0;
+    }
+    last = real;
+    sims = n;
 }
 
 // A call that hands its callee a fixed 1/60 in xmm1 is pointed at a relay next to the image instead:
@@ -6512,6 +6575,12 @@ void hook_sim(void* step, float frame_time) {
     g_sim_count.fetch_add(1, std::memory_order_relaxed);
     // Measure first: the work below (first-time patching, logging) must not count as frame time.
     const float dt = advance_frame_dt();
+#if FPSU_DIAGNOSTICS
+    if (g_step_log.load(std::memory_order_relaxed) > 0) {
+        g_step_log.fetch_sub(1);
+        LOG_INFO("A step after the loading screen: %.3f ms", dt * 1000.0f);
+    }
+#endif
     apply_frame_step(dt);
     write_gauge_factors(dt);
     write_slide_steer(dt);

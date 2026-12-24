@@ -139,6 +139,12 @@
 > The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
 = Najwyższa liczba klatek na sekundę, z jaką działa gra. Ustaw ją nieco poniżej tego, co twój komputer utrzymuje w wymagających miejscach, i poniżej częstotliwości odświeżania ekranu.
 
+> Faster loading screens
+= Szybsze ekrany wczytywania
+
+> The game loads one step a frame, so the frame rate cap holds a load back. On: behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.
+= Gra wczytuje jeden krok na klatkę, więc limit klatek spowalnia wczytywanie. Włączone: za ekranem wczytywania działa tak szybko, jak pozwala twój PC. Im niższy limit, tym większy zysk.
+
 > DXVK frame timing
 = Taktowanie klatek DXVK
 

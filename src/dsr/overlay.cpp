@@ -2,6 +2,7 @@
 
 #include "extension.h"
 #include "fpsu_buildcfg.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "remote.h"
 
@@ -471,6 +472,20 @@ bool extension_wants_present() {
     return ext && ext->wants_present && ext->wants_present();
 }
 
+// How many refreshes this Present waits for: the game's choice (its Vertical sync option), none behind a loading screen
+// (FasterLoads, loadwatch.h).
+UINT present_sync(UINT game) {
+#if FPSU_DIAGNOSTICS
+    static UINT said = ~0u;
+    if (game != said) {
+        said = game;
+        LOG_INFO("The game presents with sync interval %u", game);
+    }
+    if (g_test_vsync.load(std::memory_order_relaxed)) game = 1;
+#endif
+    return g_load_fast.load(std::memory_order_relaxed) ? 0 : game;
+}
+
 HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* sc, UINT sync, UINT flags) {
     const bool outer = InterlockedCompareExchange(&g_busy, 1, 0) == 0;
     if (outer && !(flags & DXGI_PRESENT_TEST)) {
@@ -478,7 +493,7 @@ HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* sc, UINT sync, UINT flags) 
         extension_present(sc);
         if (g_frame || g_count > 0 || (FPSU_DIAGNOSTICS && g_shot_pending)) on_present(sc);
     }
-    const HRESULT r = g_present(sc, sync, flags);
+    const HRESULT r = g_present(sc, present_sync(sync), flags);
     if (outer) InterlockedExchange(&g_busy, 0);
     return r;
 }
@@ -490,7 +505,7 @@ HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* sc, UINT sync, UINT flags
         extension_present(sc);
         if (g_frame || g_count > 0 || (FPSU_DIAGNOSTICS && g_shot_pending)) on_present(sc);
     }
-    const HRESULT r = g_present1(sc, sync, flags, p);
+    const HRESULT r = g_present1(sc, present_sync(sync), flags, p);
     if (outer) InterlockedExchange(&g_busy, 0);
     return r;
 }

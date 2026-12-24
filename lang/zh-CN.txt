@@ -139,6 +139,12 @@
 > The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
 = 游戏运行的最高帧率。请设得略低于您的电脑在复杂场景中能稳定维持的帧率，并低于显示器的刷新率。
 
+> Faster loading screens
+= 加快读取画面
+
+> The game loads one step a frame, so the frame rate cap holds a load back. On: behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.
+= 游戏每帧只完成一步读取，因此帧率上限会拖慢读取。开启：在读取画面期间以电脑能达到的最高速度运行。上限越低，节省的时间越多。
+
 > DXVK frame timing
 = DXVK 帧时序
 

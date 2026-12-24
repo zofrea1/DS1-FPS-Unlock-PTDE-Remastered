@@ -3,6 +3,7 @@
 #include "diag.h"
 #include "extension.h"
 #include "gamelang.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "proxy.h"
 #include "patches.h"
@@ -188,6 +189,8 @@ DWORD WINAPI worker(void*) {
     g_variable_dt.store(settings.variable_frame_time ? 1 : 0, std::memory_order_relaxed);
     g_frame_dt.store(1.0f / static_cast<float>(settings.target_fps), std::memory_order_relaxed);
     LOG_INFO("VariableFrameTime: %s", settings.variable_frame_time ? "true" : "false");
+    g_faster_loads = settings.faster_loads;
+    LOG_INFO("FasterLoads: %s", settings.faster_loads ? "true" : "false");
     g_menu_filter.store(settings.menu_input_filter ? 1 : 0, std::memory_order_relaxed);
     LOG_INFO("MenuInputFilter: %s", settings.menu_input_filter ? "true" : "false");
     g_fix_camera.store(settings.fix_camera ? 1 : 0, std::memory_order_relaxed);

@@ -139,6 +139,12 @@
 > The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
 = Die höchste Bildfrequenz, mit der das Spiel läuft. Wähle sie etwas niedriger, als dein PC an belebten Orten hält, und unter der Bildwiederholrate deines Bildschirms.
 
+> Faster loading screens
+= Schnellere Ladebildschirme
+
+> The game loads one step a frame, so the frame rate cap holds a load back. On: behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.
+= Das Spiel lädt einen Schritt pro Bild, daher bremst das Bildfrequenz-Limit das Laden. An: Hinter einem Ladebildschirm läuft es so schnell, wie dein PC kann. Je niedriger das Limit, desto mehr spart es.
+
 > DXVK frame timing
 = DXVK-Bildtaktung
 

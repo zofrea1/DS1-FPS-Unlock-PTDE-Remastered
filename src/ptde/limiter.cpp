@@ -1,5 +1,6 @@
 #include "limiter.h"
 
+#include "loadwatch.h"
 #include "log.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -94,7 +95,27 @@ void sleep_until(LONGLONG target) {
     }
 }
 
+// Behind a loading screen (FasterLoads) the cap is kLoadFps, on a schedule of its own; the frame after it starts the
+// cap's anew. No frame there takes a place on the schedule (put_slot): each has its boundary's time.
+bool wait_loading() {
+    static LONGLONG next = 0;
+    if (!g_load_fast.load(std::memory_order_relaxed) || g_requested <= 0 || g_requested >= kLoadFps || g_freq <= 0) {
+        next = 0;
+        return false;
+    }
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    while (now.QuadPart < next) {
+        YieldProcessor();
+        QueryPerformanceCounter(&now);
+    }
+    next = now.QuadPart + g_freq / kLoadFps;
+    g_index = 0;
+    return true;
+}
+
 void wait_for_slot() {
+    if (wait_loading()) return;
     const int requested = static_cast<int>(g_requested);
     if (requested != g_fps) {
         g_fps = requested;

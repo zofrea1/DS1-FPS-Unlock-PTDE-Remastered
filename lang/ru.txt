@@ -139,6 +139,12 @@
 > The highest frame rate the game runs at. Keep it a little below what your PC holds in busy places, and below your display's refresh rate.
 = Наибольшая частота кадров в игре. Задайте ее чуть ниже той, что ваш ПК держит в нагруженных местах, и ниже частоты обновления экрана.
 
+> Faster loading screens
+= Быстрая загрузка
+
+> The game loads one step a frame, so the frame rate cap holds a load back. On: behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.
+= Игра загружает по одному шагу за кадр, поэтому предел частоты кадров замедляет загрузку. Вкл.: за экраном загрузки игра работает так быстро, как может ваш ПК. Чем ниже предел, тем больше выигрыш.
+
 > DXVK frame timing
 = Вывод кадров с DXVK
 

@@ -12,6 +12,7 @@
 #include "inputcache.h"
 #include "layout.h"
 #include "limiter.h"
+#include "loadwatch.h"
 #include "log.h"
 #include "menuscale.h"
 #include "remote.h"
@@ -182,6 +183,7 @@ void blank(bool on) {
 int to_int(const char* v) { return std::atoi(v); }
 
 void apply_max_fps(const char* v) { limiter_set_fps(to_int(v)); }
+void apply_faster_loads(const char* v) { g_faster_loads = lower(v) != "false"; }
 void apply_ui_scale(const char* v) {
     if (menuscale_installed()) {
         menuscale_set(to_int(v), -1);
@@ -248,6 +250,9 @@ const SettingsMenuChoice kLod[] = {{"100", L"100% (the game's)"}, {"125", L"125%
 const SettingsMenuRow kDisplay[] = {
     {"MaxFPS", L"Frame rate cap", L"The highest frame rate the game runs at. Keep it a little below what your PC holds "
      L"in busy places, and below your display's refresh rate.", kFps, _countof(kFps), apply_max_fps, false},
+    {"FasterLoads", L"Faster loading screens", L"The game loads one step a frame, so the frame rate cap holds a load back. On: "
+     L"behind a loading screen it runs as fast as your PC can. The lower the cap, the more it saves.", kOnOff,
+     _countof(kOnOff), apply_faster_loads, false},
     {"DxvkPacedPresent", L"DXVK frame timing", L"With DXVK and G-SYNC / FreeSync. Timed: each frame flips at the "
      L"game's own step, the smoothest at a cap your PC holds. When done: the graphics card flips each frame as it "
      L"finishes, less input lag below the cap. Auto: timed at the cap, when done below it.", kPaced, _countof(kPaced),
