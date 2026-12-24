@@ -456,7 +456,10 @@ bool g_bskip_logged = false;
 //   dp4 r6.x, r6, c2.y                                 how far the four are from (0, 0, 0, 1) together
 //   if_ge -r6.x, c2.z: mov oC0, c2.z; mov r6, c2.x; texkill r6   all four (0, 0, 0, 1): discarded
 //   else: <the game's instructions> endif
-bool bilateral_skip_code(std::vector<DWORD>& out) {
+// Microsoft's own Direct3D 9 (DXVK = false) refuses reads at computed coordinates inside a branch; without BRANCH the
+// game's instructions stand behind the discard as they are:
+//   cmp r6, -r6.x, c3.w, c3.x; texkill r6             all four (0, 0, 0, 1): discarded
+bool bilateral_skip_code(std::vector<DWORD>& out, bool branch) {
     constexpr size_t n = sizeof(kBilateral) / sizeof(kBilateral[0]);
     static const DWORD kTest[] = {
         0x02000001, 0x80040001, 0xA0AA0002, 0x03000002, 0x800F0005, 0x80680001, 0x90440000, 0x03000042, 0x800F0006,
@@ -465,8 +468,10 @@ bool bilateral_skip_code(std::vector<DWORD>& out) {
         0x03000002, 0x800F0007, 0x80E40007, 0xA0E40003, 0x03000002, 0x800F0008, 0x80E40008, 0xA0E40003, 0x03000002,
         0x800F0009, 0x80E40009, 0xA0E40003, 0x03000002, 0x800F0006, 0x8BE40006, 0x8BE40007, 0x03000002, 0x800F0006,
         0x80E40006, 0x8BE40008, 0x03000002, 0x800F0006, 0x80E40006, 0x8BE40009, 0x03000009, 0x80010006, 0x80E40006,
-        0xA0550002, 0x02030029, 0x81000006, 0xA0AA0002, 0x02000001, 0x800F0800, 0xA0AA0002, 0x02000001, 0x800F0006,
-        0xA0000002, 0x01000041, 0x800F0006, 0x0000002A};
+        0xA0550002};
+    static const DWORD kBranch[] = {0x02030029, 0x81000006, 0xA0AA0002, 0x02000001, 0x800F0800, 0xA0AA0002, 0x02000001,
+                                    0x800F0006, 0xA0000002, 0x01000041, 0x800F0006, 0x0000002A};
+    static const DWORD kDiscard[] = {0x04000058, 0x800F0006, 0x81000006, 0xA0FF0003, 0xA0000003, 0x01000041, 0x800F0006};
     static const DWORD kDefC3[] = {0x05000051, 0xA00F0003, 0x00000000, 0x00000000, 0x00000000, 0xBF800000};
     out.assign(kBilateral, kBilateral + 1);  // the version
     size_t i = 1;
@@ -483,13 +488,18 @@ bool bilateral_skip_code(std::vector<DWORD>& out) {
         if (op != 0x51 && op != 0x1F && arith++ == 6) {
             // The seventh instruction must be the first read (texld r2, r0.zwzw, s1).
             if (kBilateral[i] != 0x03000042 || kBilateral[i + 2] != 0x80EE0000) return false;
-            out.insert(out.end(), kTest, kTest + sizeof(kTest) / sizeof(kTest[0]));
+            out.insert(out.end(), std::begin(kTest), std::end(kTest));
+            if (branch) {
+                out.insert(out.end(), std::begin(kBranch), std::end(kBranch));
+            } else {
+                out.insert(out.end(), std::begin(kDiscard), std::end(kDiscard));
+            }
         }
         out.insert(out.end(), kBilateral + i, kBilateral + i + len);
         i += len;
     }
     if (i >= n || arith <= 6) return false;
-    out.push_back(0x0000002B);  // endif
+    if (branch) out.push_back(0x0000002B);  // endif
     out.push_back(0x0000FFFF);
     return true;
 }
@@ -1550,9 +1560,12 @@ HRESULT WINAPI hk_create_ps(IDirect3DDevice9* dev, const DWORD* code, IDirect3DP
             if (g_bskip_ps) g_bskip_ps->Release();
             g_bskip_ps = nullptr;
             g_bskip_dev = dev;
-            std::vector<DWORD> skip;
-            if (!bilateral_skip_code(skip) || FAILED(o_create_ps(dev, skip.data(), &g_bskip_ps))) {
+            for (const bool branch : {true, false}) {
+                std::vector<DWORD> skip;
+                if (bilateral_skip_code(skip, branch) && SUCCEEDED(o_create_ps(dev, skip.data(), &g_bskip_ps))) break;
                 g_bskip_ps = nullptr;
+            }
+            if (!g_bskip_ps) {
                 LOG_ERROR("Resolution: the effects' upsample with its early exit could not be made; the game's is used");
             }
         }
