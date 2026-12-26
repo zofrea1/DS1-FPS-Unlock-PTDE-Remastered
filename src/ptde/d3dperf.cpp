@@ -719,14 +719,20 @@ int hook_table_sources(IDirect3DDevice9* device, void** live) {
         }
         // A pointer to a whole table with the original methods: the class table BeginStateBlock copies.
         void** t = reinterpret_cast<void**>(*slot);
-        if (!t || t == live) continue;
+        if (!t || t == live || reinterpret_cast<uintptr_t>(t) % sizeof(void*)) continue;
         MEMORY_BASIC_INFORMATION tm{};
         if (!VirtualQuery(t, &tm, sizeof(tm)) || tm.State != MEM_COMMIT ||
             reinterpret_cast<uintptr_t>(tm.BaseAddress) + tm.RegionSize < reinterpret_cast<uintptr_t>(t + 119) ||
-            (tm.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            (tm.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_WRITECOMBINE | PAGE_NOCACHE))) {
             continue;
         }
-        if (t[kSetSamplerSlot] == set && t[kBeginBlockSlot] == begin && t[kEndBlockSlot] == end) {
+        // Any word of the device can look like an address. One (0x30000001) led into the graphics card's mapped memory,
+        // which VirtualQuery called readable and which was not: the game crashed at its start (2026-12-26). So the table
+        // is copied by Windows, which fails instead, and card memory is not looked at.
+        void* table[119];
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), t, table, sizeof(table), &got) || got != sizeof(table)) continue;
+        if (table[kSetSamplerSlot] == set && table[kBeginBlockSlot] == begin && table[kEndBlockSlot] == end) {
             const bool ok = write_pointer(&t[kBeginBlockSlot], reinterpret_cast<void*>(&hook_begin_block)) &&
                             write_pointer(&t[kEndBlockSlot], reinterpret_cast<void*>(&hook_end_block)) &&
                             write_pointer(&t[kSetSamplerSlot], reinterpret_cast<void*>(&hook_set_sampler));
