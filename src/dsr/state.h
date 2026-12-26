@@ -91,6 +91,8 @@ inline std::atomic<int> g_skip_intro{1};
 inline std::atomic<int> g_fix_framerate_kick{1};
 // 1 = a connected controller without button bindings gets them (INI FixController, padbind.h).
 inline std::atomic<int> g_fix_controller{1};
+// 1 = an area whose ambient sound has stopped gets it back (INI FixAmbientSound, ambient.h).
+inline std::atomic<int> g_fix_ambient_sound{1};
 // 1 = the physics world's constraint filter leaves the world's listeners before the game frees it on closing (INI
 // FixExitCrash, exitcrash.h).
 inline std::atomic<int> g_fix_exit_crash{1};

@@ -1,6 +1,7 @@
 #include "settingsmenu.h"
 #include "patchwatch.h"
 
+#include "ambient.h"
 #include "extension.h"
 #include "fpsu_buildcfg.h"
 #include "loadwatch.h"
@@ -925,6 +926,7 @@ bool harness_command(const std::string& cmd) {
     }
     if (camrec_command(cmd)) return true;
     if (padbind_command(cmd)) return true;
+    if (ambient_command(cmd)) return true;
     if (cmd == "padquiet 1" || cmd == "padquiet 0") {
         // Pad 0 connected (neutral) without telling the game, as Steam Input's virtual pad appears: the game finds it
         // at its next look, within 5 s. 0: gone again, with the removal told as Windows does.

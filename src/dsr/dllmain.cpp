@@ -127,6 +127,7 @@ DWORD WINAPI worker(void*) {
     g_skip_intro.store(settings.skip_intro ? 1 : 0, std::memory_order_relaxed);
     g_fix_framerate_kick.store(settings.fix_framerate_kick ? 1 : 0, std::memory_order_relaxed);
     g_fix_controller.store(settings.fix_controller ? 1 : 0, std::memory_order_relaxed);
+    g_fix_ambient_sound.store(settings.fix_ambient_sound ? 1 : 0, std::memory_order_relaxed);
     g_fix_exit_crash.store(settings.fix_exit_crash ? 1 : 0, std::memory_order_relaxed);
     LOG_INFO("StartOffline: %s, SkipIntro: %s", settings.start_offline ? "true" : "false",
              settings.skip_intro ? "true" : "false");
@@ -143,8 +144,8 @@ DWORD WINAPI worker(void*) {
     // Dark Souls 1.0 (v100.h): its own switch, whatever FPSUnlock, after a bundled mod's hold on patching.
     v100game_install(settings.dark_souls_10);
     // FPSUnlock is the master switch: nothing below, diagnostics included, runs without it. StartOffline, SkipIntro,
-    // FixFramerateKick, FixController, FixExitCrash and FollowDefaultAudioDevice have their own switches. A bundled mod
-    // does not depend on it.
+    // FixFramerateKick, FixController, FixAmbientSound, FixExitCrash and FollowDefaultAudioDevice have their own
+    // switches. A bundled mod does not depend on it.
     if (!settings.fps_unlock) {
         if (FPSU_DIAGNOSTICS && settings.remote_control) {
             // The anti-cheat baseline (acprobe.h): the harness with none of the fixes. The page hooks the game's
@@ -161,8 +162,9 @@ DWORD WINAPI worker(void*) {
         }
         if (ext && ext->start) ext->start(g_self);
         if (settings.start_offline || settings.skip_intro || settings.fix_framerate_kick || settings.fix_controller ||
-            settings.fix_exit_crash) {
-            LOG_INFO("FPSUnlock is false. Only StartOffline, SkipIntro, FixFramerateKick, FixController%s apply.",
+            settings.fix_ambient_sound || settings.fix_exit_crash) {
+            LOG_INFO("FPSUnlock is false. Only StartOffline, SkipIntro, FixFramerateKick, FixController, "
+                     "FixAmbientSound%s apply.",
                      settings.follow_default_audio_device ? ", FixExitCrash and FollowDefaultAudioDevice"
                                                           : " and FixExitCrash");
             boot_flow_apply();

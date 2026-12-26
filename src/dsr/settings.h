@@ -45,6 +45,10 @@ struct Settings {
     // A controller the game first sees while it runs is read but has no button bindings, so it does nothing in the
     // game (see padbind.h). true has the game make them. Independent of FPSUnlock.
     bool fix_controller = true;
+    // An area's ambient sound that has stopped (a death, a warp, a summon) or could not start stays silent until
+    // another area or a load from the title menu (see ambient.h). true has the game start it again. Independent of
+    // FPSUnlock.
+    bool fix_ambient_sound = true;
     // The game frees the physics world's constraint collision filter before the world when it closes, and the world
     // then calls the freed filter, which now and then crashes the game on its way out (see exitcrash.h). true takes
     // the filter out of the world's listeners first. Independent of FPSUnlock.

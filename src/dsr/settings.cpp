@@ -235,6 +235,8 @@ Settings settings_read(const wchar_t* dll_path) {
             s.fix_framerate_kick = parse_bool(val);
         } else if (key == "fixcontroller") {
             s.fix_controller = parse_bool(val);
+        } else if (key == "fixambientsound") {
+            s.fix_ambient_sound = parse_bool(val);
         } else if (key == "fixexitcrash") {
             s.fix_exit_crash = parse_bool(val);
         } else if (key == "followdefaultaudiodevice") {
