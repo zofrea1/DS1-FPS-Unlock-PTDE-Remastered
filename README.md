@@ -4,14 +4,14 @@ High-FPS unlock with gameplay physics fixes for **Dark Souls: Remastered** and *
 
 The mods are proxy DLLs. The game's data files are never modified; the one change on disk is PTDE's 4 GB flag in DARKSOULS.exe (`LargeAddressAware`, the original kept as `DARKSOULS.exe.before-laa`). Each mod has an INI with a switch for every fix so you can compare against the retail behaviour.
 
-Looking for co-op? [Prepare to Co-op Edition](https://github.com/zofrea1/DS1-Prepare-to-Coop-PTDE-Remastered) plays the whole game with up to seven friends, in Prepare to Die Edition and, since its 2.9.0, in Remastered, the two editions together, and includes this mod.
+Looking for co-op? [Prepare to Co-op Edition](https://github.com/zofrea1/DS1-Prepare-to-Coop-PTDE-Remastered) plays the whole game together with friends (up to 64 players in one world), in Prepare to Die Edition and, since its 2.9.0, in Remastered, the two editions together, and includes this mod.
 
 Looking for quality-of-life features in Prepare to Die Edition? [DSfix 3.0](https://www.nexusmods.com/darksouls/mods/1985) by DDTM adds them (item sorting, a bonfire map, keyboard and mouse controls and more) and works together with this mod: see [DSfix 3.0](#dsfix-30).
 
 | | Remastered | Prepare to Die Edition |
 | --- | --- | --- |
 | Native frame rate | 60 | 30 |
-| Download (release `v3.8.0`) | `DS1-FPS-Unlock-v3.8.0-REMASTERED-DX11.zip` | `DS1-FPS-Unlock-v3.8.0-PTDE-DX9.zip` |
+| Download (release `v3.9.0`) | `DS1-FPS-Unlock-v3.9.0-REMASTERED-DX11.zip` | `DS1-FPS-Unlock-v3.9.0-PTDE-DX9.zip` |
 | Files | `dinput8.dll`, `DSR-FPS-Unlock.ini` | `xinput1_3.dll`, `PTDE-FPS-Unlock.ini`, `dxvk_d3d9.dll` (DXVK) |
 | Install next to | `DarkSoulsRemastered.exe` | `DARKSOULS.exe` |
 | Architecture | 64-bit | 32-bit |
