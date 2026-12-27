@@ -3,6 +3,7 @@
 #include "fpsu_buildcfg.h"
 #include "log.h"
 #include "saferead.h"
+#include "savewait.h"
 #include "settings.h"
 
 #include "dearxan.h"
@@ -396,6 +397,12 @@ bool session_message(const wchar_t* text, DWORD icon) {
                            MB_OK | icon | MB_TOPMOST | MB_SETFOREGROUND, 0, &response, FALSE) != FALSE;
 }
 
+// Not in the middle of a save (three seconds at most).
+void end_game() {
+    savewait::before_the_end();
+    TerminateProcess(GetCurrentProcess(), 0x4F47);
+}
+
 // Something other than this DLL changed the game, or a debugger is attached: the game is closed (a GuardReportOnly run
 // logs it and goes on).
 void trip(const char* what_log, const wchar_t* what_text) {
@@ -415,7 +422,7 @@ void trip(const char* what_log, const wchar_t* what_text) {
                L"A trainer or another mod that changes the game's code works offline, with StartOffline = true in %ls "
                L"(the title menu's Log In then keeps the game offline while its code is changed).",
                what_text, g_ini_name);
-    if (session_message(g_text, MB_ICONERROR)) TerminateProcess(GetCurrentProcess(), 0x4F47);
+    if (session_message(g_text, MB_ICONERROR)) end_game();
     // Shown by this process instead: the game closes when it is dismissed, or after 20 s.
     wcscat_s(g_text, L"\n\nThe game closes when you press OK, or by itself in 20 seconds.");
     const HANDLE t = CreateThread(nullptr, 0, message_box, g_text, 0, nullptr);
@@ -423,7 +430,7 @@ void trip(const char* what_log, const wchar_t* what_text) {
         WaitForSingleObject(t, kCloseAfterMs);
         CloseHandle(t);
     }
-    TerminateProcess(GetCurrentProcess(), 0x4F47);
+    end_game();
 }
 
 struct Suspect {
