@@ -1,5 +1,6 @@
 #include "ladder.h"
 
+#include "ladderpace.h"
 #include "log.h"
 #include "saferead.h"
 
@@ -17,11 +18,10 @@
 // frame more than its 0.1 s, so the higher the frame rate, the faster the slide (60 FPS: 6 + 1 frames, 4.3 m/s; 240
 // FPS: 24 + 1, 4.8 m/s; Prepare to Die Edition, measured: 30 FPS 2.53 s down a 9.4 m ladder, 60 FPS 2.23, 240 2.01).
 //
-// Remastered's own frame rate is 60, so this keeps its 60 FPS slide: while the player plays one of the two segments,
-// its animation speed is set so that a segment lasts n frames, n the whole number nearest to the 60 FPS segment's
-// 7/60 s, with k = 0.1 / ((n - 0.5) dt), half a frame clear of the rounding (Prepare to Die Edition with this rule: 2.50
-// s at 60, 2.49 at 144, 2.52 at 240 against 2.53 at its 30). At 60 FPS and below k is 1 and nothing changes. The value
-// is only written while it is the game's 1 (a speed set by anything else is left alone) and put back to 1 afterwards.
+// While the player plays one of the two segments, its animation speed is set so that the slide takes as long as the
+// original game's at 30 FPS (src/common/ladderpace.h, the same rule in both games; up to 3.8.0 it was Remastered's own
+// slide at 60 FPS). At 30 FPS and below the speed is 1 and nothing changes. The value is only written while it is the
+// game's 1 (a speed set by anything else is left alone) and put back to 1 afterwards.
 //
 // Fields (the 2022 Steam executable; every read guarded, a pointer outside [16 MB, user space] not followed):
 //   * World character manager RVA 0x1C77E50; the local player's ChrIns at +0x68 (as BonfireFix, src/dsr/bonfire.cpp).
@@ -42,12 +42,11 @@ constexpr uint32_t kAnimData = 0x18;   // ChrCtrl -> animation data
 constexpr uint32_t kSpeed = 0xA8;      // animation data: its speed (float, 1 = normal)
 constexpr uint32_t kAnimObject = 0x48; // ChrCtrl -> current animation object
 constexpr uint32_t kAnimId = 0x80;     // current animation object: the animation played
-constexpr double kSegment = 0.1;       // each slide segment's own length
-constexpr double kRetailFrame = 1.0 / 60.0;
 constexpr uintptr_t kMinPointer = 0x1000000;
 constexpr uintptr_t kMaxPointer = 0x00007FFFFFFFFFFFull;
 
 bool g_on = false;
+LadderPace g_pace;
 uintptr_t g_image = 0;
 uintptr_t g_data = 0;      // the animation data whose speed we changed
 float g_written = 0.0f;    // what we wrote there
@@ -91,7 +90,7 @@ void ladder_configure(bool on) {
     g_on = on;
     g_image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (on) {
-        LOG_INFO("FixLadderSlide: a slide down a ladder takes as long as at 60 FPS, played smoothly");
+        LOG_INFO("FixLadderSlide: a slide down a ladder takes as long as in the original game at 30 FPS (3.75 m/s), played smoothly");
     }
 }
 
@@ -104,21 +103,12 @@ void ladder_update(double dt) {
                     read32(object + kAnimId, &anim) && follow(ctrl, kAnimData, &data);
     const bool segment = ok && (anim == 7001 || anim == 7005);
     if (!segment) {
+        g_pace.leave();
         if (g_data) release();
         return;
     }
     if (g_data && g_data != data) release();
-    // A segment lasts floor(0.1 / (k dt)) + 1 frames; n frames, the nearest to the 60 FPS segment (7/60 s), come from
-    // k with 0.1 / (k dt) = n - 0.5, clear of the rounding.
-    float k = 1.0f;
-    if (dt > 0.0 && dt < kRetailFrame * 0.98) {
-        const double want = (kSegment + kRetailFrame) / dt;            // 7/60 s in frames
-        double n = static_cast<double>(static_cast<long>(want + 0.5));  // nearest whole frame
-        const double fewest = static_cast<double>(static_cast<long>(kSegment / dt)) + 1.0;
-        if (n < fewest) n = fewest;
-        k = static_cast<float>(kSegment / ((n - 0.5) * dt));
-        if (k > 1.0f) k = 1.0f;
-    }
+    const float k = g_pace.speed(anim, dt);
     const float now = read_float(data + kSpeed);
     if (!g_seen) {
         g_seen = true;

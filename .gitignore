@@ -20,3 +20,5 @@ tools/test_playedclock/*.obj
 tools/test_frametimes/*.exe
 # test_rollhistory build (tools/test_rollhistory/build.bat)
 tools/test_rollhistory/*.exe
+# test_ladderpace build (tools/test_ladderpace/build.bat)
+tools/test_ladderpace/*.exe

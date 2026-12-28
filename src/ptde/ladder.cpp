@@ -1,5 +1,6 @@
 #include "ladder.h"
 
+#include "ladderpace.h"
 #include "log.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -21,11 +22,11 @@
 // segment at speed k thus lasts floor(0.1 / (k dt)) + 1 frames (4 at 30 FPS, 7 at 60, 25 at 240: as measured).
 //
 // While the player plays one of the two segments, its animation set's speed ([ChrCtrl + 0x14] + 0x64, the one the
-// co-op mod sets to 0 to hold a pose; 1 otherwise) is set so that a segment lasts n frames, n the whole number nearest
-// to the 30 FPS segment's 4/30 s: k = 0.1 / ((n - 0.5) dt), half a frame clear of the rounding (a first try with
-// 0.1 / (0.1 + 1/30 - dt) landed on whole frames at 60 FPS, and every other segment dropped its last frame). The slide
-// then takes as long as at 30 FPS, played smoothly: each segment's last frame moves half a frame's worth instead of the
-// 30 FPS pause every fourth frame. At 30 FPS and below k is 1 and nothing changes. The value is only written while it
+// co-op mod sets to 0 to hold a pose; 1 otherwise) is set so that a segment lasts n frames, with n frames as long as the
+// 30 FPS segment's 4/30 s (src/common/ladderpace.h): k = 0.1 / ((n - 0.5) dt), half a frame clear of the rounding (a first
+// try with 0.1 / (0.1 + 1/30 - dt) landed on whole frames at 60 FPS, and every other segment dropped its last frame). The
+// slide then takes as long as at 30 FPS, played smoothly: each segment's last frame moves half a frame's worth instead of
+// the 30 FPS pause every fourth frame. At 30 FPS and below k is 1 and nothing changes. The value is only written while it
 // is the game's 1 (a pose held by the co-op mod or anything else is left alone) and put back to 1 afterwards.
 namespace {
 
@@ -34,10 +35,9 @@ constexpr uint32_t kChrCtrl = 0x28;            // ChrIns -> ChrCtrl
 constexpr uint32_t kCtrlAnim = 0x370;          // ChrCtrl: the animation it plays
 constexpr uint32_t kCtrlAnimSet = 0x14;        // ChrCtrl -> animation set
 constexpr uint32_t kSetSpeed = 0x64;           // animation set: its speed (float, 1 = normal)
-constexpr double kSegment = 0.1;               // each slide segment's own length
-constexpr double kRetailFrame = 1.0 / 30.0;
 
 bool g_on = false;
+LadderPace g_pace;
 uint32_t g_set = 0;        // the animation set whose speed we changed
 float g_written = 0.0f;    // what we wrote there
 
@@ -89,22 +89,12 @@ void ladder_update(double dt) {
                     read32(ctrl + kCtrlAnimSet, &set) && set >= 0x10000;
     const bool segment = ok && (anim == 7001 || anim == 7005);
     if (!segment) {
+        g_pace.leave();
         if (g_set) release();
         return;
     }
     if (g_set && g_set != set) release();
-    // A segment lasts floor(0.1 / (k dt)) + 1 frames: its last frame plays what is left of it (at a whole number of
-    // frames that is a sliver, as float rounding leaves it just short: the frame "that moves nothing"). n frames, the
-    // nearest to the 30 FPS segment (4/30 s), come from k with 0.1 / (k dt) = n - 0.5, clear of the rounding.
-    float k = 1.0f;
-    if (dt > 0.0 && dt < kRetailFrame * 0.98) {
-        const double want = (kSegment + kRetailFrame) / dt;            // 4/30 s in frames
-        double n = static_cast<double>(static_cast<long>(want + 0.5));  // nearest whole frame
-        const double fewest = static_cast<double>(static_cast<long>(kSegment / dt)) + 1.0;
-        if (n < fewest) n = fewest;
-        k = static_cast<float>(kSegment / ((n - 0.5) * dt));
-        if (k > 1.0f) k = 1.0f;
-    }
+    const float k = g_pace.speed(anim, dt);
     const float now = read_float(set + kSetSpeed);
     // Ours from the last frame, or the game's own 1: anything else is someone else's (a held pose).
     if (now != 1.0f && !(g_set == set && now == g_written)) return;
