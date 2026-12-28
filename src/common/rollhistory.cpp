@@ -7,7 +7,7 @@ namespace {
 constexpr int kSlots = 4;
 constexpr int kHistory = 256;       // samples kept per manipulator: over 4/30 s even at 1000 FPS
 constexpr double kFastShare = 0.8;  // frames shorter than this share of a native frame use real time
-constexpr double kTimeEps = 1e-5;
+constexpr double kUnder = 0.0005;   // seconds: what is not exact shortens the memory, it never makes it longer
 
 struct Sample {
     double t;
@@ -19,6 +19,7 @@ struct State {
     const uint8_t* manip = nullptr;
     uint32_t stamp = 0;
     double clock = 0.0;
+    double share = 0.0;  // 0 to 1, another one every update, evenly spread
     Sample hist[kHistory];
     int head = 0;
     int count = 0;
@@ -104,8 +105,14 @@ void rollhistory_compute(uint8_t* manip, float dt, float* out) {
         game_walk(manip, n, &out[0], &out[1]);
         return;
     }
-    // Real time: every sample younger than (ring size - 2) native frames, weight 0.9 per native frame of age.
-    const double span = (n - 2) * p + kTimeEps;
+    // Real time: every sample younger than `span`, weight 0.9 per native frame of age. The oldest entry of the game's
+    // ring is ring size - 2 native frames old, and the stick was let go up to a frame after the last sample that has
+    // it, half a frame on average: ring size - 2.5 native frames in the mean. Here it is half of this frame that way.
+    // 3.5 native frames are no whole number of frames at most rates (at 60 FPS they are 7.5), so the memory is a frame
+    // longer in the share of the updates that makes the mean right.
+    s.share += 0.6180339887498949;
+    s.share -= std::floor(s.share);
+    const double span = (n - 2.5) * p - kUnder + (0.5 + s.share) * static_cast<double>(dt);
     float y = 0.0f, x = 0.0f;
     for (int k = 0; k < s.count; ++k) {
         const Sample& e = s.hist[(s.head - 1 - k + kHistory) % kHistory];

@@ -5552,7 +5552,7 @@ bool patch_stick_flick() {
 // this update's entry is written, the walk at 0x398A23..0x398ADB leaves the weighted forward/back in xmm6, the side
 // in xmm11, this update's values in xmm8 / xmm12 (xmm10 = 0, xmm9 = abs mask, both untouched). The walk goes to a
 // cave that calls rollhistory_compute and loads those four registers, then on at 0x398ADC. Native frames of 30 FPS
-// with StickInputPtdeSpeed, else Remastered's 60 (where its 5 entries cover 0.067 s).
+// with StickInputPtdeSpeed, else Remastered's 60 (half as long).
 constexpr uint32_t kRollWalkRva = 0x398A23;
 constexpr uint32_t kRollAfterRva = 0x398ADC;
 constexpr uint32_t kRollRingSizeRva = 0x1A2C098;
@@ -5609,8 +5609,8 @@ bool patch_roll_direction() {
     if (!finish_cave(site, 8, page, "roll direction")) {
         return false;
     }
-    LOG_INFO("Roll direction reads the stick over %s last 4 frames (site 0x%08X)",
-             ptde ? "the original game's (1/30 s)" : "Remastered's (1/60 s)", kRollWalkRva);
+    LOG_INFO("Roll direction remembers the stick as long as %s (site 0x%08X)",
+             ptde ? "the original game at 30 FPS, 0.12 s" : "Remastered at 60 FPS, 0.058 s", kRollWalkRva);
     return true;
 }
 

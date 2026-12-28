@@ -81,6 +81,6 @@ bool roll_install() {
         LOG_ERROR("Could not patch the roll direction history (Win32=%lu)", GetLastError());
         return false;
     }
-    LOG_INFO("Roll direction reads the stick over the original game's last 4 frames of 1/30 s (site %08X)", kWalk);
+    LOG_INFO("Roll direction remembers the stick as long as the original game at 30 FPS, 0.12 s (site %08X)", kWalk);
     return true;
 }

@@ -14,9 +14,11 @@
 // 0.067 s); at 240 FPS only 0.017 s, so a push let go of just before the roll button came out as a backstep (or as
 // nothing) instead of a roll that way.
 //
-// The fix computes the same weighted maximum over real time: every sample of the last 4 native frames, weighted
-// 0.9 per native frame of its age. At the native rate and below, and on any frame at least 0.8 of a native frame
-// long, it is the game's own walk over its own ring, unchanged.
+// The fix computes the same weighted maximum over real time, 0.9 per native frame of a sample's age. At the native
+// rate the stick may be let go 3 to 4 native frames before the button, wherever in its frame that was, 3.5 on average
+// (0.117 s at 30 FPS); here it is 3.5 native frames on average at any frame rate. (Up to 3.8.0 every sample of the last
+// 4 native frames counted, 0.008 to 0.013 s more than the game gives: simulated.) At the native rate and below, and on
+// any frame at least 0.8 of a native frame long, it is the game's own walk over its own ring, unchanged.
 
 struct RollHistoryLayout {
     uint32_t ring_y = 0;  // forward/back, one float per entry

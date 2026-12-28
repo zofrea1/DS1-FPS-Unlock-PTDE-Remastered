@@ -18,3 +18,5 @@ tools/test_playedclock/*.exe
 tools/test_playedclock/*.obj
 # test_frametimes build (tools/test_frametimes/build.bat)
 tools/test_frametimes/*.exe
+# test_rollhistory build (tools/test_rollhistory/build.bat)
+tools/test_rollhistory/*.exe
