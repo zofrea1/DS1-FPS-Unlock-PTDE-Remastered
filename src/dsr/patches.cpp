@@ -433,6 +433,7 @@ enum FrameCell : int {
     kCellDt = 4,        // frame time (1/60 at 60 FPS)
     kCellInvDt = 5,     // 1 / frame time (60 at 60 FPS)
     kCellEase = 6,      // a 1/60 per-frame ease over this frame: 1 - (1 - 1/60) ^ (frame time * 60)
+    kCellGlowDiv = 8,   // the item glow's divisor: 60 of the original's frames of 1/30 s, 2 / frame time
     kCellRagdollGain = 7,  // the ragdoll driver's push per update: 3600 * frame time (60 at 60 FPS), 1 / dt below
 };
 
@@ -443,6 +444,7 @@ void write_frame_cells(float dt) {
     }
     g_frame_cells[kCellDt] = dt;
     g_frame_cells[kCellInvDt] = inv;
+    g_frame_cells[kCellGlowDiv] = 2.0f * inv;
     g_frame_cells[kCellEase] = static_cast<float>(1.0 - std::pow(1.0 - 1.0 / 60.0, static_cast<double>(dt) * 60.0));
     g_frame_cells[kCellRagdollGain] = 3600.0f * dt < inv ? 3600.0f * dt : inv;
 }
@@ -4390,7 +4392,8 @@ bool patch_camera_gains() {
 //     ChrWepEnchantSlot (vtable slot 4, 0x3C3260): weapon buff glow fades in and out by 1/60 a frame
 //     ragdoll blend-in (0x2B5030): [+0x180] rises by 1/60 a frame to 1.0 (one second at 60 FPS)
 //     load queue (0x59E300): [+0x13C] counts down by 1/60 a frame
-//     ObjShineTreasureSlot (vtable slot 4, 0x31AC30): item glow fades by [+0x28] / 60 a frame
+//     ObjShineTreasureSlot (vtable slot 4, 0x31AC30): item glow fades by [+0x28] / 60 a frame. The original game has the
+//     same 60 (0xE85380), two seconds at its 30 FPS; Remastered kept it and took one. Here it is the original's two
 //   smoothing (FixSmoothing)
 //     ChrFollowCam::Update: the pivot [+0x190] eases toward [+0x194] and [+0x1A4] toward [+0x1A8] by
 //     1/60 of the gap a frame (the original game used 1/30 at 30 FPS)
@@ -4403,7 +4406,7 @@ bool patch_camera_gains() {
 //     the pose (PTDE: src/ptde/fixes.cpp)
 //     3D sound sources (0x3C6E70, 0x3C7520): velocity = (position - last frame's position) * 60, which
 //     FMOD uses for the Doppler shift
-// At exactly 60 FPS every cell equals the game's own constant.
+// At exactly 60 FPS every cell but the item glow's equals the game's own constant.
 struct FrameConstSite {
     uint32_t rva;
     uint8_t prefix[4];  // opcode bytes before the disp32
@@ -4420,8 +4423,8 @@ constexpr FrameConstSite kFrameConstSites[] = {
     {0x3C3357, {0xF3, 0x0F, 0x5C, 0x05}, 4, 8, k1_60, kCellDt, 0},     // subss xmm0, [1/60]  enchant fade out
     {0x2B515D, {0xF3, 0x0F, 0x58, 0x05}, 4, 8, k1_60, kCellDt, 0},     // addss xmm0, [1/60]  ragdoll blend-in
     {0x59E64F, {0xF3, 0x0F, 0x5C, 0x0D}, 4, 8, k1_60, kCellDt, 0},     // subss xmm1, [1/60]  load queue countdown
-    {0x31AC81, {0xF3, 0x0F, 0x5E, 0x05}, 4, 8, k60, kCellInvDt, 0},    // divss xmm0, [60]    treasure glow fade in
-    {0x31AE07, {0xF3, 0x0F, 0x5E, 0x05}, 4, 8, k60, kCellInvDt, 0},    // divss xmm0, [60]    treasure glow fade out
+    {0x31AC81, {0xF3, 0x0F, 0x5E, 0x05}, 4, 8, k60, kCellGlowDiv, 0},  // divss xmm0, [60]    treasure glow fade in
+    {0x31AE07, {0xF3, 0x0F, 0x5E, 0x05}, 4, 8, k60, kCellGlowDiv, 0},  // divss xmm0, [60]    treasure glow fade out
     {0x239641, {0xF3, 0x0F, 0x59, 0x0D}, 4, 8, k1_60, kCellEase, 1},   // mulss xmm1, [1/60]  camera pivot ease
     {0x239669, {0xF3, 0x0F, 0x59, 0x0D}, 4, 8, k1_60, kCellEase, 1},   // mulss xmm1, [1/60]  camera look-at ease
     {0x2B60D6, {0xF3, 0x0F, 0x59, 0x05}, 4, 8, k60, kCellRagdollGain, 2},  // mulss xmm0, [60]  ragdoll driver

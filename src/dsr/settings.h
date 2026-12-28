@@ -190,7 +190,8 @@ struct Settings {
     bool foot_ik_npcs = true;
     // Bloodstain and wandering ghost replays play, and the player's replay data is recorded, in real time.
     bool fix_ghosts = true;
-    // Per-frame 1/60 timers and fades: weapon buff glow, ragdoll blend-in, item glow, a load queue countdown.
+    // Per-frame 1/60 timers and fades: weapon buff glow, ragdoll blend-in, a load queue countdown, and the item glow (at the
+    // original game's speed).
     bool fix_timers = true;
     // The follow camera's pivot and look-at point ease toward their targets by 1/60 of the gap a frame.
     bool fix_smoothing = true;
