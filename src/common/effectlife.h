@@ -20,9 +20,9 @@
 // frame would: with n = the frames the game counts down at the native rate (float steps of 1/rate until the
 // time is at or below zero), the node is marked expired (n + 1) native frames after it was applied. At a
 // higher rate the time is set to (n + 1) / rate - 1.5 * dt, so the update that sees it at or below zero comes
-// (n + 1) / rate after the application, to the nearest frame. At the native rate and below, and on any frame
-// at least 0.8 of a native frame long, the game's own time is kept. The effect's full duration (+4, read for
-// the HUD icons) and the instant-effect test still use the game's value.
+// (n + 1) / rate after the application, to the nearest frame. Below the native rate the game's own time is
+// kept (effectlife_games_own). The effect's full duration (+4, read for the HUD icons) and the instant-effect
+// test still use the game's value.
 
 // Frames the game counts an effect of `life` seconds down at the native rate: float steps of 1/rate.
 inline int effectlife_native_frames(float life, double rate) {
@@ -38,9 +38,15 @@ inline int effectlife_native_frames(float life, double rate) {
     return n;
 }
 
+// Is this frame so long that the game's own time stays? Only one clearly longer than a native frame. The native
+// rate itself is included in the fix: the original stepped exactly 1/rate, while a frame of this mod lasts its
+// real time, a little more or less, and then half of the 0.1 s waits end a frame sooner. (Up to 3.8.0 frames of
+// 0.8 of a native one were left alone too: at 33 FPS one in eight of the attacks that stay hit over 5% more often.)
+inline bool effectlife_games_own(double dt, double rate) { return dt > 1.1 / rate; }
+
 // The remaining time to store for an effect of `life` seconds applied on a frame of `dt` seconds.
 inline float effectlife_adjust(float life, double dt, double rate) {
-    if (!(life > 0.0f) || !(dt > 0.0) || !(rate > 0.0) || dt >= 0.8 / rate) return life;
+    if (!(life > 0.0f) || !(dt > 0.0) || !(rate > 0.0) || effectlife_games_own(dt, rate)) return life;
     const int n = effectlife_native_frames(life, rate);
     const double t = (n + 1) / rate - 1.5 * dt;
     if (!(t > 0.5 * dt)) return life;
@@ -82,10 +88,10 @@ inline float effecttick_next(float timer, float interval, double dt, double rate
 //
 // The fix gives a new entry (fn 0xFD7CF0, the one place entries get their time) n / rate - dt / 2, with n the
 // frames the game counts it down at the native rate, so the update that drops it comes n native frames after
-// the hit, to the nearest frame. At the native rate and below, and on frames at least 0.8 of a native frame
-// long, the game's time is kept.
+// the hit, to the nearest frame. Below the native rate the game's time is kept. A shot that lives as long as its
+// record (Soothing Sunlight, 1 s both) still heals once: its life is counted down before its first hit test.
 inline float hitrecord_adjust(float life, double dt, double rate) {
-    if (!(life > 0.0f) || !(dt > 0.0) || !(rate > 0.0) || dt >= 0.8 / rate) return life;
+    if (!(life > 0.0f) || !(dt > 0.0) || !(rate > 0.0) || effectlife_games_own(dt, rate)) return life;
     const int n = effectlife_native_frames(life, rate);
     const double t = n / rate - 0.5 * dt;
     if (!(t > 0.5 * dt)) return life;

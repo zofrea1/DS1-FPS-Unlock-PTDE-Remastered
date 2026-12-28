@@ -16,3 +16,5 @@ tools/test_nearalloc/*.exe
 # test_playedclock builds (tools/test_playedclock/build.bat)
 tools/test_playedclock/*.exe
 tools/test_playedclock/*.obj
+# test_frametimes build (tools/test_frametimes/build.bat)
+tools/test_frametimes/*.exe
