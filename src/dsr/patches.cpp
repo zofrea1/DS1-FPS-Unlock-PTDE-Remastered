@@ -12,6 +12,7 @@
 #include "exitcrash.h"
 #include "framekick.h"
 #include "padbind.h"
+#include "playedclock.h"
 #include "ambient.h"
 #include "netsample.h"
 #include "onlineguard.h"
@@ -5168,6 +5169,46 @@ bool patch_soul_counter() {
     return true;
 }
 
+// The time played (src/common/playedclock.h): 0x758C59 cuts the frame's milliseconds (xmm0) to a whole number and
+// 0x758C5E adds it to GameDataMan+0xA4 (rcx). The game loads rax and rcx anew after it. Whether the protection checks
+// this function has not been measured, so the change goes in by the soul counter's rule (soul_counter_unreported).
+constexpr uint32_t kPlayedAddRva = 0x758C5E;  // add dword ptr [rcx+0A4h], eax
+std::atomic<int> g_played_state{0};
+
+void played_add(uint8_t* game_data, float ms) {
+    static double left = 0.0;
+    *reinterpret_cast<uint32_t*>(game_data + 0xA4) += played_ms(static_cast<double>(ms), 60.0, left);
+}
+
+bool patch_played_time() {
+    static const uint8_t kExpect[11] = {0xF3, 0x48, 0x0F, 0x2C, 0xC0, 0x01, 0x81, 0xA4, 0x00, 0x00, 0x00};
+    uint8_t* site = image_rva(kPlayedAddRva);
+    if (std::memcmp(site - 5, kExpect, sizeof(kExpect)) != 0) {
+        LOG_ERROR("The time played at 0x%08X does not match this build. Not patching.", kPlayedAddRva);
+        return false;
+    }
+    auto* page = static_cast<uint8_t*>(alloc_near(site));
+    if (!page) {
+        LOG_ERROR("Could not allocate the time played stub (Win32=%lu)", GetLastError());
+        return false;
+    }
+    CaveEmitter e{page};
+    emit_guarded_call(
+        e, reinterpret_cast<const void*>(&played_add),
+        [](CaveEmitter& c) {
+            for (uint8_t b : {0x0F, 0x28, 0xC8}) c.b(b);  // movaps xmm1, xmm0 (rcx is GameDataMan)
+        },
+        [](CaveEmitter&) {});
+    e.b(0xE9);  // jmp back, after the add
+    const size_t back = e.imm32();
+    e.fix32(back, site + 6);
+    if (!finish_cave(site, 6, page, "time played")) {
+        return false;
+    }
+    LOG_INFO("The time played runs as at 60 FPS (site 0x%08X)", kPlayedAddRva);
+    return true;
+}
+
 // Frame rate the slide fixes are meant for: Remastered's own 60 FPS, or the original game's 30 (SlidePtdeSpeed).
 // Both games run the same slide code, so the fixes only differ in how long one native frame is.
 double slide_rate() {
@@ -6365,6 +6406,12 @@ void try_delayed_patches() {
             }
         }
         g_soul_state.store(ok ? 2 : -1);
+    }
+    expected = 0;
+    if (g_played_state.compare_exchange_strong(expected, 1)) {
+        const bool ok = g_fix_timers.load(std::memory_order_relaxed) == 0 || !soul_counter_unreported() ||
+                        patch_played_time();
+        g_played_state.store(ok ? 2 : -1);
     }
     expected = 0;
     if (g_slide_contact_state.compare_exchange_strong(expected, 1)) {

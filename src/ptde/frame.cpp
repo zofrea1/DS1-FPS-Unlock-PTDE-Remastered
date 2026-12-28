@@ -49,6 +49,7 @@
 #include "speffect.h"
 #include "eventwaits.h"
 #include "hitrecord.h"
+#include "playedtime.h"
 #include "trace.h"
 #include "turn.h"
 #include "ui.h"
@@ -759,6 +760,9 @@ bool frame_install(const Settings& settings) {
         }
         if (settings.fix_bullet_hit_timing) {
             hitrecord_install();
+        }
+        if (settings.fix_timers) {
+            playedtime_install();
         }
         if (settings.fix_event_waits) {
             eventwaits_install();

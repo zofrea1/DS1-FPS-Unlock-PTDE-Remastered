@@ -13,3 +13,6 @@ tools/test_rendermath/sunquery_dll/
 tools/test_rendermath/sunquery_game/
 # test_nearalloc builds (tools/test_nearalloc/build.bat)
 tools/test_nearalloc/*.exe
+# test_playedclock builds (tools/test_playedclock/build.bat)
+tools/test_playedclock/*.exe
+tools/test_playedclock/*.obj
