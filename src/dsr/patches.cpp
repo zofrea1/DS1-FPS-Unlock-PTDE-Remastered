@@ -5180,7 +5180,7 @@ std::atomic<int> g_played_state{0};
 
 void played_add(uint8_t* game_data, float ms) {
     static double left = 0.0;
-    *reinterpret_cast<uint32_t*>(game_data + 0xA4) += played_ms(static_cast<double>(ms), 60.0, left);
+    *reinterpret_cast<uint32_t*>(game_data + 0xA4) += played_ms(static_cast<double>(ms), 30.0, left);  // (the original game's, 990 ms a second)
 }
 
 bool patch_played_time() {
@@ -5208,7 +5208,7 @@ bool patch_played_time() {
     if (!finish_cave(site, 6, page, "time played")) {
         return false;
     }
-    LOG_INFO("The time played runs as at 60 FPS (site 0x%08X)", kPlayedAddRva);
+    LOG_INFO("The time played runs as in the original game at 30 FPS (site 0x%08X)", kPlayedAddRva);
     return true;
 }
 
