@@ -31,7 +31,8 @@ struct Settings {
     // Start the game offline (INI StartOffline, DisableOnlineMode accepted): when the boot flow reads the launch
     // setting (Network settings > Launch setting), it is set to Start Offline first, so the game takes its own
     // offline path. Left alone when Seamless Co-op (ds1sc.dll) is loaded. Applies whether or not FPSUnlock is on.
-    bool start_offline = true;
+    // (Off since 3.9.0: the online guard, onlineguard.h, is there for playing online.)
+    bool start_offline = false;
     // Skip the start-up logos (INI SkipIntro, IntroSkip accepted): the logo dialog is never opened and the game
     // goes straight on to the title screen. Applies whether or not FPSUnlock is on.
     bool skip_intro = true;

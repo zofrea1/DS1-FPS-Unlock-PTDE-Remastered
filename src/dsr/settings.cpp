@@ -39,6 +39,12 @@ bool parse_bool(const std::string& v) {
     return s == "1" || s == "true" || s == "yes" || s == "on";
 }
 
+// StartOffline: online only for a clear no. A slip of the pen keeps the game offline.
+bool parse_offline(const std::string& v) {
+    const std::string s = lower(trim(v));
+    return !(s == "0" || s == "false" || s == "no" || s == "off");
+}
+
 // true / false, or auto (kAuto).
 int parse_auto(const std::string& v) {
     return lower(trim(v)) == "auto" ? kAuto : (parse_bool(v) ? 1 : 0);
@@ -226,7 +232,7 @@ Settings settings_read(const wchar_t* dll_path) {
         } else if (key == "bonfirefix" || key == "bonfireunstick") {
             s.bonfire_unstick = parse_bool(val);
         } else if (key == "startoffline" || key == "disableonlinemode") {
-            s.start_offline = parse_bool(val);
+            s.start_offline = parse_offline(val);
         } else if (key == "skipintro" || key == "introskip") {
             s.skip_intro = parse_bool(val);
         } else if (key == "darksouls10") {
@@ -443,7 +449,7 @@ bool settings_patch_watch_wanted(const wchar_t* dll_path) {
 bool settings_start_offline_wanted(const wchar_t* dll_path) {
     bool on = Settings{}.start_offline;
     early_keys(dll_path, [&](const std::string& key, const std::string& value) {
-        if (key == "startoffline" || key == "disableonlinemode") on = parse_bool(value);
+        if (key == "startoffline" || key == "disableonlinemode") on = parse_offline(value);
     });
     return on;
 }
