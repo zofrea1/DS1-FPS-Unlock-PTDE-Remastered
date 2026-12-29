@@ -112,6 +112,10 @@ inline std::atomic<int> g_fix_ghosts{1};
 // 1 = the game's step is the measured frame time (TargetFPS only caps the frame rate);
 // 0 = the game's step is a fixed 1/TargetFPS (the game slows down when the rate is not held).
 inline std::atomic<int> g_variable_dt{1};
+// 1 = at a cap the game holds, a frame counts from its place on the cap's schedule and the step is 1/cap to the last bit
+// (EvenFrameSteps of the original's edition). Frames so / by the clock, for the log.
+inline std::atomic<int> g_even_steps{1};
+inline std::atomic<unsigned> g_frames_even{0}, g_frames_uneven{0};
 // The step handed to the game for the frame in flight, in seconds. Written by the simulation
 // hook once per frame; 1/TargetFPS until the first frame and whenever variable_dt is off.
 inline std::atomic<float> g_frame_dt{1.0f / 120.0f};

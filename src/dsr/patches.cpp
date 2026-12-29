@@ -17,6 +17,7 @@
 #include "netsample.h"
 #include "onlineguard.h"
 #include "remote.h"
+#include "evenstep.h"
 #include "ladder.h"
 #include "nearalloc.h"
 #include "sfxexposure.h"
@@ -292,6 +293,8 @@ void loads_frame(int64_t real) {
     load_step(state >= 1 && state <= 3 ? real : 0);
 }
 
+int64_t g_frame_due = 0;  // the frame being begun: its place on the cap's schedule, 0 with none
+
 BOOL hook_qpc_pacer(LARGE_INTEGER* counter, uint8_t* loop) {
     const BOOL ok = g_qpc(counter);
     if (!ok || !counter || g_scheduler_active.load(std::memory_order_acquire) == 0) {
@@ -355,6 +358,11 @@ BOOL hook_qpc_pacer(LARGE_INTEGER* counter, uint8_t* loop) {
             value = game_anchor + (static_cast<int64_t>(next) * g_qpc_freq + rate - 1) / rate;
             g_pacer_on_time.fetch_add(1, std::memory_order_relaxed);
         }
+    }
+    if (measure) {
+        // When frame `next` is due by the real clock, where the loop's wait ends (evenstep.h).
+        const int64_t due = game_anchor + (static_cast<int64_t>(next) * g_qpc_freq + rate - 1) / rate;
+        g_frame_due = target == cap && rate == 60 ? g_pacer_anchor + (due - g_pacer_value) * 60 / target : 0;
     }
     counter->QuadPart = value;
     if (g_pacer_logged.exchange(1) == 0) {
@@ -452,7 +460,7 @@ void write_frame_cells(float dt) {
 constexpr float kMinStep = 1.0f / 2000.0f;
 constexpr float kMaxStep = kMaxFrameStep;
 
-int64_t g_dt_last_qpc = 0;
+EvenStep g_even;
 int64_t g_dt_freq = 0;
 std::atomic<int> g_dt_logged{0};
 
@@ -471,12 +479,11 @@ float advance_frame_dt() {
         }
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
-        if (g_dt_last_qpc != 0 && g_dt_freq != 0) {
-            const float sample = static_cast<float>(static_cast<double>(now.QuadPart - g_dt_last_qpc) /
-                                                     static_cast<double>(g_dt_freq));
-            dt = sample < kMinStep ? kMinStep : (sample > kMaxStep ? kMaxStep : sample);
-        }
-        g_dt_last_qpc = now.QuadPart;
+        const int64_t due = g_even_steps.load(std::memory_order_relaxed) != 0 ? g_frame_due : 0;
+        g_frame_due = 0;
+        const float sample = g_even.step(now.QuadPart, due, g_dt_freq, static_cast<int>(g_target_fps.load(std::memory_order_relaxed)));
+        (g_even.exact() ? g_frames_even : g_frames_uneven).fetch_add(1, std::memory_order_relaxed);
+        if (sample > 0) dt = sample < kMinStep ? kMinStep : (sample > kMaxStep ? kMaxStep : sample);
     }
     g_frame_dt.store(dt, std::memory_order_relaxed);
     if (g_dt_logged.fetch_add(1) == 120) {
@@ -596,7 +603,7 @@ void load_step(int64_t real) {
         const float dt = sample < kMinStep ? kMinStep : (sample > kMaxStep ? kMaxStep : sample);
         g_frame_dt.store(dt, std::memory_order_relaxed);
         apply_frame_step(dt);
-        g_dt_last_qpc = 0;
+        g_even = EvenStep{};
     }
     last = real;
     sims = n;
