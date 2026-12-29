@@ -48,6 +48,15 @@ bool filename_is_game(const wchar_t* path) {
     return _wcsicmp(name, L"DarkSoulsRemastered.exe") == 0;
 }
 
+// A bundled mod that was to run the online play and could not (extension.h): it may know only once its `start` has run.
+void keep_offline_for_extension(Settings* settings) {
+    const char* why = dsr_must_stay_offline();
+    if (!why) return;
+    settings->start_offline = true;
+    g_start_offline.store(1, std::memory_order_relaxed);
+    LOG_INFO("StartOffline: on for this run, whatever the INI says: %s", why);
+}
+
 DWORD WINAPI worker(void*) {
     wchar_t dll_path[MAX_PATH];
     GetModuleFileNameW(g_self, dll_path, MAX_PATH);
@@ -161,6 +170,7 @@ DWORD WINAPI worker(void*) {
             LOG_INFO("FPSUnlock is false: the remote control runs anyway (diagnostics build, RemoteControl = true)");
         }
         if (ext && ext->start) ext->start(g_self);
+        keep_offline_for_extension(&settings);
         if (settings.start_offline || settings.skip_intro || settings.fix_framerate_kick || settings.fix_controller ||
             settings.fix_ambient_sound || settings.fix_exit_crash) {
             LOG_INFO("FPSUnlock is false. Only StartOffline, SkipIntro, FixFramerateKick, FixController, "
@@ -284,6 +294,7 @@ DWORD WINAPI worker(void*) {
     }
     // A bundled mod, after FPS Unlock Settings so that it can add its page.
     if (ext && ext->start) ext->start(g_self);
+    keep_offline_for_extension(&settings);
     if (!patches_apply()) {
         LOG_ERROR("FPS unlock was not installed.");
     } else if (settings.bonfire_unstick) {

@@ -66,6 +66,17 @@ struct DsrExtension {
     // nullptr for nothing. Must be quick and must not block. While it is set, the controller and user32 keyboard
     // imports are hooked even with SettingsMenu off. Left out (nullptr): nothing hidden.
     const DsrInputMask* (*input_mask)();
+    // Why this run must not go online, or nullptr: the bundled mod was to run the online play and could not. Asked from
+    // the start-up thread after `start`, and at every login. StartOffline is then on, whatever the INI says, and the title
+    // menu's Log In keeps the game offline too. Left out (nullptr): the INI and the player decide.
+    const char* (*must_stay_offline)();
+    // True while the bundled mod holds the game's start with a window of its own (Prepare to Co-op's question at a first
+    // start): that window is not the game's, and the wait for the game's (patches.cpp) stands still. Left out (nullptr):
+    // never.
+    bool (*holds_start)();
+    // The bundled mod stands aside for this whole run (Prepare to Co-op started without its launcher): this mod is as on
+    // its own, its settings page included, but for its INI's name and what `present` draws.
+    bool stands_aside;
 };
 
 // nullptr when nothing is bundled.
@@ -75,6 +86,12 @@ const DsrExtension* dsr_extension();
 inline const DsrInputMask* dsr_input_mask() {
     const DsrExtension* ext = dsr_extension();
     return ext && ext->input_mask ? ext->input_mask() : nullptr;
+}
+
+// Why a bundled mod keeps this run offline (DsrExtension::must_stay_offline), nullptr when none does.
+inline const char* dsr_must_stay_offline() {
+    const DsrExtension* ext = dsr_extension();
+    return ext && ext->must_stay_offline ? ext->must_stay_offline() : nullptr;
 }
 
 // This mod's Remastered version, for a bundled mod's log and title.

@@ -7066,6 +7066,10 @@ BOOL CALLBACK find_window(HWND window, LPARAM parameter) {
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
     if (pid == search->pid && IsWindowVisible(window) && GetWindow(window, GW_OWNER) == nullptr) {
+        // A message box is not the game's window: one of ours (or a bundled mod's) can be up before the game has made
+        // its own.
+        wchar_t name[8] = L"";
+        if (GetClassNameW(window, name, 8) && wcscmp(name, L"#32770") == 0) return TRUE;
         search->found = true;
         return FALSE;
     }
@@ -7136,15 +7140,24 @@ void rollback() {
     g_scheduler_active.store(0, std::memory_order_release);
 }
 
+// A bundled mod may hold the game's start with a window of its own for as long as the player likes (extension.h,
+// holds_start): that time does not count, and that window is not the game's.
+bool start_held() {
+    const DsrExtension* ext = dsr_extension();
+    return ext && ext->holds_start && ext->holds_start();
+}
+
 // Waits for the game's window. The hooks below are installed only once it exists, so nothing is
 // modified while the game (and its copy protection) is still starting up.
 bool wait_for_window(DWORD timeout_ms) {
-    for (DWORD waited = 0; waited < timeout_ms; waited += 250) {
-        if (has_window()) {
+    for (DWORD waited = 0; waited < timeout_ms;) {
+        const bool held = start_held();
+        if (!held && has_window() && !start_held()) {
             LOG_INFO("Game window is up after %lu ms", waited);
             return true;
         }
         Sleep(250);
+        if (!held) waited += 250;
     }
     return false;
 }
@@ -7496,6 +7509,13 @@ uint64_t hook_launch_step(void* flow) {
 uint64_t hook_login_step(void* flow, float dt) {
     // The FPS Unlock alone with Dark Souls 1.0 on (DarkSouls10): its rules stay out of the final game's online play.
     const bool rules_offline = !seamless_coop_loaded() && !bundled_mod_networking() && v100game_holds_offline();
+    if (const char* why = seamless_coop_loaded() ? nullptr : dsr_must_stay_offline()) {
+        if (uint8_t* options = g_network_options()) {
+            options[kLaunchSetting] = 0;
+            LOG_INFO("StartOffline: the game was about to log in; it stays offline: %s", why);
+        }
+        return g_launch_step(flow);
+    }
     if (rules_offline) {
         if (uint8_t* options = g_network_options()) {
             options[kLaunchSetting] = 0;

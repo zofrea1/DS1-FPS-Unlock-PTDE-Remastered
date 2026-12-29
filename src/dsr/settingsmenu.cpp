@@ -1328,7 +1328,7 @@ void settingsmenu_install(const wchar_t* dll_path, const Settings& settings) {
     settingspage_add_page(L"Frame rate", kFrame, _countof(kFrame));
     settingspage_add_page(L"Movement", kMovement, _countof(kMovement));
     settingspage_add_page(L"Timing", kTiming, _countof(kTiming));
-    if (!dsr_extension()) settingspage_add_page(L"Game rules", kRules, _countof(kRules));
+    if (!ext || ext->stands_aside) settingspage_add_page(L"Game rules", kRules, _countof(kRules));
     const bool pad = hook_xinput();
     hook_user32_keys();
     const bool pc = hook_system_screens() > 0;
