@@ -8,6 +8,8 @@ Looking for co-op? [Prepare to Co-op Edition](https://github.com/zofrea1/DS1-Pre
 
 Looking for quality-of-life features in Prepare to Die Edition? [DSfix 3.0](https://www.nexusmods.com/darksouls/mods/1985) by DDTM adds them (item sorting, a bonfire map, keyboard and mouse controls and more) and works together with this mod: see [DSfix 3.0](#dsfix-30).
 
+**Questions or bug reports?** Join the [Discord server](https://discord.gg/qc2KFghCkw).
+
 | | Remastered | Prepare to Die Edition |
 | --- | --- | --- |
 | Native frame rate | 60 | 30 |
