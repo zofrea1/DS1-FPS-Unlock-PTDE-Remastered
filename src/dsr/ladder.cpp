@@ -12,15 +12,15 @@
 
 // FixLadderSlide, Remastered port of src/ptde/ladder.cpp (measured there; see that file for the whole story). A slide
 // down a ladder is a chain of short animations: 7000 (the start), then 7001 and 7005 in turn, each 0.1 s that moves
-// the body 0.5 m (5 m/s), and 7002 at the bottom. The character's script starts the next one only once the last has
-// ended, and float rounding leaves each segment's time just short of 0.1 s after a whole number of frames, so one more
-// frame plays the sliver: a segment at animation speed k lasts floor(0.1 / (k dt)) + 1 frames. Every 0.5 m costs one
-// frame more than its 0.1 s, so the higher the frame rate, the faster the slide (60 FPS: 6 + 1 frames, 4.3 m/s; 240
-// FPS: 24 + 1, 4.8 m/s; Prepare to Die Edition, measured: 30 FPS 2.53 s down a 9.4 m ladder, 60 FPS 2.23, 240 2.01).
+// the body 0.5 m (5 m/s), and 7002 at the bottom. The character's script starts the next one on the first frame that
+// finds more than 0.1 s gone: 100 ms with the original's step at 30 FPS. Six of this game's own 1/60 s end on 0.1 s to the
+// bit, so its own slide takes a seventh frame (117 ms a segment, 4.3 m/s). Measured in the lower Undead Burg on 2026-12-28,
+// 18 segments a slide: the game's own step 116.7 ms at 60 FPS; our step without this fix 112.0 at 60, 106.7 at 75, 104.2 at 144,
+// 102.6 at 240, and with it 100.0 to 100.2 at all four.
 //
 // While the player plays one of the two segments, its animation speed is set so that the slide takes as long as the
-// original game's at 30 FPS (src/common/ladderpace.h, the same rule in both games; up to 3.8.0 it was Remastered's own
-// slide at 60 FPS). At 30 FPS and below the speed is 1 and nothing changes. The value is only written while it is the
+// original game's at 30 FPS (src/common/ladderpace.h, the same rule in both games; up to 3.8.0 it held each segment at 7/60 s,
+// this game's own at 60). At 30 FPS and below the speed is 1 and nothing changes. The value is only written while it is the
 // game's 1 (a speed set by anything else is left alone) and put back to 1 afterwards.
 //
 // Fields (the 2022 Steam executable; every read guarded, a pointer outside [16 MB, user space] not followed):
@@ -31,8 +31,7 @@
 //   * [ChrCtrl+0x48]+0x80 = the animation played, which DSR-Gadget reads (Prepare to Die Edition's [ChrCtrl+0x2C]+0x60
 //     shows exactly the slide segments, 7001 and 7005, and nothing once the slide ends; the two layouts differ by the
 //     wider pointers before those fields, as the animation data and speed do).
-// The Remastered offsets were not read in a running game for this: if the chain never shows a segment, nothing is
-// written and the slide is as before.
+// If the chain never shows a segment, nothing is written and the slide is as before.
 namespace {
 
 constexpr uint32_t kWorldChrManRva = 0x1C77E50;
@@ -90,7 +89,7 @@ void ladder_configure(bool on) {
     g_on = on;
     g_image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (on) {
-        LOG_INFO("FixLadderSlide: a slide down a ladder takes as long as in the original game at 30 FPS (3.75 m/s), played smoothly");
+        LOG_INFO("FixLadderSlide: a slide down a ladder takes as long as in the original game at 30 FPS (5 m/s)");
     }
 }
 

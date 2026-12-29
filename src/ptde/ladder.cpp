@@ -10,24 +10,21 @@
 #include <cstring>
 
 // FixLadderSlide. A slide down a ladder is a chain of short animations: 7000 (the start), then 7001 and 7005 in turn,
-// each 0.1 s that moves the body 0.5 m (5 m/s), and 7002 at the bottom. The character's script starts the next one
-// only once the last has ended, and the animation it starts moves nothing in the frame it starts in, so every 0.5 m
-// costs one frame more than its 0.1 s: at 30 FPS 3 frames that move and 1 that does not (0.133 s, 3.75 m/s, the
-// slide of the original game), at 60 FPS 6 + 1 (4.3 m/s), at 240 FPS 24 + 1 (4.8 m/s). Measured in the lower Undead
-// Burg (ladder o1215, 9.4 m, 2026-11-19): 2.43 s to the bottom at 30 FPS, 2.23 at 60, 1.93 at 120, 2.01 at 240; the
-// higher the frame rate, the faster and smoother the slide.
+// each 0.1 s that moves the body 0.5 m (5 m/s), and 7002 at the bottom. The character's script starts the next one on the
+// first frame that finds more than 0.1 s gone. The original game's step is the float 0.0333333351 (0x3D088889): three of
+// them are a hair more, so a segment lasts 100 ms at 30 FPS. Measured in the lower Undead Burg (ladder o1215) with the game's own
+// clock (VariableFrameTime = false) on 2026-12-28: three slides of 18 segments, 100.0 ms each.
+// Elsewhere a segment takes the next whole frame, and one more where whole frames end on 0.1 s to the bit. Measured without
+// this fix: 111 ms at 45 FPS, 117 at 60, 107 at 75, 111 at 90, 104 at 144, 100 at 240. With it 100 at all of them.
 //
-// The frame "that moves nothing" is the segment's last: after a whole number of frames float rounding leaves its time
-// just short of 0.1 s, so one more frame plays the sliver left, and the script starts the next segment after it. A
-// segment at speed k thus lasts floor(0.1 / (k dt)) + 1 frames (4 at 30 FPS, 7 at 60, 25 at 240: as measured).
+// (Up to 3.8.0 this file held each segment at 4/30 s, a third too long. The 4 frames were counted on 2026-11-19 with our own
+// step at a 30 cap, which was a hair short of 1/30 s until 8545f9f of 2026-11-27.)
 //
 // While the player plays one of the two segments, its animation set's speed ([ChrCtrl + 0x14] + 0x64, the one the
-// co-op mod sets to 0 to hold a pose; 1 otherwise) is set so that a segment lasts n frames, with n frames as long as the
-// 30 FPS segment's 4/30 s (src/common/ladderpace.h): k = 0.1 / ((n - 0.5) dt), half a frame clear of the rounding (a first
-// try with 0.1 / (0.1 + 1/30 - dt) landed on whole frames at 60 FPS, and every other segment dropped its last frame). The
-// slide then takes as long as at 30 FPS, played smoothly: each segment's last frame moves half a frame's worth instead of
-// the 30 FPS pause every fourth frame. At 30 FPS and below k is 1 and nothing changes. The value is only written while it
-// is the game's 1 (a pose held by the co-op mod or anything else is left alone) and put back to 1 afterwards.
+// co-op mod sets to 0 to hold a pose; 1 otherwise) is set so that a segment lasts n frames, with n frames as long as 0.1 s on
+// the mean (src/common/ladderpace.h): k = 0.1 / ((n - 0.35) dt), clear of the rounding. At 30 FPS and below k is 1 and nothing
+// changes. The value is only written while it is the game's 1 (a pose held by the co-op mod or anything else is left alone)
+// and put back to 1 afterwards.
 namespace {
 
 constexpr uint32_t kWorldChrMan = 0x0137DC70;  // [[[+0] + 4]] = the local player's ChrIns (as the remote control)
@@ -77,7 +74,7 @@ void release() {
 void ladder_configure(bool on) {
     g_on = on;
     if (on) {
-        LOG_INFO("FixLadderSlide: a slide down a ladder takes as long as at 30 FPS (3.75 m/s), played smoothly");
+        LOG_INFO("FixLadderSlide: a slide down a ladder takes as long as at 30 FPS (5 m/s)");
     }
 }
 
